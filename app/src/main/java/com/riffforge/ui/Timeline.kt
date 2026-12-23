@@ -34,7 +34,7 @@ class TimeViewport(initialPxPerBeat: Float) {
 
 /** Pages the view along with playback. [width] is read lazily because layout sets it later. */
 @Composable
-fun FollowPlayhead(view: TimeViewport, live: LiveState, width: () -> Float) {
+fun FollowPlayhead(view: TimeViewport, live: Playhead, width: () -> Float) {
     LaunchedEffect(view, live) {
         snapshotFlow { live.playing }.collect { if (it) view.follow = true }
     }
@@ -48,6 +48,9 @@ fun FollowPlayhead(view: TimeViewport, live: LiveState, width: () -> Float) {
         }
     }
 }
+
+/** A place that moves with playback. */
+interface Playhead { val beat: Double; val playing: Boolean }
 
 /** Bar, beat and subdivision lines, dropping levels that would be too dense to read. */
 fun DrawScope.timeGrid(view: TimeViewport, bars: BarMap, snap: Double, top: Float = 0f, bottom: Float = size.height) {
@@ -69,7 +72,7 @@ fun DrawScope.timeGrid(view: TimeViewport, bars: BarMap, snap: Double, top: Floa
     }
 }
 
-fun DrawScope.playhead(view: TimeViewport, live: LiveState, recording: Boolean) {
+fun DrawScope.playhead(view: TimeViewport, live: Playhead, recording: Boolean) {
     val x = view.x(live.beat)
     if (x in 0f..size.width) drawLine(if (recording) Studio.Record else Color.White, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
 }

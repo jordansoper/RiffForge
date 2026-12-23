@@ -32,8 +32,8 @@ fun DawApp(vm: DawViewModel = viewModel()) {
         window.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
     val narrow = !window.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
 
-    LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll() } }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (vm.recording) vm.stop(); vm.saveNow() }
+    LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll(); vm.tick() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (vm.recording || vm.performing) vm.stop(); vm.saveNow() }
     val context = LocalContext.current
     LaunchedEffect(vm.message) { vm.message?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show(); vm.message = null } }
 
@@ -64,7 +64,8 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
     var top by rememberSaveable { mutableFloatStateOf(0.44f) }
     val total = constraints.maxHeight.toFloat()
     Column {
-        ArrangeView(vm, compact = false, onOpenRegion = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
+        if (vm.gridShown) LoopGrid(vm, compact = false, onOpenCell = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
+        else ArrangeView(vm, compact = false, onOpenRegion = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
         Row(
             Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -75,7 +76,7 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
                     .pointerInput(total) { detectVerticalDragGestures { c, dy -> c.consume(); top = (top + dy / total).coerceIn(0.2f, 0.75f) } },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(44.dp, 5.dp).background(Color(0xFF6A6A70), RoundedCornerShape(3.dp))) }
-            Text(vm.track?.name.orEmpty(), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
+            Text(vm.track?.name.orEmpty() + (vm.cell?.let { c -> vm.project.scenes.find { it.id == c.scene }?.let { " · ${it.name}" } } ?: ""), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
         }
         EditorPane(vm, Modifier.weight(1f - top))
     }
@@ -86,12 +87,13 @@ private fun SinglePane(vm: DawViewModel) {
     var tracks by rememberSaveable { mutableStateOf(true) }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            if (tracks) ArrangeView(vm, compact = true, onOpenRegion = { vm.pane = Pane.Roll; tracks = false }, modifier = Modifier.fillMaxSize())
+            if (tracks && vm.gridShown) LoopGrid(vm, compact = true, onOpenCell = { vm.pane = Pane.Roll; tracks = false }, modifier = Modifier.fillMaxSize())
+            else if (tracks) ArrangeView(vm, compact = true, onOpenRegion = { vm.pane = Pane.Roll; tracks = false }, modifier = Modifier.fillMaxSize())
             else EditorPane(vm, Modifier.fillMaxSize())
         }
         HorizontalDivider(color = Studio.Line)
         Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextToggle("Tracks", "Tracks", tracks, { tracks = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+            TextToggle(if (vm.gridShown) "Loops" else "Tracks", if (vm.gridShown) "Show Live Loops" else "Tracks", tracks, { tracks = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             Pane.entries.forEach { p ->
                 TextToggle(p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; tracks = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             }

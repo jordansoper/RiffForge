@@ -321,6 +321,16 @@ void EngineCore::adoptArrangement() noexcept {
         }
         if (!keep) p.sample = nullptr;
     }
+    // Notes that sound may now end sooner, or not be there at all.
+    std::array<double, kMaxTracks * kVoicesPerTrack> ends{};
+    for (int i = 0; i < mNumHeld; ++i) ends[i] = now;
+    if (mNumHeld) for (const auto& n : mSong->notes) {
+        if (n.start > now + 1e-9) break;
+        if (n.end <= now) continue;
+        for (int i = 0; i < mNumHeld; ++i)
+            if (mHeld[i].track == n.track && mHeld[i].note == n.note && mHeld[i].string == n.technique.string) ends[i] = std::max(ends[i], n.end);
+    }
+    for (int i = 0; i < mNumHeld; ++i) mHeld[i].end = std::min(mHeld[i].end, ends[i]);
     locate(now, std::max(now, mCountInEnd));
     // Not a real jump: the click and cycle carry on as they were.
     mLoopArmed = armed;

@@ -18,30 +18,30 @@ val Region.generated get() = session != null || pattern != null
  */
 fun Project.refreshed(old: Project? = null): Project {
     if (old != null && old.chords === chords && old.bars.parts.sameAs(bars.parts) && old.markers === markers && old.tracks.size == tracks.size &&
-        old.tracks.indices.all { i -> val a = old.tracks[i]; val b = tracks[i]; a.id == b.id && a.regions === b.regions && a.instrument == b.instrument && (a.strings === b.strings || a.strings == b.strings) }) return this
-    if (tracks.none { t -> t.regions.any { it.generated || it.isFolder } }) return this
-    val before = old?.tracks?.flatMap { it.regions }?.filter { it.generated || it.isFolder }?.associateBy { it.id }.orEmpty()
-    val settled = if (tracks.none { t -> t.regions.any { it.isFolder } }) this else copy(tracks = tracks.map { t ->
-        t.copy(regions = t.regions.map { r ->
+        old.tracks.indices.all { i -> val a = old.tracks[i]; val b = tracks[i]; a.id == b.id && a.regions === b.regions && a.cells === b.cells && a.instrument == b.instrument && (a.strings === b.strings || a.strings == b.strings) }) return this
+    if (tracks.none { t -> t.material.any { it.generated || it.isFolder } }) return this
+    val before = old?.tracks?.flatMap { it.material }?.filter { it.generated || it.isFolder }?.associateBy { it.id }.orEmpty()
+    val settled = if (tracks.none { t -> t.material.any { it.isFolder } }) this else copy(tracks = tracks.map { t ->
+        t.mapMaterial { r ->
             val was = before[r.id]
             val byHand = was != null && was.isFolder && was.takes === r.takes && was.comp === r.comp && was.notes !== r.notes && was.notes != r.notes
             (if (byHand) r.writtenBack(was) else r).settled()
-        })
+        }
     })
     var p = settled.copy(tracks = settled.tracks.map { t ->
-        t.copy(regions = t.regions.map { r ->
+        t.mapMaterial { r ->
             val was = before[r.id]
             val byHand = was != null && was.notes !== r.notes && was.notes != r.notes
             if (r.generated && (byHand || (r.session != null && t.instrument.player == null))) r.copy(session = null, pattern = null) else r
-        })
+        }
     })
 
     // Whoever is followed goes first. A circle of followers settles for the notes there are.
-    val waiting = p.tracks.filter { t -> t.regions.any { it.generated } }.map { it.id }.toMutableList()
+    val waiting = p.tracks.filter { t -> t.material.any { it.generated } }.map { it.id }.toMutableList()
     while (waiting.isNotEmpty()) {
-        val id = waiting.firstOrNull { w -> p.track(w)!!.regions.none { r -> r.session?.follow.let { it != null && it != w && it in waiting } } } ?: waiting.first()
+        val id = waiting.firstOrNull { w -> p.track(w)!!.material.none { r -> r.session?.follow.let { it != null && it != w && it in waiting } } } ?: waiting.first()
         waiting -= id
-        p.track(id)!!.regions.forEach { r ->
+        p.track(id)!!.material.forEach { r ->
             val t = p.track(id)!!
             val notes = (r.session?.let { p.perform(t, r, it.copy(follow = it.follow?.takeIf { f -> f != id })) } ?: r.pattern?.perform(r.length) ?: return@forEach).tidy(r.length)
             if (notes.size == r.notes.size && notes.indices.all { notes[it] == r.notes[it].copy(id = 0) }) return@forEach

@@ -60,7 +60,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
     val loaded = clip.file in waves
     val heard by produceState<Heard?>(null, clip.file, loaded, flex != null) { if (loaded && flex != null) value = AudioController.listen(clip.file) }
     val inPitch = flex?.mode == FlexMode.Pitch
-    FollowPlayhead(view, vm.live) { width }
+    FollowPlayhead(view, vm.head) { width }
     ShowRegion(vm, view) { width }
     // The first time, take the notes that were found. It is one step with turning Flex Pitch on.
     LaunchedEffect(region.id, inPitch, heard) {
@@ -92,7 +92,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
             if (inPitch) Spacer(Modifier.width(PitchKeys).fillMaxHeight().background(Studio.Panel))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 TimingLane(vm, track, region, shown, view, heard, waves[clip.file], selectedMarker, { width = it }, { marker = it; chosen = emptySet() }, { draft = it }, change)
-                Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
             }
         }
         if (inPitch) {
@@ -100,7 +100,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
                 PitchLabels(pitches)
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     PitchLane(vm, track, region, shown, view, pitches, { tall = it }, heard, selection, { chosen = it; marker = null }, { draft = it }, change)
-                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
                 }
             }
             NoteControls(vm, region, flex, selection)

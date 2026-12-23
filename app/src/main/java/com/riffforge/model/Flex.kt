@@ -208,12 +208,13 @@ fun Region.flexNotes(): List<Note> {
 /** Adds a track below that plays the notes found in a recording. Null if there is no room. */
 fun Project.flexToMidi(id: Long, instrument: Instrument): Project? {
     val r = regionOf(id) ?: return null
-    val source = tracks.first { t -> t.regions.any { it.id == id } }
+    val source = tracks.first { t -> t.material.any { it.id == id } }
     val found = r.flexNotes()
     if (found.isEmpty() || tracks.size >= MaxTracks) return null
     val added = addTrack(instrument)
     var next = added.nextId
-    val new = added.tracks.last().let { it.copy(name = "${source.name} MIDI", regions = listOf(Region(next++, r.start, r.length, found.map { n -> n.copy(id = next++) }))) }
+    val made = listOf(Region(next++, r.start, r.length, found.map { n -> n.copy(id = next++) })); val cell = cellOf(id)
+    val new = added.tracks.last().let { it.copy(name = "${source.name} MIDI", regions = if (cell == null) made else emptyList(), cells = if (cell == null) emptyList() else listOf(cell.copy(region = made[0]))) }
     return added.copy(tracks = tracks.flatMap { if (it.id == source.id) listOf(it, new.copy(stack = source.stack)) else listOf(it) }, nextId = next)
 }
 

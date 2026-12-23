@@ -136,6 +136,20 @@ static void sequencedNotesEndAndSurviveDeletion() {
     CHECK(rms(run(*e, 4800), 0, 4800) < 1e-4);
 }
 
+// Launching a cell cuts off what the track was playing, at a moment that is still to come.
+static void soundingNotesFollowTheNewArrangement() {
+    auto e = engine(Instrument::Lead);
+    e->setBpm(120); e->setSequence({{0, 64, 0, 60, Articulation::Open, 1.f}});
+    e->post({Event::Type::Play});
+    run(*e, 24000);
+    e->setSequence({{0, 2, 0, 60, Articulation::Open, 1.f}, {4, 5, 0, 64, Articulation::Open, 1.f}});
+    auto b = run(*e, 24000);
+    CHECK(rms(b, 0, 2400) > 0.02 && rms(b, 21600, 24000) > 0.02);  // goes on until beat 2
+    run(*e, 24000);
+    CHECK(rms(run(*e, 23900), 0, 23900) < 1e-3);
+    CHECK(rms(run(*e, 12000), 2000, 12000) > 0.02);  // and what comes next is in time
+}
+
 static void countInClicksButHoldsNotes() {
     auto e = engine(Instrument::Drums);
     e->setBpm(120); e->setSequence({{3, 3.1, 0, 49, Articulation::Open, 1.f}, {4, 4.1, 0, 38, Articulation::Open, 1.f}});
@@ -1034,7 +1048,7 @@ int main() {
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();
     loopRepeatsAndEditsApplyLive();
-    sequencedNotesEndAndSurviveDeletion();
+    sequencedNotesEndAndSurviveDeletion(); soundingNotesFollowTheNewArrangement();
     countInClicksButHoldsNotes();
     everyInstrumentSounds();
     pitchedInstrumentsAreInTune();

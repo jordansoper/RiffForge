@@ -4,6 +4,7 @@ import com.riffforge.model.Articulation
 import com.riffforge.model.EffectType
 import com.riffforge.model.Instrument
 import com.riffforge.model.MasterSlot
+import com.riffforge.model.material
 import com.riffforge.model.mixed
 import com.riffforge.model.Project
 import com.riffforge.model.Technique
@@ -111,9 +112,7 @@ object AudioController {
         val old = sent; val new = project.mixed()
         sent = new
         midi?.update(played(new))
-        if (old == null || old.loopOn != new.loopOn || old.loopStart != new.loopStart || old.loopEnd != new.loopEnd) {
-            NativeEngine.setLoop(new.loopOn, new.loopStart, new.loopEnd)
-        }
+        sendLoop(new)
         live.sendControls(old, new) { slot, neural ->
             want(slot, NeuralFile.Capture, neural?.capture)
             want(slot, NeuralFile.Impulse, neural?.impulse)
@@ -128,7 +127,25 @@ object AudioController {
     }
 
     @Volatile private var hushed: Int? = null
-    private fun played(p: Project) = if (hushed == null) p else p.copy(tracks = p.tracks.map { if (it.slot == hushed) it.copy(regions = emptyList()) else it })
+    private fun played(p: Project) = (performance?.invoke(p) ?: p).let { q -> if (hushed == null) q else q.copy(tracks = q.tracks.map { if (it.slot == hushed) it.copy(regions = emptyList()) else it }) }
+
+    /** Writes cells that were launched into the song on its way to the engine. */
+    @Volatile private var performance: ((Project) -> Project)? = null
+    fun perform(f: ((Project) -> Project)?) {
+        if (f == null && performance == null) return
+        performance = f
+        val p = sent ?: return
+        // First: the cycle must not turn back before what was launched.
+        sendLoop(p)
+        send()
+        midi?.update(played(p))
+    }
+
+    private var loop: Triple<Boolean, Double, Double>? = null
+    private fun sendLoop(p: Project) {
+        val now = Triple(p.loopOn && performance == null, p.loopStart, p.loopEnd)
+        if (now != loop) { loop = now; NativeEngine.setLoop(now.first, now.second, now.third) }
+    }
 
     /** Leaves out the regions of one channel, which can still be played live: it is being recorded over. */
     fun hush(slot: Int?) {
@@ -206,18 +223,20 @@ object AudioController {
     @Volatile private var pinned = emptySet<String>()
     @Volatile private var rendering: String? = null
 
-    private fun Project.pieces() = tracks.flatMap { t -> t.regions.flatMap { it.pieces(tempo) } }
+    /** Those of cells too, so that they are ready when they are launched. */
+    private fun Project.pieces() = tracks.flatMap { t -> t.material.flatMap { it.pieces(tempo) } }
     private fun Project.flexPlans() = pieces().mapNotNull { it.plan }.distinctBy { it.name }
     private fun into(p: Project, piece: Piece) = p.tempo.seconds(piece.start) - p.tempo.seconds(piece.origin)
 
     /** Sends the arrangement with whatever audio is ready, and sees to the rest. */
     private fun send() {
         val p = current ?: return
-        live.sendArrangement(played(p), audioDir) { piece, plan ->
+        val heard = played(p)
+        live.sendArrangement(heard, audioDir) { piece, plan ->
             if (plan.name in rendered) latest[piece.id] = plan.name
             latest[piece.id]?.takeIf { it in rendered }?.let { it to into(p, piece) }
         }
-        val pieces = p.pieces().filter { it.plan != null }
+        val pieces = ((if (heard === p) emptyList() else heard.pieces()) + p.pieces()).filter { it.plan != null }
         latest.keys.retainAll(pieces.mapTo(HashSet()) { it.id })
         val old = plans
         plans = pieces.associate { it.plan!!.name to it.plan }
@@ -279,7 +298,7 @@ object AudioController {
 
         /** [from] and [to] are beats. Slow. Returns an error message or null. */
         fun run(song: Project, file: File, from: Double, to: Double, tail: Boolean, bits: Int): String? {
-            val project = song.mixed()
+            val project = song.mixed().let { p -> p.copy(tracks = p.tracks.map { it.copy(cells = emptyList()) }) }
             val h = NativeEngine.createOffline()
             if (h == 0L) return "There is not enough memory."
             synchronized(this) { handle = h; if (cancelled) NativeEngine.cancelOffline(h) }

@@ -45,7 +45,7 @@ fun TakeEditor(vm: DawViewModel, track: Track, folder: Region, modifier: Modifie
     var snapMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var draft by remember(folder.id) { mutableStateOf<Region?>(null) }
-    FollowPlayhead(view, vm.live) { width }
+    FollowPlayhead(view, vm.head) { width }
     ShowRegion(vm, view) { width }
     val shown = draft?.takeIf { it.takes === folder.takes } ?: folder
 
@@ -83,7 +83,7 @@ fun TakeEditor(vm: DawViewModel, track: Track, folder: Region, modifier: Modifie
             }
             Box(Modifier.weight(1f).height(LaneHeight * (folder.takes.size + 1))) {
                 TakeLanes(vm, track, folder, shown, view, { width = it }) { draft = it }
-                Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
             }
         }
     }

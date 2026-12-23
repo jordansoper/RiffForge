@@ -141,6 +141,8 @@ data class Track(
     val stack: Long? = null,
     /** For external MIDI tracks. */
     val midiOut: MidiOut = MidiOut(),
+    /** Its row of the Live Loops grid, at most one for each scene. */
+    val cells: List<Cell> = emptyList(),
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()
@@ -170,6 +172,9 @@ data class Project(
     val chords: List<ChordChange> = emptyList(),
     val buses: List<Track> = emptyList(),
     val stacks: List<Stack> = emptyList(),
+    /** The columns of the Live Loops grid, and when what is launched there starts. */
+    val scenes: List<Scene> = DefaultScenes,
+    val grid: LaunchGrid = LaunchGrid.Bar,
     /** Its effects and automation. Its level is [masterGain]. */
     val master: Track = Track(MasterId, MasterSlot, "Stereo Out", Instrument.Master, gain = 1f),
 ) {

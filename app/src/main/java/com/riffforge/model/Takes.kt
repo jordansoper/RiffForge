@@ -139,6 +139,23 @@ internal fun Region.splitFolder(cut: Double, second: () -> Long): Pair<Region, R
     return before.settled() to after.settled()
 }
 
+/** The part of a region between two moments of the song. If its start is cut off it is another region, with an id from [new]. */
+internal fun Region.within(tempo: TempoMap, from: Double, to: Double, new: () -> Long): Region? {
+    if (end <= from + Eps || start >= to - Eps) return null
+    var r = this
+    if (start < from - Eps) {
+        val cut = from - start
+        val audio = isFolder && isAudio
+        r = Region(
+            new(), from, length - cut, notes.filter { it.start >= cut - Eps }.map { it.copy(start = max(0.0, it.start - cut)) }, clip?.from(tempo, start, from),
+            takes = if (audio) takes.map { it.copy(start = it.start - cut) } else emptyList(),
+            comp = if (audio) (listOf(CompPart(0.0, comp.at(cut))) + comp.filter { it.from > cut + Eps }.map { it.copy(from = it.from - cut) }).tidy() else emptyList(),
+        )
+    }
+    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList()) }
+    return r
+}
+
 // --- Recording and unpacking ------------------------------------------------------------------------
 
 private val Take.number get() = name.removePrefix("Take ").toIntOrNull() ?: 0
@@ -147,7 +164,7 @@ private fun Region.overlaps(from: Double, to: Double) = start < to - Eps && end 
 /** Regions of a track that [packRegions] would put in one folder with this one. */
 fun Project.overlapping(id: Long): List<Region> {
     val r = regionOf(id) ?: return emptyList()
-    return tracks.first { t -> t.regions.any { it.id == id } }.regions.filter { it.id != id && it.overlaps(r.start, r.end) }
+    return tracks.find { t -> t.regions.any { it.id == id } }?.regions.orEmpty().filter { it.id != id && it.overlaps(r.start, r.end) }
 }
 
 /** Puts a region and those it overlaps into a take folder. The last of them is heard where they compete. */
@@ -214,6 +231,7 @@ fun Project.updateTake(regionId: Long, takeId: Long, f: (Take) -> Take) = update
 fun Project.flattenTakes(id: Long): Project {
     val r = regionOf(id)?.takeIf { it.isFolder } ?: return this
     if (!r.isAudio) return updateRegion(id) { it.settled().copy(takes = emptyList(), comp = emptyList()) }
+    if (cellOf(id) != null) return this  // there is room for one region only
     var next = nextId
     val regions = r.pieces(tempo).mapIndexed { i, p -> Region(if (i == 0) id else next++, p.start, p.end - p.start, clip = p.clip.from(tempo, p.origin, p.start)) }
     return copy(tracks = tracks.map { t -> if (t.regions.none { it.id == id }) t else t.copy(regions = t.regions.flatMap { if (it.id == id) regions else listOf(it) }) }, nextId = next)
@@ -222,7 +240,7 @@ fun Project.flattenTakes(id: Long): Project {
 /** Puts every take on a new, muted track below, with the same sound, and flattens the folder. Null if there is no room. */
 fun Project.unpackTakes(id: Long): Project? {
     val r = regionOf(id)?.takeIf { it.isFolder } ?: return this
-    val source = tracks.first { t -> t.regions.any { it.id == id } }
+    val source = tracks.find { t -> t.regions.any { it.id == id } } ?: return this
     val free = (0 until MaxTracks).filter { s -> tracks.none { it.slot == s } }
     if (free.size < r.takes.size) return null
     var next = nextId

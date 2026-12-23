@@ -36,8 +36,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-private val RowHeight = 68.dp
-private val RulerHeight = 38.dp
+internal val RowHeight = 68.dp
+internal val RulerHeight = 38.dp
 private val CycleHeight = 15.dp
 
 @Composable
@@ -50,12 +50,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
 
     Column(modifier.background(Studio.Window)) {
         Row(Modifier.fillMaxWidth().height(RulerHeight).background(Studio.Panel)) {
-            Row(Modifier.width(headerWidth).fillMaxHeight().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                StudioButton(R.drawable.ic_add, "Add track", { vm.addingTrack = true }, size = 32.dp, enabled = vm.project.tracks.size < MaxTracks)
-                Spacer(Modifier.width(8.dp))
-                Text(vm.project.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ProjectMenu(vm)
-            }
+            Corner(vm, Modifier.width(headerWidth))
             Ruler(vm, view, Modifier.weight(1f).fillMaxHeight())
         }
         SongLane(vm, view, headerWidth)
@@ -83,8 +78,17 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
     }
 }
 
+/** Above the track headers, whichever view stands next to them. */
 @Composable
-private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean) {
+internal fun Corner(vm: DawViewModel, modifier: Modifier) = Row(modifier.fillMaxHeight().padding(horizontal = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    StudioButton(R.drawable.ic_add, "Add track", { vm.addingTrack = true }, size = 32.dp, enabled = vm.project.tracks.size < MaxTracks)
+    StudioButton(R.drawable.ic_grid, "Live Loops", { vm.showGrid(!vm.gridShown) }, on = vm.gridShown, size = 32.dp)
+    Text(vm.project.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    ProjectMenu(vm)
+}
+
+@Composable
+internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean) {
     val selected = t.id == vm.trackId
     val color = Studio.track(t.slot)
     var menu by remember { mutableStateOf(false) }
@@ -334,7 +338,7 @@ fun DrawScope.noteStrip(view: TimeViewport, notes: List<Note>, start: Double, le
     }
 }
 
-private fun DrawScope.region(
+internal fun DrawScope.region(
     view: TimeViewport, r: Region, t: Track, top: Float, height: Float, selected: Boolean, muted: Boolean,
     tempo: TempoMap, waves: Map<String, FloatArray>, title: (Offset, Float) -> Unit,
 ) {

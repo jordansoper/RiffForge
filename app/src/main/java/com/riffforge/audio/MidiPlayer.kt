@@ -1,6 +1,7 @@
 package com.riffforge.audio
 
 import com.riffforge.model.*
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -27,7 +28,7 @@ private data class Spot(val lap: Int, val beat: Double) : Comparable<Spot> {
  * Use it from one thread.
  */
 class MidiPlayer(private val port: MidiPort) {
-    private class Sounding(val pitch: Int, val until: Spot)
+    private class Sounding(val pitch: Int, val until: Spot, val start: Double)
     private inner class Part(var track: Track) {
         val notes = ArrayList<PlayNote>()
         var audible = true
@@ -52,6 +53,11 @@ class MidiPlayer(private val port: MidiPort) {
             // Where a note was already on its way and could not be called back, this follows it.
             if (pitches.isNotEmpty() && last > 0) (last + 1_000_000).let { after -> pitches.forEach { off(it, after) } }
             sounding.clear()
+        }
+        /** What sounds may now end sooner, or not be there at all. */
+        fun shorten() = sounding.replaceAll { s ->
+            val until = notes.filter { it.pitch == s.pitch && abs(it.start - s.start) < 1e-6 }.maxOfOrNull { it.end }?.let { Spot(s.until.lap, it) } ?: sent ?: s.until
+            if (until < s.until) Sounding(s.pitch, until, s.start) else s
         }
         fun releaseLive() { live.forEach { off(it) }; live.clear() }
 
@@ -94,7 +100,10 @@ class MidiPlayer(private val port: MidiPort) {
             val moved = known != null && (known.track.midiOut.device != t.midiOut.device || known.channel != t.midiOut.channel)
             if (moved) { part.release(); part.releaseLive() }
             val fresh = known == null || moved || known.track.midiOut.selection().map { it.toList() } != t.midiOut.selection().map { it.toList() }
-            if (known == null || known.track.regions !== t.regions) { part.notes.clear(); part.notes += Project(tracks = listOf(t)).flatten().sortedBy { it.start } }
+            if (known == null || known.track.regions !== t.regions) {
+                part.notes.clear(); part.notes += Project(tracks = listOf(t)).flatten().sortedBy { it.start }
+                part.shorten()
+            }
             part.track = t
             val audible = !t.muted && (!solo || t.soloed)
             if (!audible && part.audible) { part.release(); part.releaseLive() }
@@ -146,7 +155,7 @@ class MidiPlayer(private val port: MidiPort) {
             // A track or cycle that changes under way carries on from here.
             if (from == null || loopMoved) {
                 part.sent = until
-                part.sounding.replaceAll { if (it.until.lap > until.lap) Sounding(it.pitch, until) else it }
+                part.sounding.replaceAll { if (it.until.lap > until.lap) Sounding(it.pitch, until, it.start) else it }
             }
             part.controls(until.beat, now + Ahead)
             if (part.sent!! < until) { part.play(part.sent!!, until, clock, early); part.sent = until }
@@ -192,7 +201,7 @@ class MidiPlayer(private val port: MidiPort) {
                 end(on)
                 sounding.find { it.pitch == n.pitch }?.let { off(it.pitch, at(on)); sounding -= it }
                 send(0x90 or channel, n.pitch, midiVelocity(n.velocity), at = at(on))
-                sounding += Sounding(n.pitch, Spot(lap, if (l != null && c.cycling && n.start < l.endInclusive) min(n.end, l.endInclusive) else n.end))
+                sounding += Sounding(n.pitch, Spot(lap, if (l != null && c.cycling && n.start < l.endInclusive) min(n.end, l.endInclusive) else n.end), n.start)
             }
         }
         end(until)

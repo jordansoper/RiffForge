@@ -19,10 +19,11 @@ fun Project.updateTrack(id: Long, f: (Track) -> Track) = when {
 }
 
 fun Project.updateRegion(id: Long, f: (Region) -> Region) = copy(
-    tracks = tracks.map { t -> if (t.regions.none { it.id == id }) t else t.copy(regions = t.regions.map { if (it.id == id) f(it) else it }) },
+    tracks = tracks.map { t -> if (t.material.none { it.id == id }) t else t.mapMaterial { if (it.id == id) f(it) else it } },
 )
 
-fun Project.regionOf(id: Long?): Region? = tracks.firstNotNullOfOrNull { t -> t.regions.find { it.id == id } }
+/** A region of the song, or of a cell. */
+fun Project.regionOf(id: Long?): Region? = tracks.firstNotNullOfOrNull { t -> t.material.find { it.id == id } }
 
 /** Starts with nothing on it but what is asked for. [name] is numbered if it is taken; null uses the instrument's. */
 fun Project.addTrack(instrument: Instrument, name: String? = null, effects: List<EffectSlot> = emptyList(), tuning: String = StandardTuning, output: Int? = null): Project {
@@ -55,7 +56,8 @@ fun Project.duplicateTrack(id: Long): Project {
     val slot = (0 until MaxTracks).firstOrNull { s -> tracks.none { it.slot == s } } ?: return this
     var next = nextId
     val regions = source.regions.map { r -> r.reissued { next++ } }
-    val copy = source.copy(id = next++, slot = slot, name = "${source.name} copy", regions = regions, soloed = false)
+    val cells = source.cells.map { c -> c.copy(region = c.region.reissued { next++ }) }
+    val copy = source.copy(id = next++, slot = slot, name = "${source.name} copy", regions = regions, cells = cells, soloed = false)
     return copy(tracks = tracks.flatMap { if (it.id == id) listOf(it, copy) else listOf(it) }, nextId = next)
 }
 
@@ -78,16 +80,19 @@ fun Project.duplicateRegion(id: Long): Project {
     return updateTrack(t.id) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
 }
 
-fun Project.deleteRegion(id: Long) = copy(tracks = tracks.map { t -> t.copy(regions = t.regions.filter { it.id != id }) })
+fun Project.deleteRegion(id: Long) = copy(tracks = tracks.map { t -> t.copy(regions = t.regions.filter { it.id != id }, cells = t.cells.filter { it.region.id != id }) })
 
 /**
  * Adds a note given in song time. It goes to the region under it, or to [preferred] if the note is
  * no more than [reach] past its end; that region then grows to a whole bar. Otherwise it starts a new region.
+ * If [preferred] is in a cell the time is the cell's own, and nothing else is considered.
  */
 fun Project.addNote(trackId: Long, note: Note, preferred: Long? = null, reach: Double = bars.barLength(note.start)): Project {
     val t = track(trackId) ?: return this
-    val under = t.regions.filter { note.start >= it.start - Eps && note.start < it.end - Eps }
-    val target = under.find { it.id == preferred } ?: under.lastOrNull()
+    val cell = t.cells.find { it.region.id == preferred }?.region
+    if (cell != null && note.start >= cell.end + reach) return this
+    val under = (cell?.let(::listOf) ?: t.regions).filter { note.start >= it.start - Eps && note.start < it.end - Eps }
+    val target = under.find { it.id == preferred } ?: under.lastOrNull() ?: cell
         ?: t.regions.find { it.id == preferred && note.start >= it.start && note.start < it.end + reach }
     if (target == null) {
         val from = bars.down(note.start)

@@ -54,9 +54,9 @@ enum class Snap(val label: String, val beats: Double) {
  * What the engine is doing right now, sampled once per display frame. Read it inside draw
  * lambdas so that playback redraws without recomposing.
  */
-class LiveState {
-    var beat by mutableDoubleStateOf(0.0); private set
-    var playing by mutableStateOf(false); private set
+class LiveState : Playhead {
+    override var beat by mutableDoubleStateOf(0.0); private set
+    override var playing by mutableStateOf(false); private set
     var meterTick by mutableIntStateOf(0); private set
     /** How often playback has gone back to the start of the cycle. */
     var laps = 0; private set
@@ -226,6 +226,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear()
         showChords = p.chords.isNotEmpty()
+        cellClipboard = null
         monitor(null)
         project = p
         trackId = p.tracks.firstOrNull()?.id
@@ -307,7 +308,8 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectRegion(id: Long?) {
-        project.tracks.find { t -> t.regions.any { it.id == id } }?.let { selectTrack(it.id) }
+        cellAt = 0.0
+        project.tracks.find { t -> t.material.any { it.id == id } }?.let { selectTrack(it.id) }
         if (regionId != id) notes = emptySet()
         regionId = id
     }
@@ -388,7 +390,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Regions ----------------------------------------------------------------------------
 
-    val canSplit get() = region?.let { live.beat > it.start + MinNoteLength && live.beat < it.end - MinNoteLength } == true
+    val canSplit get() = region?.takeIf { cell == null }?.let { live.beat > it.start + MinNoteLength && live.beat < it.end - MinNoteLength } == true
     /** At the playhead, on the snap grid unless that would miss the region. */
     fun splitRegion() {
         val r = region ?: return
@@ -435,7 +437,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** Puts a whole library file on an audio track at the playhead's bar, adding the track if needed. */
     fun placeAudio(file: String) {
         viewModelScope.launch {
-            val seconds = withContext(Dispatchers.IO) { (File(audio.dir, file).length() - 44) / 4.0 / com.riffforge.storage.LibraryRate / channelsOf(file) }
+            val seconds = secondsOf(file)
             val start = project.bars.down(live.beat)
             edit { p ->
                 val onto = p.track(trackId)?.takeIf { it.instrument == Instrument.Audio }
@@ -445,6 +447,17 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
                 with.updateTrack(t.id) { t }.addClip(t.id, AudioClip(file), start, seconds)
             }
             project.tracks.find { t -> t.regions.any { it.clip?.file == file } }?.let { selectTrack(it.id) }
+        }
+    }
+
+    private suspend fun secondsOf(file: String) = withContext(Dispatchers.IO) { (File(audio.dir, file).length() - 44) / 4.0 / com.riffforge.storage.LibraryRate / channelsOf(file) }
+
+    /** Puts a library file in a cell. */
+    fun audioToCell(track: Long, scene: Long, file: String) {
+        viewModelScope.launch {
+            val seconds = secondsOf(file)
+            edit { it.putCell(track, scene, Region(0, 0.0, it.wholeBars(it.tempo.beat(seconds)), clip = AudioClip(file))) }
+            openCell(track, scene)
         }
     }
 
@@ -476,7 +489,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         val t = trackId ?: return
         val firstNew = project.nextId
         edit { it.addNote(t, note, regionId) }
-        val home = track?.regions?.find { r -> r.notes.any { it.id >= firstNew } } ?: return
+        val home = sheet.find { r -> r.notes.any { it.id >= firstNew } } ?: return
         regionId = home.id
         notes = home.notes.filter { it.id >= firstNew }.map { it.id }.toSet()
     }
@@ -522,7 +535,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         if (clip.isEmpty()) return
         val grid = snap.beats.takeIf { it > 0 } ?: 0.25
         // Duplicates land in the next whole beat after the selection.
-        val at = if (atPlayhead) max(0.0, snap(live.beat - r.start, grid)) else kotlin.math.ceil(clip.maxOf { it.end } - 1e-6)
+        val at = if (atPlayhead) max(0.0, snap(head.beat - r.start, grid)) else kotlin.math.ceil(clip.maxOf { it.end } - 1e-6)
         var pasted = emptySet<Long>()
         edit { p -> p.pasteNotes(r.id, clip, at).also { pasted = it.second }.first }
         notes = pasted
@@ -545,7 +558,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
             if (powerChord) it.enterPowerChord(t.id, regionId, c.string, fret, c.beat, length, articulation, expression)
             else it.enterFret(t.id, regionId, c.string, fret, c.beat, length, articulation = articulation, expression = expression)
         }
-        val added = track?.regions?.find { r -> r.notes.any { it.id >= firstNew } } ?: return
+        val added = sheet.find { r -> r.notes.any { it.id >= firstNew } } ?: return
         regionId = added.id
         notes = emptySet()
         if (!live.playing) audition(t, added.notes.filter { it.id >= firstNew })
@@ -559,7 +572,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     fun noteAtCursor(): Note? {
         val t = track ?: return null
-        val r = t.regions.find { tabCursor.beat >= it.start - 1e-6 && tabCursor.beat < it.end - 1e-6 } ?: return null
+        val r = sheet.find { tabCursor.beat >= it.start - 1e-6 && tabCursor.beat < it.end - 1e-6 } ?: return null
         val at = fingering(r.notes, t.strings)
         return r.notes.find { at[it.id]?.string == tabCursor.string && abs(r.start + it.start - tabCursor.beat) < 0.04 }
     }
@@ -568,7 +581,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     fun tabDelete() {
         if (notes.isNotEmpty()) { deleteNotes(); return }
         val n = noteAtCursor()
-        if (n != null) edit { p -> p.tracks.flatMap { it.regions }.find { r -> r.notes.any { it.id == n.id } }?.let { p.deleteNotes(it.id, setOf(n.id)) } ?: p }
+        if (n != null) edit { p -> p.tracks.flatMap { it.material }.find { r -> r.notes.any { it.id == n.id } }?.let { p.deleteNotes(it.id, setOf(n.id)) } ?: p }
         else tabCursor = tabCursor.copy(beat = max(0.0, tabCursor.beat - step))
     }
 
@@ -669,32 +682,43 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         val take = take
-        if (take != null) { finishTake(take); return }
+        if (take != null) { val at = heardBeat(); finishTake(take); endJam(at); return }
         finishHeldNotes()
         val recorded = passes; val on = takeFrom?.first; val at = heardBeat()
-        recording = false; passes = null; takeFrom = null
+        recording = false; passes = null; takeFrom = null; recordCell = null
         AudioController.stopTransport()
         AudioController.hush(null)
         if (recorded != null && on != null) keepPasses(on, recorded, at)
+        endJam(at)
     }
 
     fun toStart() {
         val to = if (project.loopOn && live.beat > project.loopStart + 0.01) project.loopStart else 0.0
-        if (live.playing && !recording) AudioController.play(to) else { if (recording) stop(); AudioController.seek(to) }
+        if (live.playing && !recording && !performing) { jam?.let { sendJam(it.restart(to), to) }; AudioController.play(to) }
+        else { if (recording || performing) stop(); AudioController.seek(to) }
     }
 
     /** Moves the playhead to the nearest grid line, counted from the bar so odd meters stay on it. */
-    fun seekNear(beat: Double, grid: Double) {
+    fun seekNear(beat: Double, grid: Double) = seek(near(beat, grid))
+    private fun near(beat: Double, grid: Double): Double {
         val b = max(0.0, beat); val bar = project.bars.down(b)
-        seek(min(bar + snap(b - bar, grid), project.bars.barStart(project.bars.bar(b) + 1)))
+        return min(bar + snap(b - bar, grid), project.bars.barStart(project.bars.bar(b) + 1))
     }
-    fun seek(beat: Double) { if (!recording) AudioController.seek(max(0.0, beat)) }
+    /** In an editor. A cell has a time of its own, where only the place to paste can be moved. */
+    fun seekSheet(beat: Double, grid: Double) { if (cell == null) seekNear(beat, grid) else cellAt = min(near(beat, grid), region!!.length) }
+    fun seek(beat: Double) {
+        if (recording || performing) return
+        jam?.let { if (live.playing) sendJam(it.restart(project.bars.down(max(0.0, beat))), max(0.0, beat)) }
+        AudioController.seek(max(0.0, beat))
+    }
 
     fun toggleRecord() {
         if (recording) { stop(); return }
         val t = track ?: return
         if (busy) return
         if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
+        if (cell != null && gridShown) { recordInCell(t); return }
+        if (performing || jam != null) stop()
         recordFrom = if (project.loopOn) project.loopStart else project.bars.down(max(0.0, live.beat))
         val countIn = if (countIn) project.bars.barLength(recordFrom) else 0.0
         if (t.instrument == Instrument.Audio) { startTake(t, countIn); return }
@@ -778,6 +802,150 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Live Loops ----------------------------------------------------------------------------
+
+    /** Shows the grid in place of the arrangement. */
+    var gridShown by mutableStateOf(false); private set
+    fun showGrid(on: Boolean) {
+        gridShown = on
+        // Beside the song the editors show the song.
+        if (!on && cell != null) selectRegion(track?.regions?.let { rs -> (rs.findLast { live.beat >= it.start && live.beat < it.end } ?: rs.firstOrNull())?.id })
+    }
+    /** The cell open in the editors, if any. */
+    val cell get() = project.cellOf(regionId)
+    /** What the editors show: a cell by itself, or everything on the track. */
+    val sheet: List<Region> get() = if (cell != null) listOf(region!!) else track?.regions.orEmpty()
+    private var cellAt by mutableDoubleStateOf(0.0)
+    /** Where the editors are: in the song, or in the cell that is open. */
+    val head = object : Playhead {
+        private val turn get() = trackId?.let { jam?.now(it, live.beat) }?.takeIf { t -> t.cell == regionId && cell?.let { t.sounds(it, live.beat) } == true }
+        override val playing get() = live.playing && (cell == null || turn != null)
+        override val beat get() = if (cell == null) live.beat else turn?.takeIf { live.playing }?.let { (live.beat - it.at).mod(region!!.length) } ?: cellAt
+    }
+
+    /** What has been launched, until playback stops. */
+    var jam by mutableStateOf<Jam?>(null); private set
+    /** Whether what is launched will be kept in the song. */
+    var performing by mutableStateOf(false); private set
+    private var performFrom = 0.0
+    /** The cell that notes are being recorded into. */
+    private var recordCell: Long? = null
+    /** How far ahead cells are written out for the engine. */
+    private var written = 0.0
+    private var idle = 0
+
+    private fun sendJam(new: Jam?, at: Double = AudioController.position) {
+        jam = new
+        idle = 0
+        if (new == null) { AudioController.perform(null); return }
+        val from = at - 8; val to = max(at, new.turns.values.maxOfOrNull { it.last().at } ?: 0.0) + Ahead
+        written = to
+        AudioController.perform { it.performed(new, from, to) }
+    }
+
+    /** Called on every frame. */
+    fun tick() {
+        val j = jam ?: return
+        if (!live.playing) { if (++idle > 120) stop(); return }  // the sound output went away
+        idle = 0
+        if (live.beat > written - Ahead / 2) sendJam(j)
+    }
+
+    /** Launches cells by track, silences tracks given null, or with [song] returns them to their regions. */
+    private fun launch(what: Map<Long, Long?>, song: Boolean = false) {
+        if (what.isEmpty()) return
+        if (!live.playing && jam == null) {
+            if (what.values.all { it == null }) return
+            val at = project.bars.down(max(0.0, live.beat))
+            sendJam(what.entries.fold(Jam()) { j, (t, c) -> j.queue(t, at, c) }, at)
+            AudioController.play(at)
+            return
+        }
+        // Time to work out what comes next and hand it over. What other devices play goes out earlier still.
+        val ready = 0.12 + (project.tracks.maxOfOrNull { it.midiOut.earlyMs } ?: 0) / 1000.0
+        val soon = project.tempo.let { it.beat(it.seconds(AudioController.position) + ready) }
+        val first = if (performing) performFrom else if (recording) recordFrom else 0.0
+        val at = if (soon <= first) first else project.launchBeat(soon)
+        sendJam(what.entries.fold(jam ?: Jam()) { j, (t, c) -> j.queue(t, at, c, song) })
+    }
+
+    /** Starts a cell, or stops it if it is playing, or changes its mind about whichever was to come next. */
+    fun tapCell(track: Long, c: Cell) {
+        val id = c.region.id; val now = AudioController.position
+        val playing = jam?.now(track, now)?.takeIf { it.cell == id && it.sounds(c, now) } != null
+        val next = jam?.next(track, now)
+        if (next != null && (next.cell == id || playing)) sendJam(jam!!.cancel(track, now))
+        else launch(mapOf(track to if (playing) null else id))
+    }
+    fun stopCells(track: Long) { if (jam != null || live.playing) launch(mapOf(track to null)) }
+    fun stopAllCells() { jam?.let { j -> launch(j.turns.filterValues { !it.last().song }.mapValues { null }) } }
+    fun backToSong(track: Long) { if (jam?.turns?.containsKey(track) == true) launch(mapOf(track to null), true) }
+    /** Tracks without a cell in the scene fall silent. */
+    fun launchScene(scene: Long) = launch(project.tracks.associate { it.id to it.cell(scene)?.region?.id })
+
+    /** Starts recording the performance into the song, playing from the playhead if need be, or finishes it. */
+    fun togglePerforming() {
+        if (performing) { stop(); return }
+        if (recording || busy) return
+        if (live.playing) { performFrom = project.bars.down(max(0.0, live.beat)); performing = true; sendJam(jam ?: Jam()); return }
+        performFrom = project.bars.down(max(0.0, live.beat))
+        performing = true
+        sendJam(Jam(), performFrom)
+        AudioController.play(performFrom, if (countIn) project.bars.barLength(performFrom) else 0.0)
+    }
+
+    private fun endJam(at: Double) {
+        val j = jam ?: return
+        val keep = performing
+        performing = false
+        sendJam(null)
+        if (!keep) return
+        // Nobody stops exactly on the line. What sounded was going to finish its bar.
+        val to = project.bars.up(at - 0.5)
+        if (to <= performFrom + 1e-6) return
+        val before = project
+        edit { it.keep(j, performFrom, to) }
+        if (project !== before) { message = "The performance is in the Tracks area."; showGrid(false) }
+    }
+
+    private fun recordInCell(t: Track) {
+        val c = cell ?: return
+        if (!t.instrument.hasNotes) { message = "Audio is recorded in the Tracks area. From there, copy the region to Live Loops."; return }
+        if (performing) { message = "Finish recording the performance first."; return }
+        recordKey = "record${System.nanoTime()}"
+        val now = jam?.now(t.id, live.beat)
+        if (live.playing && now?.cell == c.region.id) { recordCell = c.region.id; recordFrom = now.at; recording = true; return }
+        if (live.playing) stop()
+        recordCell = c.region.id
+        recordFrom = project.bars.down(max(0.0, live.beat))
+        recording = true
+        sendJam(Jam().queue(t.id, recordFrom, c.region.id), recordFrom)
+        AudioController.play(recordFrom, if (countIn) project.bars.barLength(recordFrom) else 0.0)
+    }
+
+    var cellClipboard by mutableStateOf<Cell?>(null); private set
+    fun copyCell(c: Cell) { cellClipboard = c }
+    /** Notes cannot go on an audio track, nor audio on another. */
+    fun fits(t: Track, r: Region) = if (r.isAudio) t.instrument == Instrument.Audio else t.instrument.hasNotes
+    fun pasteCell(track: Long, scene: Long) { cellClipboard?.let { c -> edit { it.putCell(track, scene, c.region, c.loop) }; openCell(track, scene) } }
+    fun newCell(track: Long, scene: Long, kind: RegionKind) { edit { it.newCell(track, scene, kind) }; openCell(track, scene) }
+    private fun openCell(track: Long, scene: Long) { project.track(track)?.cell(scene)?.let { selectRegion(it.region.id) } }
+    fun regionToCell(region: Long, track: Long, scene: Long) { edit { it.regionToCell(region, track, scene) }; openCell(track, scene) }
+    /** To the first free cell of its track, adding a scene if there is none. */
+    fun regionToGrid() {
+        val r = region ?: return; val t = track ?: return
+        val free = project.scenes.find { t.cell(it.id) == null }
+        if (free == null && project.scenes.size >= MaxScenes) { message = "All $MaxScenes scenes have a cell on this track."; return }
+        edit { p -> (if (free == null) p.addScene() else p).let { it.regionToCell(r.id, t.id, (free ?: it.scenes.last()).id) } }
+        project.track(t.id)?.cells?.lastOrNull()?.let { c -> message = "Copied to ${project.scenes.find { it.id == c.scene }?.name} in Live Loops." }
+    }
+    /** Puts one time round of a cell into the song at the playhead's bar, in place of what is there. */
+    fun cellToSong(track: Long, c: Cell) {
+        val at = project.bars.down(max(0.0, live.beat))
+        edit { it.keep(Jam().queue(track, at, c.region.id), at, at + c.region.length) }
+        message = "Copied to bar ${project.bars.bar(at) + 1} of the song."
+    }
+
     // --- MIDI keyboards --------------------------------------------------------------------------
 
     private val midiDown = java.util.concurrent.ConcurrentHashMap<Int, Track>()
@@ -836,6 +1004,15 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun commit(track: Long, pitch: Int, n: LiveNote, now: Double = heardBeat()) {
         if (n.start < recordFrom - 0.25) return  // played during the count-in
+        recordCell?.let { id ->
+            val r = project.regionOf(id) ?: return
+            val began = jam?.turns?.get(track)?.lastOrNull { it.cell == id }?.at ?: return
+            // Played a moment before the loop came round, a note belongs to its first beat.
+            val at = (max(began, n.start) - began).mod(r.length).let { if (it > r.length - 0.1) 0.0 else it }
+            edit(recordKey) { it.addNote(track, Note(0, at, max(MinNoteLength, min(now - n.start, r.length - at)), pitch, n.velocity, n.articulation, n.string, n.expression), id) }
+            lastEditAt = Long.MAX_VALUE / 2
+            return
+        }
         val start = max(recordFrom, n.start)
         val end = if (now < start) project.loopEnd else now  // the cycle wrapped while the note was held
         passes?.let { all ->
@@ -851,7 +1028,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         project.track(track)?.regions?.find { r -> r.notes.any { it.id >= firstNew } }?.let { recordRegion = it.id; regionId = it.id }
     }
 
-    override fun onCleared() { midi.close(); saveNow() }
+    override fun onCleared() { midi.close(); AudioController.perform(null); saveNow() }
 
-    private companion object { const val MaxMidiBytes = 16 shl 20 }
+    private companion object { const val MaxMidiBytes = 16 shl 20; const val Ahead = 256.0 }
 }

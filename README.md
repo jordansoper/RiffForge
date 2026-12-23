@@ -2,7 +2,7 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 7.** Multiple projects, regions, track stacks, external MIDI tracks, take folders with swipe comping, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 8.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -10,6 +10,7 @@ Not built:
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Regions with Flex edits hold a second copy of their part. Imports are limited to 15 minutes.
 - **MIDI clock, and controllers other than volume and pan, on external MIDI tracks.**
+- **All of Live Loops.** Audio cannot be recorded straight into a cell, cells all share one start setting, and a cell either loops or plays once.
 - **Notes on a stack's main track.** They have to be on the tracks inside.
 - **Pitch bend on MIDI import.** Notes come in; bends and controllers do not.
 
@@ -56,7 +57,7 @@ app/src/main/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── storage/              Projects, audio library, capture library
-    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
+    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, LoopGrid, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
 ```
 
 ## New tracks
@@ -74,6 +75,22 @@ Recording round the cycle, or over a region, makes a take folder: a region that 
 - "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.
 
 A folder keeps one comp. The logic is in `model/Takes.kt`.
+
+## Live Loops
+
+The grid button beside + swaps the Tracks area for a grid with a row for each track and a column for each scene.
+
+- Tap an empty cell to make a MIDI, pattern or session player cell, add an audio file, or copy the selected region there. "Copy to Live Loops" in the Region menu does the last from the Tracks area.
+- Tap a cell to launch it, and again to stop it. It starts on the next line of the start setting (1 bar unless changed). Tapping something that is still waiting takes it back.
+- Launching a scene launches its whole column. Tracks without a cell there fall silent.
+- A track that has played a cell leaves its regions out until playback stops, or until you tap the yellow arrow beside it.
+- "Record performance" writes what you launch into the Tracks area, in place of what those tracks had there. Undo takes it back in one step. Launch during the count-in to start on the first bar.
+- With a MIDI cell selected, the ordinary Record button records into it, round and round.
+- ⋮ on a cell sets its length and whether it loops, and opens it in the editor.
+
+The cycle is ignored while cells play. Session players in cells follow the chords of the first bars of the song. Audio cells follow the tempo only with Flex on; launched at another tempo than the start of the song, a stretched cell needs a moment to be worked out.
+
+The engine knows nothing of cells. `model/Grid.kt` writes them out as regions ahead of the playhead, so they start on the exact frame, and recording a performance keeps those regions.
 
 ## Flex Time and Flex Pitch
 

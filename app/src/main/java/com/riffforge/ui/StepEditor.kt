@@ -159,8 +159,8 @@ private fun Grid(
         val w = size.width / shown; val h = StepRowHeight.toPx(); val gap = 1.5.dp.toPx(); val radius = CornerRadius(4.dp.toPx())
         val beat = (1 / pattern.rate).roundToInt().coerceAtLeast(1)
         // The step being played, if the playhead is in this region.
-        val local = vm.live.beat - region.start
-        val playing = if (vm.live.playing && local >= 0 && local < region.length) (local / pattern.rate).toInt() % pattern.length else -1
+        val local = vm.head.beat - region.start
+        val playing = if (vm.head.playing && local >= 0 && local < region.length) (local / pattern.rate).toInt() % pattern.length else -1
         pattern.rows.forEachIndexed { r, row ->
             for (x in 0 until min(shown, pattern.length - first)) {
                 val i = first + x; val s = row.steps[i]

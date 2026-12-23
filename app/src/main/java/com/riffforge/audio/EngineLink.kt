@@ -42,7 +42,7 @@ internal class EngineLink(private val target: Long) {
 
     /** Bends and slides are timed in seconds, so a new tempo needs the notes worked out again. */
     fun sameArrangement(a: Project, b: Project): Boolean {
-        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.strings, it.instrument.isStringed, it.automation, it.samples) } }
+        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.cells, it.strings, it.instrument.isStringed, it.automation, it.samples) } }
         return a.bpm == b.bpm && a.timeSignature == b.timeSignature && a.tempoChanges == b.tempoChanges && a.meterChanges == b.meterChanges &&
             ((a.tracks === b.tracks && a.buses === b.buses && a.master === b.master) || parts(a) == parts(b))
     }

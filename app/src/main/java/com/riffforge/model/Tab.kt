@@ -65,7 +65,7 @@ fun Project.enterFret(
     if (pitch > 127) return this
     val id = nextId
     val added = addNote(trackId, Note(0, start, length, pitch, velocity, articulation, string, expression), preferred)
-    val region = added.track(trackId)?.regions?.find { r -> r.notes.any { it.id >= id } } ?: return this
+    val region = added.track(trackId)?.material?.find { r -> r.notes.any { it.id >= id } } ?: return this
     val new = region.notes.first { it.id >= id }
     val at = fingering(region.notes.filter { it.id != new.id }, strings)
     return added.updateRegion(region.id) { r ->
@@ -98,8 +98,8 @@ fun Project.enterPowerChord(
 fun Project.retune(trackId: Long, tuning: Tuning, keepFrets: Boolean): Project = updateTrack(trackId) { t ->
     val old = t.strings
     val preset = tuning in t.tunings
-    t.copy(tuning = if (preset) tuning.name else null, customTuning = tuning.takeIf { !preset }, regions = t.regions.map { r ->
-        if (r.generated) return@map r  // whoever plays it will play it in the new tuning
+    t.copy(tuning = if (preset) tuning.name else null, customTuning = tuning.takeIf { !preset }).mapMaterial { r ->
+        if (r.generated) return@mapMaterial r  // whoever plays it will play it in the new tuning
         val at = if (keepFrets) fingering(r.notes, old) else emptyMap()
         r.copy(notes = r.notes.map { n ->
             // Count from the thinnest string, so extra low strings are added underneath.
@@ -107,5 +107,5 @@ fun Project.retune(trackId: Long, tuning: Tuning, keepFrets: Boolean): Project =
             val open = string?.let { tuning.strings.getOrNull(it) }
             if (open == null) n.copy(string = null) else n.copy(string = string, pitch = (open + at.getValue(n.id).fret).coerceIn(0, 127))
         })
-    })
+    }
 }

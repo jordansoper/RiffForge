@@ -41,12 +41,12 @@ fun TabEditor(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (!track.instrument.isStringed) { EmptyHint("Tab is for guitar and bass tracks. ${track.name} uses the piano roll."); return }
     val view = rememberEditorView(vm)
     var width by remember { mutableFloatStateOf(0f) }
-    FollowPlayhead(view, vm.live) { width }
+    FollowPlayhead(view, vm.head) { width }
     ShowRegion(vm, view) { width }
     val strings = track.strings
     LaunchedEffect(strings.size) { if (vm.tabCursor.string !in strings.indices) vm.tabCursor = vm.tabCursor.copy(string = 0) }
-    val placed = remember(track.regions, strings) { track.regions.associate { it.id to fingering(it.notes, strings) } }
-    val lost = track.regions.sumOf { r -> r.notes.size - placed.getValue(r.id).size }
+    val placed = remember(vm.sheet, strings) { vm.sheet.associate { it.id to fingering(it.notes, strings) } }
+    val lost = vm.sheet.sumOf { r -> r.notes.size - placed.getValue(r.id).size }
 
     Column(modifier.background(Studio.Window)) {
         EditorToolbar(vm, track) {
@@ -60,7 +60,7 @@ fun TabEditor(vm: DawViewModel, modifier: Modifier = Modifier) {
                 EditorRuler(vm, view)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Staff(vm, track, view, strings, placed) { width = it }
-                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
                 }
             }
         }
@@ -108,7 +108,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                 val rows = Rows(size.height.toFloat(), strings.size, this)
                 val s = rows.string(p.y)
                 val head = 26.dp.toPx()
-                return vm.track?.regions.orEmpty().flatMap { r -> r.notes.filter { it.start < r.length && at[r.id]?.get(it.id)?.string == s }.map { r to it } }
+                return vm.sheet.flatMap { r -> r.notes.filter { it.start < r.length && at[r.id]?.get(it.id)?.string == s }.map { r to it } }
                     .filter { (r, n) -> val x = view.x(r.start + n.start); p.x >= x - 8.dp.toPx() && p.x < x + max(head, (n.length * view.pxPerBeat).toFloat()) }
                     .maxByOrNull { (r, n) -> r.start + n.start }
             }
@@ -214,7 +214,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
         onWidth(size.width)
         val rows = Rows(size.height, strings.size, this)
         drawRect(Studio.Lane)
-        val regions = vm.track?.regions.orEmpty()
+        val regions = vm.sheet
         regions.forEach { r ->
             drawRect(color.copy(alpha = if (r.id == vm.regionId) 0.10f else 0.04f), Offset(view.x(r.start), 0f), Size((r.length * view.pxPerBeat).toFloat(), size.height))
         }
@@ -295,7 +295,7 @@ private fun FretPad(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxWidth
 fun TuningMenu(vm: DawViewModel, track: Track) {
     var chosen by remember { mutableStateOf<Tuning?>(null) }
     TuningChoice(vm, track.instrument.isBass, track.currentTuning) { t ->
-        if (t.strings == track.strings || track.regions.all { it.notes.isEmpty() || it.generated }) vm.edit { it.retune(track.id, t, false) } else chosen = t
+        if (t.strings == track.strings || track.material.all { it.notes.isEmpty() || it.generated }) vm.edit { it.retune(track.id, t, false) } else chosen = t
     }
     chosen?.let { t ->
         AlertDialog(

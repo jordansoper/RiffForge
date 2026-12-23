@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.model.*
@@ -66,7 +67,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     val view = rememberEditorView(vm)
     val pitches = remember { PitchViewport(with(density) { 20.dp.toPx() }) }
     var gridSize by remember { mutableStateOf(Size.Zero) }
-    FollowPlayhead(view, vm.live) { gridSize.width }
+    FollowPlayhead(view, vm.head) { gridSize.width }
 
     ShowRegion(vm, view) { gridSize.width }
     // Bring the notes into view when another region or track is opened.
@@ -84,9 +85,9 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
             Keys(vm, track, pitches)
             Column(Modifier.weight(1f)) {
                 EditorRuler(vm, view)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { gridSize = Size(it.width.toFloat(), it.height.toFloat()); pitches.height = gridSize.height }) {
                     NoteGrid(vm, track, view, pitches) { if (it != gridSize) { gridSize = it; pitches.height = it.height } }
-                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                    Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
                 }
                 VelocityLane(vm, track, view)
             }
@@ -218,8 +219,8 @@ fun EditorRuler(vm: DawViewModel, view: TimeViewport) {
         Modifier.fillMaxWidth().height(EditorRulerHeight).background(Studio.Panel).clipToBounds().semantics { contentDescription = "Editor ruler" }.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(); down.consume()
-                vm.seekNear(view.beat(down.position.x), vm.snap.beats)
-                drag(down.id) { it.consume(); vm.seekNear(view.beat(it.position.x), vm.snap.beats) }
+                vm.seekSheet(view.beat(down.position.x), vm.snap.beats)
+                drag(down.id) { it.consume(); vm.seekSheet(view.beat(it.position.x), vm.snap.beats) }
             }
         },
     ) {
@@ -236,7 +237,7 @@ fun EditorRuler(vm: DawViewModel, view: TimeViewport) {
             }
             at += step
         }
-        val x = view.x(vm.live.beat)
+        val x = view.x(vm.head.beat)
         if (x >= 0) drawCircle(Color.White, 4.dp.toPx(), Offset(x, size.height - 4.dp.toPx()))
     }
 }
@@ -259,7 +260,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
         Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Note grid" }.pointerInput(track.id) {
             fun hit(at: Offset): Placed? {
                 val b = view.beat(at.x); val p = pitches.pitch(at.y); val pad = 6.dp.toPx() / view.pxPerBeat
-                val all = vm.track?.regions.orEmpty().flatMap { r -> r.notes.filter { it.pitch == p && it.start < r.length }.map { Placed(r, it) } }
+                val all = vm.sheet.flatMap { r -> r.notes.filter { it.pitch == p && it.start < r.length }.map { Placed(r, it) } }
                 return all.findLast { b >= it.start && b < it.start + it.note.length } ?: all.findLast { b >= it.start - pad && b < it.start + it.note.length + pad }
             }
             fun audition(pitch: Int, v: Float, a: Articulation, e: Expression) {
@@ -377,7 +378,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
             if (if (drums) p !in DrumNames else isBlackKey(p)) drawRect(Studio.LaneAlt, Offset(0f, y), Size(size.width, row))
             drawLine(if (p % 12 == 0 && !drums) Color(0x40FFFFFF) else Color(0x0FFFFFFF), Offset(0f, y + row), Offset(size.width, y + row))
         }
-        val regions = vm.track?.regions.orEmpty()
+        val regions = vm.sheet
         regions.forEach { r ->
             val x = view.x(r.start); val w = (r.length * view.pxPerBeat).toFloat()
             drawRect(color.copy(alpha = if (r.id == vm.regionId) 0.10f else 0.04f), Offset(x, 0f), Size(w, size.height))

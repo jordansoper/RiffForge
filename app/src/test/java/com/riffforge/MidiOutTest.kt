@@ -81,6 +81,15 @@ class MidiOutTest {
         assertEquals("92 43 7F@3020", notes())
     }
 
+    @Test fun `a note is cut short by what is launched after it began`() {
+        val p = song(note(0.0, 16.0)); player.update(p); halt(0)
+        val next = song(note(0.0, 2.0), note(2.0, 1.0, 64))
+        play(p, 1800) { if (it == 497) player.update(next) }
+        assertEquals("92 3C 7F@1020 82 3C 00@2020 92 40 7F@2020 82 40 00@2520", notes())
+        sent.clear(); play(p, 700, 5000, from = 0.0, jump = 3) { if (it == 497) player.update(song()) }
+        assertTrue(notes(), notes().startsWith("92 3C 7F@5020 82 3C 00@55"))
+    }
+
     @Test fun `edits, mutes and a cycle switched off are followed while playing`() {
         val p = song(note(0.0, 8.0), note(2.0, 1.0, 64)).copy(loopOn = true, loopStart = 0.0, loopEnd = 1.0); player.update(p)
         halt(0)
