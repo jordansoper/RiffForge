@@ -125,7 +125,8 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
             if (vm.automating && sum != null) AutomationTarget(vm, sum, Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp))
             else Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 StackMuteSolo(vm, s)
-                if (!compact) MiniFader(sum?.gain ?: s.gain, color, "${s.name} volume", { vm.setStackGain(s, it) }, Modifier.weight(1f).padding(horizontal = 6.dp))
+                if (!compact) MiniFader(sum?.gain ?: s.gain, color, "${s.name} volume", { vm.setStackGain(s, it) }, Modifier.weight(1f).padding(horizontal = 6.dp),
+                    shown = { sum?.let { vm.shown(it, null to VolumeParam) } ?: s.gain }, onTouch = { on -> sum?.let { vm.touchControl(it, null to VolumeParam, on) } })
             }
         }
     }

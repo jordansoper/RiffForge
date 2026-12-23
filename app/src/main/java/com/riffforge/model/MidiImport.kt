@@ -14,7 +14,7 @@ private class Reader(val data: ByteArray, var at: Int, val end: Int) {
 }
 
 private class RawNote(val on: Long, val off: Long, val pitch: Int, val velocity: Int)
-private class RawTrack(val name: String?, val channel: Int, val program: Int, val notes: List<RawNote>)
+private class RawTrack(val name: String?, val channel: Int, val program: Int, val notes: List<RawNote>, val wheels: Map<Int, List<Pair<Long, Float>>>, val bendRange: Int)
 
 private fun instrumentFor(channel: Int, program: Int) = when {
     channel == 9 -> when (program) { 24, 25 -> Instrument.DrumMachine; 32, 40 -> Instrument.JazzKit; else -> Instrument.Drums }
@@ -51,7 +51,7 @@ data class MidiImport(val project: Project, val skippedTracks: Int)
 
 /**
  * Reads a Standard MIDI File of type 0 or 1 into a new project: notes, track names, tempo and time signature
- * changes and markers. Pitch bend and controllers are left out.
+ * changes, markers, and the wheels in [PlayedWheels]. Other controllers are left out.
  */
 fun importMidi(data: ByteArray, name: String): MidiImport {
     val file = Reader(data, 0, data.size)
@@ -76,6 +76,15 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
         val programs = HashMap<Int, Int>()
         val sounding = HashMap<Pair<Int, Int>, ArrayDeque<Pair<Long, Int>>>()
         val notes = sortedMapOf<Int, MutableList<RawNote>>()
+        val wheels = HashMap<Pair<Int, Int>, MutableList<Pair<Long, Float>>>(); val parameter = HashMap<Int, Int>(); val ranges = HashMap<Int, Int>()
+        fun turn(channel: Int, number: Int, value: Float) { wheels.getOrPut(channel to number) { mutableListOf() } += tick to value }
+        fun control(channel: Int, number: Int, value: Int) = when (number) {
+            101 -> parameter[channel] = value shl 7 or (parameter[channel] ?: 0).and(0x7F)
+            100 -> parameter[channel] = (parameter[channel] ?: 0).and(0x3F80) or value
+            6 -> if (parameter[channel] == 0) ranges[channel] = value.coerceIn(1, MaxBendRange) else Unit
+            ModWheel, ExpressionPedal -> turn(channel, number, value / 127f)
+            else -> Unit
+        }
         fun off(channel: Int, pitch: Int) {
             val (on, velocity) = sounding[channel to pitch]?.removeFirstOrNull() ?: return
             if (tick > on) notes.getOrPut(channel) { mutableListOf() } += RawNote(on, tick, pitch, velocity)
@@ -103,13 +112,15 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
                     0x9 -> { val v = body.byte(); if (v == 0) off(channel, a and 0x7F) else sounding.getOrPut(channel to (a and 0x7F)) { ArrayDeque() }.addLast(tick to (v and 0x7F)) }
                     0x8 -> { body.byte(); off(channel, a and 0x7F) }
                     0xC -> programs.putIfAbsent(channel, a and 0x7F)
-                    0xD -> {}
+                    0xD -> turn(channel, PressureWheel, (a and 0x7F) / 127f)
+                    0xB -> control(channel, a and 0x7F, body.byte() and 0x7F)
+                    0xE -> turn(channel, BendWheel, bendOf(a and 0x7F, body.byte() and 0x7F))
                     else -> body.byte()
                 }
             }
         } catch (e: MidiFormatException) { if (notes.isEmpty() && sounding.isEmpty() && found.isEmpty()) throw e }
         sounding.keys.toList().forEach { (c, p) -> while (sounding[c to p]!!.isNotEmpty()) off(c, p) }  // never released
-        notes.forEach { (channel, list) -> found += RawTrack(trackName, channel, programs[channel] ?: 0, list) }
+        notes.forEach { (channel, list) -> found += RawTrack(trackName, channel, programs[channel] ?: 0, list, wheels.filterKeys { it.first == channel }.mapKeys { it.key.second }, ranges[channel] ?: 2) }
     }
     if (found.isEmpty()) throw MidiFormatException("The MIDI file has no notes.")
 
@@ -132,11 +143,16 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
         val count = names.merge(base, 1, Int::plus)!!
         val from = bars.down(beat(raw.notes.minOf { it.on })); val to = bars.up(beat(raw.notes.maxOf { it.off }))
         val notes = raw.notes.sortedBy { it.on }.map { Note(id++, beat(it.on) - from, max(MinNoteLength, beat(it.off - it.on)), it.pitch, (it.velocity / 127f).coerceAtLeast(0.05f)) }
+        val wheels = raw.wheels.mapNotNull { (n, moves) ->
+            val points = mutableListOf(AutomationPoint(from, wheelRest(n)!!))
+            moves.forEach { (tick, v) -> beat(tick).let { if (it < to) points.move(max(from, it), v) } }
+            points.thinned().takeIf { p -> p.any { it.value != wheelRest(n) } }?.let { p -> Wheel(n, p.map { it.copy(beat = it.beat - from) }) }
+        }
         // Written below standard tuning? Take the first one that reaches.
         val tunings = instrument.tunings
         val low = notes.minOf { it.pitch }
         val tuning = if (instrument.isStringed) tunings.sortedBy { if (it.name == StandardTuning) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
-        Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, regions = listOf(Region(id++, from, to - from, notes)), tuning = tuning)
+        Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, regions = listOf(Region(id++, from, to - from, notes, wheels = wheels)), tuning = tuning, bendRange = raw.bendRange)
     }
     val project = Project(
         name, bpm = tempos[0L] ?: 120, timeSignature = meters[0L] ?: start, tracks = tracks, nextId = id,

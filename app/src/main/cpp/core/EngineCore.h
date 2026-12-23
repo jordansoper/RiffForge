@@ -63,6 +63,9 @@ public:
     void setTrackMix(int channel, float gain, float pan, bool mute, bool solo) noexcept;
     void setFxChain(int channel, uint64_t chain) noexcept;
     void setFxParam(int channel, int fx, int param, float value) noexcept;
+    // A keyboard's wheel or pedal (Lane::Bend and so on). It takes over from what the song has for it, until
+    // playback next starts or goes round the cycle.
+    void setWheel(int track, int wheel, float value) noexcept;
     // Where a track goes: a bus, or -1 for the stereo output, plus a post-fader level to each bus.
     void setRouting(int track, int bus, const std::array<float, kBuses>& sends) noexcept;
 
@@ -108,6 +111,7 @@ private:
         float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
         double start = 0;  // where in the sample the clip begins
         Fade in{}, out{};
+        double bent = 1;   // for notes: how much the wheels speed it up
         void fade(float frames) { slope = -1.f / frames; }
     };
     struct Params {  // written by control threads
@@ -117,6 +121,8 @@ private:
         std::atomic<float> gain{0.7f}, pan{0.f};
         std::atomic<bool> mute{false}, solo{false};
         std::atomic<uint64_t> chain{0};
+        std::array<std::atomic<float>, kWheels> wheels{0.f, 0.f, 1.f, 0.f};
+        std::array<std::atomic<uint32_t>, kWheels> wheelMoves{};
         std::array<std::atomic<NeuralUnit*>, NeuralUnit::KindCount> neural{};
         std::array<std::array<std::atomic<float>, kFxParams>, kNumFx> fx;
     };
@@ -131,6 +137,8 @@ private:
     Player& freePlayer() noexcept;
     void startClip(const Clip& c, double at) noexcept;
     void renderPlayers(int from, int n) noexcept;
+    void turnWheels(double position, int frames) noexcept;
+    void releaseWheels() noexcept;
     double tempo() const noexcept;
     void refreshMeter(bool exactly = false) noexcept;
     void adoptArrangement() noexcept;
@@ -172,6 +180,14 @@ private:
     std::array<float, kChannels> mGain{}, mPan{};  // after automation
     std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
     bool mAnySolo = false;
+    struct Wheels {
+        std::array<float, kWheels> now{0.f, 0.f, 1.f, 0.f};
+        std::array<uint32_t, kWheels> moves{};  // as of when the song last took over
+        float level = 1.f;    // what expression comes to, smoothed
+        float phase = 0.f;    // of the vibrato samples get
+        double speed = 1.0;   // of a sample, as bent
+    };
+    std::array<Wheels, kMaxTracks> mWheels{};
     Transport mTransport;
     Arrangement* mSong;
     size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;

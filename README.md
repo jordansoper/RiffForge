@@ -2,19 +2,28 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 9.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 10.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Regions with Flex edits hold a second copy of their part. Imports are limited to 15 minutes.
-- **MIDI clock, and controllers other than volume and pan, on external MIDI tracks.**
+- **MIDI clock** on external MIDI tracks.
 - **Punching in by hand.** The range has to be set before recording starts.
 - **Crossfades between takes.** Inside a take folder, parts are joined with a fixed fade of 4 ms.
 - **All of Live Loops.** Audio cannot be recorded straight into a cell, cells all share one start setting, and a cell either loops or plays once.
 - **Notes on a stack's main track.** They have to be on the tracks inside.
-- **Pitch bend on MIDI import.** Notes come in; bends and controllers do not.
+- **All controllers on MIDI import.** Pitch bend, mod wheel, expression and channel pressure come in; the others do not.
+- **Per-note bends (MPE) and polyphonic aftertouch** from a keyboard.
+- **A Write mode for automation,** which would erase everything it passes. Use Latch.
+
+## Wheels and recorded automation
+
+- **Wheels:** pitch bend and mod wheel are beside the keyboard and the fretboard (*Wheels* turns them on when folded). Bend springs back; its range is set per track, from 1 to 24 semitones. A MIDI keyboard's bend, mod wheel, expression pedal and channel pressure do the same. Mod wheel and pressure add vibrato, expression is volume before the plug-ins. Drum kits ignore bend.
+- **Recording:** moves are recorded into the region with the notes, and each take keeps its own. A pass with no notes adds its moves to the regions already there. External MIDI tracks also record and send other controllers.
+- **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.
+- **Automation modes,** per channel, in the mixer, the plug-ins page and *Auto* in the track list: *Off* ignores automation, *Read* follows it, *Touch* records while you hold a control and then goes back, *Latch* goes on recording until playback stops. One move is one step to undo. A control that follows automation moves by itself, and can't be moved by hand in *Read*.
 
 ## Fades, punch recording and stems
 

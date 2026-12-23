@@ -98,14 +98,18 @@ fun fromNorm(n: Float, r: ParamRange, log: Boolean) =
 fun Knob(
     label: String, value: Float, range: ParamRange, text: String, onChange: (Float) -> Unit, modifier: Modifier = Modifier,
     log: Boolean = false, color: Color = Studio.Accent, size: Dp = 52.dp,
+    /** Where to draw it, if something else can move it. */
+    shown: () -> Float = { value }, onTouch: (Boolean) -> Unit = {},
 ) {
     val change by rememberUpdatedState(onChange)
-    val current by rememberUpdatedState(value)
+    val current by rememberUpdatedState(shown)
+    val touch by rememberUpdatedState(onTouch)
+    val put = { v: Float -> touch(true); change(v); touch(false) }
     Column(
         modifier.width(maxOf(size + 12.dp, 64.dp)).semantics(mergeDescendants = true) {
             contentDescription = "$label, $text"
             progressBarRangeInfo = ProgressBarRangeInfo(value, range.min..range.max)
-            setProgress { change(it.coerceIn(range.min, range.max)); true }
+            setProgress { put(it.coerceIn(range.min, range.max)); true }
         },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -113,18 +117,18 @@ fun Knob(
             Modifier.size(size)
                 .pointerInput(range, log) {
                     var norm = 0f
-                    detectVerticalDragGestures(onDragStart = { norm = toNorm(current, range, log) }) { c, dy ->
+                    detectVerticalDragGestures(onDragStart = { touch(true); norm = toNorm(current(), range, log) }, onDragEnd = { touch(false) }, onDragCancel = { touch(false) }) { c, dy ->
                         c.consume()
                         norm = (norm - dy / 180.dp.toPx()).coerceIn(0f, 1f)
                         change(fromNorm(norm, range, log))
                     }
                 }
-                .pointerInput(range) { detectTapGestures(onDoubleTap = { change(range.default) }) },
+                .pointerInput(range) { detectTapGestures(onDoubleTap = { put(range.default) }) },
         ) {
             val stroke = 3.5.dp.toPx()
             val arc = Size(this.size.width - stroke, this.size.height - stroke)
             val at = Offset(stroke / 2, stroke / 2)
-            val n = toNorm(value, range, log).coerceIn(0f, 1f)
+            val n = toNorm(shown(), range, log).coerceIn(0f, 1f)
             val zero = if (range.min < 0 && range.max > 0) toNorm(0f, range, false) else 0f
             drawArc(Color(0xFF17171A), 135f, 270f, false, at, arc, style = Stroke(stroke, cap = StrokeCap.Round))
             drawArc(color, 135f + 270f * min(zero, n), 270f * abs(n - zero), false, at, arc, style = Stroke(stroke, cap = StrokeCap.Round))
@@ -146,23 +150,24 @@ fun faderToGain(f: Float) = MaxGain * f.coerceIn(0f, 1f).pow(2.2f)
 fun gainText(g: Float) = if (g < 0.001f) "-∞" else "%.1f".format(20 * log10(g))
 
 @Composable
-fun MiniFader(gain: Float, color: Color, description: String, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+fun MiniFader(gain: Float, color: Color, description: String, onChange: (Float) -> Unit, modifier: Modifier = Modifier, shown: () -> Float = { gain }, onTouch: (Boolean) -> Unit = {}) {
     val change by rememberUpdatedState(onChange)
+    val touch by rememberUpdatedState(onTouch)
     Canvas(
         modifier.height(28.dp).semantics {
             contentDescription = description
             progressBarRangeInfo = ProgressBarRangeInfo(gainToFader(gain), 0f..1f)
-            setProgress { change(faderToGain(it)); true }
+            setProgress { touch(true); change(faderToGain(it)); touch(false); true }
         }.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val set = { x: Float -> change(faderToGain(x / size.width)) }
-                down.consume(); set(down.position.x)
-                drag(down.id) { it.consume(); set(it.position.x) }
+                down.consume(); touch(true)
+                try { set(down.position.x); drag(down.id) { it.consume(); set(it.position.x) } } finally { touch(false) }
             }
         },
     ) {
-        val y = center.y; val h = 5.dp.toPx(); val x = gainToFader(gain) * size.width
+        val y = center.y; val h = 5.dp.toPx(); val x = gainToFader(shown()) * size.width
         drawRoundRect(Color(0xFF151517), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
         drawRoundRect(color, Offset(0f, y - h / 2), Size(x, h), CornerRadius(h))
         drawCircle(Color(0xFFD8D8DC), 7.dp.toPx(), Offset(x.coerceIn(7.dp.toPx(), size.width - 7.dp.toPx()), y))

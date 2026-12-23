@@ -32,9 +32,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** How one automatable control is named, shown and scaled. */
-private class Control(val name: String, val norm: (Float) -> Float, val value: (Float) -> Float, val text: (Float) -> String)
+internal class Control(val name: String, val norm: (Float) -> Float, val value: (Float) -> Float, val text: (Float) -> String)
 
-private fun control(target: Pair<EffectType?, Int>): Control {
+internal fun control(target: Pair<EffectType?, Int>): Control {
     val (fx, p) = target
     if (fx == null) return if (p == VolumeParam) Control("Volume", ::gainToFader, ::faderToGain) { "${gainText(it)} dB" }
     else Control("Pan", { (it + 1) / 2 }, { it * 2 - 1 }) { v -> (v * 100).roundToInt().let { if (it == 0) "C" else if (it < 0) "L${-it}" else "R$it" } }
@@ -43,7 +43,7 @@ private fun control(target: Pair<EffectType?, Int>): Control {
 }
 
 /** Where a control sits without automation. */
-private fun Track.resting(target: Pair<EffectType?, Int>, masterGain: Float): Float = when (val fx = target.first) {
+internal fun Track.resting(target: Pair<EffectType?, Int>, masterGain: Float): Float = when (val fx = target.first) {
     null -> if (target.second == PanParam) pan else if (instrument == Instrument.Master) masterGain else gain
     else -> effects.find { it.type == fx }?.values?.get(target.second) ?: AudioController.range(fx, target.second).default
 }
@@ -53,7 +53,9 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
     var open by remember { mutableStateOf(false) }
     val target = vm.automationTarget(t)
     val used = t.automationOf(target) != null
-    Box(modifier) {
+    Row(modifier, Arrangement.spacedBy(4.dp)) {
+    AutoModeMenu(vm, t, 28.dp)
+    Box(Modifier.weight(1f)) {
         TextToggle(control(target).name, "Automate ${t.name}: ${control(target).name}", used, { open = true }, Modifier.fillMaxWidth(), active = Studio.track(t.slot), height = 28.dp)
         DropdownMenu(open, { open = false }) {
             if (used) {
@@ -63,6 +65,22 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
             val all = listOfNotNull<Pair<EffectType?, Int>>(null to VolumeParam, (null to PanParam).takeIf { t.instrument != Instrument.Master }) +
                 t.effects.flatMap { e -> e.type.params.indices.filter { e.type.params[it].automatable }.map { e.type to it } }
             all.forEach { c -> DropdownMenuItem({ Text(control(c).name + if (t.automationOf(c) != null) "  •" else "") }, { open = false; vm.automationTargets[t.id] = c }) }
+        }
+    }
+    }
+}
+
+/** Whether a channel follows its automation or writes it. */
+@Composable
+fun AutoModeMenu(vm: DawViewModel, t: Track, height: Dp, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextToggle(t.autoMode.label, "Automation of ${t.name}: ${t.autoMode.label}", t.autoMode != AutoMode.Read, { open = true }, modifier, height = height,
+            active = if (t.autoMode.writes) Studio.Record else Studio.Dim, padding = 6.dp)
+        DropdownMenu(open, { open = false }) {
+            AutoMode.entries.forEach { m ->
+                DropdownMenuItem({ Column { Text(m.label); Text(m.about, style = MaterialTheme.typography.labelSmall, color = Studio.Dim) } }, { open = false; vm.setAutoMode(t, m) })
+            }
         }
     }
 }
@@ -135,7 +153,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
             fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
             val points = t.automationOf(target)?.points.orEmpty()
             if (points.isEmpty()) {
-                val v = t.resting(target, vm.project.masterGain)
+                val v = vm.shown(t, target)
                 drawLine(color.copy(alpha = 0.7f), Offset(0f, y(v)), Offset(size.width, y(v)), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
                 return@forEachIndexed
             }

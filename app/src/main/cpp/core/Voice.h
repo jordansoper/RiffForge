@@ -62,6 +62,7 @@ private:
 
 class Voice {
 public:
+    static constexpr float kModDepth = 0.5f, kModHz = 5.5f;  // vibrato with the mod wheel all the way up, in semitones each way
     static constexpr int kLineFloats = 2 * PluckedString::kLineSize;
 
     void attach(float* lines);
@@ -75,6 +76,14 @@ public:
     void choke();    // ~4 ms fade, used on retrigger and stop
     void damp();     // the same drum struck again, or a hand on the hats: quick, but not cut dead
     void kill() { mActive = false; }
+    // Where the pitch wheel (semitones) and mod wheel (0 to 1) are. The voice gets there smoothly, or at
+    // once if it has only just started. Drums and scrapes have no pitch to bend.
+    void control(float bend, float mod) {
+        if (isKit(mType) || mScrape) return;
+        mBendGoal = bend; mModGoal = mod;
+        if (mFresh) { mBend = bend; mMod = mod; }
+        mBent = bend != 0.f || mod != 0.f || mBend != 0.f || mMod != 0.f || mExtra != 0.f;
+    }
     void render(float* left, float* right, int frames);  // adds into the buffers
 
     bool active() const { return mActive; }
@@ -88,13 +97,15 @@ public:
 
 private:
     static constexpr int kPartials = 12;
-    struct Partial { float c = 0, r2 = 0, y1 = 0, y2 = 0, panL = 0, panR = 0; };
+    struct Partial { float c = 0, r2 = 0, y1 = 0, y2 = 0, panL = 0, panR = 0, w = 0, rad = 1, now = 0; };  // w: radians per sample, unbent and as bent
 
     void startString(bool bass, Articulation art);
     void startScrape();
     void renderScrape(float*, float*, int);
     float bendAt(float seconds);
     void updatePitch();
+    void followWheels(int frames);
+    void retune();
     void startDrum();
     void startPiano();
     void startSynth();
@@ -143,6 +154,11 @@ private:
     int mControlLeft = 0, mPoint = 0;
     float mRatio = 1.f, mDetune = 1.f;       // harmonic number, second take's tuning
     float mClock = 0.f, mGlide = 0.f, mGlideStep = 0.f, mPitch = 0.f, mVibrato = 0.f;
+
+    bool mBent = false, mFresh = false;
+    float mBendGoal = 0.f, mModGoal = 0.f, mBend = 0.f, mMod = 0.f, mModPhase = 0.f;
+    float mExtra = 0.f;  // semitones the wheels add
+    std::array<float, 6> mUnbent{};  // mInc as the note started
 
     const InstrumentPack* mPack = nullptr;  // null for a synthesised voice
     std::array<Take, kTakes> mTakes{};

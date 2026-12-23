@@ -13,7 +13,7 @@ import kotlin.math.min
 
 /** One performance. [start] is relative to the folder, and notes are relative to that. */
 @Serializable
-data class Take(val id: Long, val name: String, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null) {
+data class Take(val id: Long, val name: String, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null, val wheels: List<Wheel> = emptyList()) {
     val end get() = start + length
 }
 
@@ -22,7 +22,7 @@ data class Take(val id: Long, val name: String, val start: Double, val length: D
 data class CompPart(val from: Double, val take: Long?)
 
 /** A performance that has just been recorded, in song time. Its notes are relative to its start. */
-data class Performance(val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null) { val end get() = start + length }
+data class Performance(val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null, val wheels: List<Wheel> = emptyList()) { val end get() = start + length }
 
 /** Part of an audio file as the engine plays it, in song time. Its [clip] begins on [origin], and is played as [plan] if there is one. */
 class Piece(val id: Long, val start: Double, val end: Double, val clip: AudioClip, val origin: Double = start, val plan: FlexPlan? = null) {
@@ -76,7 +76,8 @@ fun Region.settled(): Region {
         t?.notes.orEmpty().filter { t!!.start + it.start >= from - Eps && t.start + it.start < to - Eps }
             .map { it.copy(start = max(0.0, t!!.start + it.start), length = max(MinNoteLength, min(it.length, to - t.start - it.start))) }
     }
-    return if (heard == notes) this else copy(notes = heard)
+    val moved = if (takes.all { it.wheels.isEmpty() }) emptyList() else strung(compParts().map { (from, to, t) -> Triple(from, to, t?.wheels.orEmpty().cut(from - (t?.start ?: 0.0), to - (t?.start ?: 0.0))) })
+    return if (heard == notes && moved == wheels) this else copy(notes = heard, wheels = moved)
 }
 
 /** Carries edits of the notes that were heard in [old] back to the takes they came from. */
@@ -102,6 +103,14 @@ internal fun Region.writtenBack(old: Region): Region {
         }
         // A new or moved note has to be heard where it was put.
         if (comp.at(n.start) != id) comp = copy(takes = changed, comp = comp).swipe(id, n.start, n.end).comp
+    }
+    if (wheels != old.wheels) copy(takes = changed, comp = comp).compParts().forEach { (from, to, t) ->
+        if (t != null) changed = changed.map { x ->
+            if (x.id != t.id) x else (wheels + old.wheels).map { it.number }.distinct().fold(x) { y, n ->
+                val new = wheels.of(n).ifEmpty { listOf(AutomationPoint(0.0, wheelRest(n) ?: return@fold y.copy(wheels = y.wheels.with(n, emptyList())))) }
+                y.copy(wheels = y.wheels.written(n, from - x.start, to - x.start, new.cut(from, to)))
+            }
+        }
     }
     return copy(takes = changed, comp = comp)
 }
@@ -150,10 +159,10 @@ internal fun Region.within(tempo: TempoMap, from: Double, to: Double, new: () ->
             new(), from, length - cut, notes.filter { it.start >= cut - Eps }.map { it.copy(start = max(0.0, it.start - cut)) }, clip?.from(tempo, start, from),
             takes = if (audio) takes.map { it.copy(start = it.start - cut) } else emptyList(),
             comp = if (audio) (listOf(CompPart(0.0, comp.at(cut))) + comp.filter { it.from > cut + Eps }.map { it.copy(from = it.from - cut) }).tidy() else emptyList(),
-            fadeOut = fadeOut,
+            fadeOut = fadeOut, wheels = wheels.cut(cut, length),
         )
     }
-    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
+    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, wheels = r.wheels.cut(0.0, l), session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
     return r
 }
 
@@ -182,7 +191,7 @@ fun Project.addPerformances(trackId: Long, recorded: List<Performance>, from: Do
     val under = track.regions.filter { it.overlaps(from, to) }
     if (under.isEmpty() && recorded.size == 1) {
         val p = recorded[0]
-        val region = Region(issue(), p.start, p.length, p.notes.map { it.copy(id = issue()) }, p.clip)
+        val region = Region(issue(), p.start, p.length, p.notes.map { it.copy(id = issue()) }, p.clip, wheels = p.wheels)
         return updateTrack(trackId) { it.copy(regions = it.regions + region) }.copy(nextId = next)
     }
     val start = min(from, under.minOfOrNull { it.start } ?: from); val end = max(to, under.maxOfOrNull { it.end } ?: to)
@@ -191,11 +200,11 @@ fun Project.addPerformances(trackId: Long, recorded: List<Performance>, from: Do
     var number = under.flatMap { it.takes }.maxOfOrNull { it.number } ?: 0
     under.forEach { r ->
         val shift = r.start - start
-        val added = if (r.isFolder) r.takes.map { it.copy(start = it.start + shift) } else listOf(Take(issue(), "Take ${++number}", shift, r.length, r.notes, r.clip))
+        val added = if (r.isFolder) r.takes.map { it.copy(start = it.start + shift) } else listOf(Take(issue(), "Take ${++number}", shift, r.length, r.notes, r.clip, r.wheels))
         folder = folder.copy(takes = folder.takes + added)
         folder = if (r.isFolder) r.compParts().fold(folder) { f, (a, b, t) -> if (t == null) f else f.swipe(t.id, a + shift, b + shift) } else folder.swipe(added[0].id, shift, shift + r.length)
     }
-    val new = recorded.map { p -> Take(issue(), "Take ${++number}", p.start - start, p.length, p.notes.map { it.copy(id = issue()) }, p.clip) }
+    val new = recorded.map { p -> Take(issue(), "Take ${++number}", p.start - start, p.length, p.notes.map { it.copy(id = issue()) }, p.clip, p.wheels) }
     folder = folder.copy(takes = folder.takes + new)
     // Stopping early in the last pass should not put half a take in front of a whole one.
     new.lastOrNull { t -> t.length > 0.9 * new.maxOf { it.length } }?.let { folder = folder.swipe(it.id, it.start, it.end) }
@@ -248,10 +257,10 @@ fun Project.unpackTakes(id: Long): Project? {
     if (free.size < r.takes.size) return null
     var next = nextId
     val added = r.takes.mapIndexed { i, t ->
-        val region = Region(next++, max(0.0, r.start + t.start), t.length, t.notes.map { it.copy(id = next++) }, t.clip).let { x ->
+        val region = Region(next++, max(0.0, r.start + t.start), t.length, t.notes.map { it.copy(id = next++) }, t.clip, wheels = t.wheels).let { x ->
             // After a split, a take can begin before the song does.
             val lost = x.start - (r.start + t.start)
-            if (lost < Eps) x else x.copy(length = x.length - lost, clip = x.clip?.from(tempo, r.start + t.start, x.start), notes = x.notes.map { it.copy(start = max(0.0, it.start - lost)) })
+            if (lost < Eps) x else x.copy(length = x.length - lost, clip = x.clip?.from(tempo, r.start + t.start, x.start), notes = x.notes.map { it.copy(start = max(0.0, it.start - lost)) }, wheels = x.wheels.cut(lost, x.length))
         }
         source.copy(id = next++, slot = free[i], name = "${source.name} ${t.name}", muted = true, soloed = false, automation = emptyList(), regions = listOf(region))
     }

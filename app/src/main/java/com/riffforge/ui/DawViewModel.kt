@@ -195,7 +195,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     private fun apply(new: Project) {
         val old = project
         project = new
-        if (synced) AudioController.sync(new)
+        if (synced) AudioController.sync(ridden())
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
         if (new.regionOf(regionId) == null) regionId = null
@@ -225,7 +225,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         undo.clear(); redo.clear(); lastKey = null
         canUndo = false; canRedo = false
         notes = emptySet(); effect = null; clipboard = emptyList()
-        automationTargets.clear()
+        automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
         cellClipboard = null
         monitor(null)
@@ -382,8 +382,9 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         if (project.convertStack(s.id, kind) == null) message = "All $MaxBuses buses are in use, so there is none for a summing stack."
         else edit { it.convertStack(s.id, kind) ?: it }
     }
+    /** For a folder. The fader of a summing stack is its bus's. */
     fun setStackGain(s: Stack, g: Float) = project.sum(s).let { b ->
-        if (b != null) setTrack("gain", b.id) { it.copy(gain = g) } else edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
+        if (b != null) setControl(b, null to VolumeParam, g, "gain${b.id}") else edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
     }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
@@ -484,6 +485,96 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAutomation(t: Track, points: List<AutomationPoint>, key: String? = null) =
         setTrack(key, t.id) { it.withAutomation(automationTarget(t), points) }
+
+    fun setAutoMode(t: Track, mode: AutoMode) {
+        if (!mode.writes) finishRides { it.first == t.id }
+        setTrack(null, t.id) { it.copy(autoMode = mode) }
+    }
+
+    /** Automation being written by hand: a control of a channel, and what it is set to. */
+    private class Ride(var lap: Int, val held: Boolean) {
+        val points = mutableListOf<AutomationPoint>()
+        /** Earlier times round the cycle, or before a jump, each from a beat to a beat. */
+        val done = mutableListOf<Triple<Double, Double, List<AutomationPoint>>>()
+    }
+    private val rides = HashMap<Pair<Long, Pair<EffectType?, Int>>, Ride>()
+    private val riding = mutableStateMapOf<Pair<Long, Pair<EffectType?, Int>>, Float>()
+
+    /** What the engine is to play: a control that is being written follows the hand and not what was there. */
+    private fun ridden() = riding.entries.fold(project) { p, (k, v) -> p.updateTrack(k.first) { it.withAutomation(k.second, emptyList()) }.withControl(k.first, k.second, v) }
+
+    /** Where a control stands now, automation included. While automation moves it this changes on every frame, so read it when drawing. */
+    fun shown(t: Track, target: Pair<EffectType?, Int>): Float = riding[t.id to target]
+        ?: t.heardAutomationOf(target)?.points?.takeIf { it.isNotEmpty() }?.valueAt(max(0.0, live.beat)) ?: t.resting(target, project.masterGain)
+    /** In place of its value: a control says when its automation moves it, or is being written. */
+    fun automated(t: Track, target: Pair<EffectType?, Int>) = t.id to target !in riding && t.heardAutomationOf(target) != null
+    fun writing(t: Track, target: Pair<EffectType?, Int>) = t.id to target in riding
+
+    /** A finger is on a control, or has left it. Call it before the first [setControl] of a gesture and after the last. */
+    fun touchControl(t: Track, target: Pair<EffectType?, Int>, down: Boolean) {
+        val k = t.id to target
+        if (!down) { if (t.autoMode == AutoMode.Touch) finishRides { it == k }; return }
+        if (k in rides) return
+        if (t.autoMode.writes && live.playing) {
+            rides[k] = Ride(live.laps, t.autoMode == AutoMode.Latch).apply { points.move(rideBeat(), shown(t, target)) }
+            riding[k] = shown(t, target)
+        } else if (automated(t, target)) message = if (t.autoMode.writes) "Its automation moves this. Start playback to record over it." else "Its automation moves this. Choose Touch or Latch to record over it, or Off to ignore it."
+    }
+
+    /** Moves a fader or knob, or writes the move into its automation. */
+    fun setControl(t: Track, target: Pair<EffectType?, Int>, value: Float, key: String) {
+        val k = t.id to target
+        val ride = rides[k]
+        if (ride != null) {
+            val at = rideBeat()
+            // Back at the start of the cycle before the frame that will notice.
+            if (project.loopOn && ride.points.last().beat - at > (project.loopEnd - project.loopStart) / 2) turnRide(ride, project.loopEnd, at, live.laps + 1)
+            ride.points.move(at, value)
+            riding[k] = value
+            if (synced) AudioController.sync(ridden())
+            return
+        }
+        if (automated(t, target)) return
+        edit(key) { it.withControl(t.id, target, value) }
+    }
+
+    /** Just after the cycle has turned, what is heard is still its end, but the hand is on the next time round. */
+    private fun rideBeat() = max(if (project.loopOn && live.beat >= project.loopStart) project.loopStart else 0.0, heardBeat())
+
+    /** Ends what is written so far on beat [end], to go on from [start]. */
+    private fun turnRide(r: Ride, end: Double, start: Double, lap: Int) {
+        val v = r.points.last().value
+        r.done += Triple(r.points.first().beat, max(end, r.points.last().beat), r.points.toList())
+        r.points.clear(); r.points.move(start, v)
+        r.lap = lap
+    }
+
+    /** Puts what was written into the project, as one step to undo. */
+    private fun finishRides(which: (Pair<Long, Pair<EffectType?, Int>>) -> Boolean = { true }) {
+        val over = rides.filterKeys(which)
+        if (over.isEmpty()) return
+        val now = rideBeat()
+        over.keys.forEach { rides -= it; riding -= it }
+        val before = project
+        edit { p ->
+            over.entries.fold(p) { q, (k, r) ->
+                val (id, target) = k
+                val t = q.track(id) ?: return@fold q
+                if (target.first != null && t.effects.none { it.type == target.first }) return@fold q
+                val wrapped = project.loopOn && r.points.last().beat - now > (project.loopEnd - project.loopStart) / 2
+                val last = r.points.toMutableList()
+                val end = max(if (wrapped) project.loopEnd else now, last.last().beat + MinNoteLength)
+                val parts = r.done + Triple(last[0].beat, end, last)
+                val c = control(target)
+                q.updateTrack(id) { x ->
+                    x.withAutomation(target, parts.fold(x.automationOf(target)?.points.orEmpty()) { l, (from, to, points) ->
+                        l.overwritten(from, to, points.thinned(scale = c.norm), x.resting(target, q.masterGain), r.held)
+                    })
+                }
+            }
+        }
+        if (project === before && synced) AudioController.sync(project)
+    }
 
     fun setTrack(key: String? = null, id: Long, f: (Track) -> Track) = edit(key?.let { "$it$id" }) { it.updateTrack(id, f) }
 
@@ -743,18 +834,23 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        finishRides()
         val take = take
         if (take != null) { val at = heardBeat(); finishTake(take); endJam(at); return }
         finishHeldNotes()
         val recorded = passes; val on = takeFrom?.first; val at = heardBeat()
+        val turns = if (recording) moved.toMap() else emptyMap()
+        moved.clear()
+        if (recorded == null) keepWheels(turns, at)
         recording = false; passes = null; takeFrom = null; recordCell = null
         AudioController.stopTransport()
         AudioController.hush(null)
-        if (recorded != null && on != null) keepPasses(on, recorded, at)
+        if (recorded != null && on != null) keepPasses(on, recorded, at, turns)
         endJam(at)
     }
 
     fun toStart() {
+        finishRides()
         val to = if (project.loopOn && live.beat > project.loopStart + 0.01) project.loopStart else 0.0
         if (live.playing && !recording && !performing) { jam?.let { sendJam(it.restart(to), to) }; AudioController.play(to) }
         else { if (recording || performing) stop(); AudioController.seek(to) }
@@ -770,6 +866,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     fun seekSheet(beat: Double, grid: Double) { if (cell == null) seekNear(beat, grid) else cellAt = min(near(beat, grid), region!!.length) }
     fun seek(beat: Double) {
         if (recording || performing) return
+        finishRides()
         jam?.let { if (live.playing) sendJam(it.restart(project.bars.down(max(0.0, beat))), max(0.0, beat)) }
         AudioController.seek(max(0.0, beat))
     }
@@ -797,21 +894,57 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
             // What was played before would only be in the way of playing it better.
             AudioController.hush(t.slot, if (now == null) Double.NEGATIVE_INFINITY else recordFrom, takeTo)
         }
+        moved.clear()
+        // A wheel that is already up is heard from the start, unless the song has it.
+        wheels.forEach { (k, v) -> if (k.first == t.id && v != wheelRest(k.second) && t.regions.all { it.wheels.of(k.second).isEmpty() }) moved[k] = java.util.TreeMap(mapOf(live.laps to mutableListOf(AutomationPoint(recordFrom, v)))) }
         recording = true
         AudioController.play(from, countIn)
     }
 
     /** Makes takes of what was played. Passes without notes are not worth keeping. */
-    private fun keepPasses(trackId: Long, passes: java.util.TreeMap<Int, MutableList<Note>>, stopped: Double) {
-        if (passes.isEmpty()) return
+    private fun keepPasses(trackId: Long, passes: java.util.TreeMap<Int, MutableList<Note>>, stopped: Double, turns: Map<Pair<Long, Int>, java.util.TreeMap<Int, MutableList<AutomationPoint>>>) {
+        // Wheels by themselves are not a take: they go with the notes there are.
+        if (passes.isEmpty()) { keepWheels(turns, stopped); return }
         val to = punch?.end ?: if (project.loopOn) project.loopEnd else null
         val last = live.laps
         val takes = passes.map { (lap, notes) ->
             val length = (if (to == null) project.bars.up(notes.maxOf { it.end }) else if (lap == last) min(to, max(stopped, notes.maxOf { it.end })) else to) - recordFrom
-            Performance(recordFrom, length, notes.map { it.copy(start = it.start - recordFrom) })
+            Performance(recordFrom, length, notes.map { it.copy(start = it.start - recordFrom) }, wheels = turns.filterKeys { it.first == trackId }.mapNotNull { (k, laps) ->
+                val rest = wheelRest(k.second)
+                // Left up when the cycle came round, it is up from the start of this pass.
+                val before = laps.lowerEntry(lap)?.value?.last()?.value ?: rest
+                val points = laps[lap].orEmpty().map { it.copy(beat = it.beat - recordFrom) }
+                val all = (if (before != null && (points.firstOrNull()?.beat ?: 1.0) > 0.0) listOf(AutomationPoint(0.0, before)) + listOfNotNull(points.firstOrNull()?.copy(value = before)) else emptyList()) + points
+                all.thinned().takeIf { l -> l.any { it.value != rest } }?.let { Wheel(k.second, it) }
+            })
         }
         edit { it.addPerformances(trackId, takes) }
         showNewest(trackId)
+    }
+
+    /** Writes moves of wheels into the regions they were made over, or the cell. */
+    private fun keepWheels(turns: Map<Pair<Long, Int>, java.util.TreeMap<Int, MutableList<AutomationPoint>>>, stopped: Double) {
+        if (turns.isEmpty()) return
+        val cell = recordCell?.let { id -> project.regionOf(id)?.let { r -> jam?.turns?.values?.flatten()?.lastOrNull { it.cell == id }?.at?.let { r to it } } }
+        val final = live.laps
+        edit(recordKey) { p ->
+            turns.entries.fold(p) { q, (k, laps) ->
+                laps.entries.fold(q) { x, (lap, points) ->
+                    val from = points.first().beat
+                    val to = max(points.last().beat + MinNoteLength, min(takeTo, if (lap == final) stopped else if (project.loopOn) project.loopEnd else stopped))
+                    if (cell == null) x.writeWheel(k.first, k.second, points.thinned(), from, to)
+                    else {
+                        val (r, began) = cell
+                        // A piece for each time round the cell.
+                        val first = ((from - began) / r.length).toInt(); val last = ((to - began) / r.length - 1e-6).toInt()
+                        (first..last).fold(x) { y, i ->
+                            val start = began + i * r.length; val a = max(from, start); val b = min(to, start + r.length)
+                            if (b - a < 1e-6) y else y.updateRegion(r.id) { it.copy(wheels = it.wheels.written(k.second, a - start, b - start, points.thinned().cut(a, b))) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun showNewest(trackId: Long) { project.track(trackId)?.regions?.lastOrNull()?.let { regionId = it.id; notes = emptySet() } }
@@ -920,6 +1053,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called on every frame. */
     fun tick() {
+        if (rides.isNotEmpty()) {
+            if (!live.playing) finishRides()
+            else rides.values.forEach { r -> if (r.lap != live.laps) { if (r.lap < live.laps && project.loopOn) turnRide(r, project.loopEnd, project.loopStart, live.laps) else r.lap = live.laps } }
+        }
         val j = jam ?: return
         if (!live.playing) { if (++idle > 120) stop(); return }  // the sound output went away
         idle = 0
@@ -1024,6 +1161,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- MIDI keyboards --------------------------------------------------------------------------
 
+    @Volatile private var bent: Track? = null
     private val midiDown = java.util.concurrent.ConcurrentHashMap<Int, Track>()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     /** Sounds the note straight from the MIDI thread; only the bookkeeping waits for the main one. */
@@ -1041,8 +1179,39 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
             val at = heardBeat()
             main.post { release(t, pitch, at) }
         }
+    }, wheel = { number, value ->
+        // A bend goes back to the middle on the track it began on, even if another has been chosen since.
+        val t = if (number == BendWheel) bent ?: track else track
+        t?.takeIf { it.instrument.hasNotes && (it.instrument == Instrument.ExternalMidi || number in PlayedWheels) }?.let {
+            if (number == BendWheel) bent = if (value == 0f) null else t
+            AudioController.wheel(t.slot, number, value, t.bendRange)
+            val at = heardBeat()
+            main.post { rememberWheel(t, number, value, at) }
+        }
     })
     val midiDevices get() = midi.devices
+
+    /** Where the wheels were last left, by track and number, whether on the screen or on a keyboard. */
+    val wheels = mutableStateMapOf<Pair<Long, Int>, Float>()
+    /** Moves of wheels being recorded, in song time, by pass of the cycle. */
+    private val moved = HashMap<Pair<Long, Int>, java.util.TreeMap<Int, MutableList<AutomationPoint>>>()
+    fun turnWheel(t: Track, number: Int, value: Float) {
+        AudioController.wheel(t.slot, number, value, t.bendRange)
+        rememberWheel(t, number, value, heardBeat())
+    }
+    private fun rememberWheel(t: Track, number: Int, value: Float, at: Double) {
+        wheels[t.id to number] = value
+        if (!recording || at > takeTo || (takeFrom != null && takeFrom?.first != t.id)) return
+        // What is done during the count-in is where it starts.
+        moved.getOrPut(t.id to number) { java.util.TreeMap() }.getOrPut(max(0, lapAt(at))) { mutableListOf() }.let { l ->
+            l.move(max(recordFrom, at), value)
+        }
+    }
+    var showWheels by mutableStateOf<Boolean?>(null)
+    /** Edits a wheel of the region that is open. */
+    fun setWheel(number: Int, points: List<AutomationPoint>, key: String? = null) { regionId?.let { r -> edit(key) { it.setWheel(r, number, points) } } }
+    /** Which lane is under the piano roll: a wheel, or null for velocity. */
+    var wheelLane by mutableStateOf<Int?>(null)
 
     /** Players respond to what they hear, which is behind the engine by the output latency. */
     private fun heardBeat() = AudioController.position.let { it - latencyMs / 60000.0 * project.tempo.bpm(it) }

@@ -437,7 +437,7 @@ static void controlThreadRacesRender() {  // meaningful under ThreadSanitizer
         for (int i = 0; i < 3000; ++i) {
             const int t = i & 3;
             e->post(note(t, 30 + i % 40)); e->setBpm(60 + i % 200); e->setTrackMix(t, 0.5f, 0.1f, i & 4, false);
-            e->setTimeSignature(5 + i % 3, 8); e->takePeak(t); (void)e->position(); e->setInstrument(t, i % 7);
+            e->setTimeSignature(5 + i % 3, 8); e->setWheel(t, i % kWheels, float(i % 5) * 0.25f); e->takePeak(t); (void)e->position(); e->setInstrument(t, i % 7);
             e->setFxChain(t, i & 8 ? allFx() : 0); e->setFxParam(t, i % kNumFx, i % kFxParams, float(i % 10));
             e->setSequence({{0, 1, 0, 60, Articulation::Open, 1.f}, {i % 5 * 0.1, 2, 1, 40, Articulation::Open, 1.f}});
             e->setLoop(i & 1, 0, 1);
@@ -752,6 +752,89 @@ static void automationTakesOver() {
     a.lanes.clear();
     e->setArrangement(a);
     CHECK(quiet < level(run(*e, 48000), 0.5, 1) * 0.1);
+}
+
+static void wheelsBendEveryInstrument() {
+    for (int i = 0; i < int(Instrument::Count); ++i) {
+        const auto type = Instrument(i);
+        if (!hasVoices(type) || isKit(type)) continue;
+        const int key = isBass(type) || type == Instrument::SynthBass ? 40 : type == Instrument::Glockenspiel ? 84 : 60;
+        auto e = engine(type);
+        // Struck bars go out of tune as they die away, so each moment is compared with itself unbent.
+        auto x = engine(type); x->post(note(0, key));
+        const auto same = run(*x, 67200);
+        const double early = cents(pitchAt(same, 0.45, hzOf(key)), key), late = cents(pitchAt(same, 1.05, hzOf(key)), key);
+        e->post(note(0, key));
+        run(*e, 9600);
+        e->setWheel(0, Lane::Bend, 2.f);
+        const auto up = run(*e, 28800);
+        e->setWheel(0, Lane::Bend, 0.f);
+        const auto back = run(*e, 28800);
+        CHECK(sane(up) && sane(back));
+        const double a = cents(pitchAt(up, 0.25, hzOf(key + 2)), key + 2), b = cents(pitchAt(back, 0.25, hzOf(key)), key);
+        // The recordings of real players waver a little.
+        if (std::fabs(a - early) > 25 || std::fabs(b - late) > 25) { std::printf("instrument %d: %.1f then %.1f plain, %.1f bent, %.1f back\n", i, early, late, a, b); CHECK(false); }
+        CHECK(level(up, 0.2, 0.5) > 1e-3 && level(up, 0.2, 0.5) < 4 * level(up, 0, 0.05) + 0.05);
+    }
+}
+
+static void songMovesTheWheelsUntilThePlayerDoes() {
+    auto e = engine(Instrument::Sampler);
+    e->setBpm(60);
+    Arrangement a;
+    a.zones = {{0, 69, sine(440, 8)}};
+    a.notes = {{0, 8, 0, 69, Articulation::Open, 1.f}};
+    a.lanes = {{0, Lane::Performance, Lane::Bend, {{0, 0.f}, {1, 0.f}, {1, 2.f}, {2, 2.f}, {2, -12.f}}}};
+    e->setArrangement(a);
+    e->setWheel(0, Lane::Bend, 7.f);  // where the wheel was left does not matter
+    e->post({Event::Type::Play});
+    auto b = run(*e, 48000 * 3);
+    CHECK(std::fabs(cents(pitchAt(b, 0.5, 440), 69)) < 3 && std::fabs(cents(pitchAt(b, 1.5, hzOf(71)), 71)) < 3 && std::fabs(cents(pitchAt(b, 2.5, 220), 57)) < 3);
+    CHECK(biggestStep(b, 100, 140000) < 0.08f);
+    e->setWheel(0, Lane::Bend, 5.f);
+    CHECK(std::fabs(cents(pitchAt(run(*e, 24000), 0.2, hzOf(74)), 74)) < 3);
+    e->post({Event::Type::Play});
+    CHECK(std::fabs(cents(pitchAt(run(*e, 24000), 0.2, 440), 69)) < 3);
+
+    // Round the cycle the song has it back too.
+    e->setLoop(true, 0, 1);
+    e->post({Event::Type::Play});
+    e->setWheel(0, Lane::Bend, 5.f);
+    b = run(*e, 96000);
+    CHECK(std::fabs(cents(pitchAt(b, 1.4, 440), 69)) < 3);
+}
+
+static void modWheelAndExpression() {
+    const auto wobble = [](Instrument type, int wheel, float to) {
+        auto e = engine(type);
+        Arrangement a; a.zones = {{0, 60, sine(261.63, 5)}};
+        e->setArrangement(a);
+        e->setWheel(0, wheel, to);
+        e->post(note(0, 60));
+        const auto b = run(*e, 72000);
+        double lo = 1e9, hi = -1e9;
+        for (double t = 0.4; t < 1.1; t += 0.02) { const double c = cents(pitchAt(b, t, hzOf(60)), 60); lo = std::min(lo, c); hi = std::max(hi, c); }
+        return hi - lo;
+    };
+    for (auto type : {Instrument::Lead, Instrument::Sampler, Instrument::DrawbarOrgan}) {
+        const double still = wobble(type, Lane::Mod, 0.f);
+        if (still >= 10) std::printf("instrument %d wobbles by %.1f\n", int(type), still);
+        CHECK(still < 10);
+        // The measurement averages over most of a swing, so it sees less than there is.
+        CHECK(wobble(type, Lane::Mod, 1.f) > 15 && wobble(type, Lane::Pressure, 1.f) > 15);
+    }
+    auto e = engine(Instrument::Sampler);
+    Arrangement a; a.zones = {{0, 60, sine(261.63, 5)}};
+    e->setArrangement(a);
+    e->post(note(0, 60));
+    const double full = level(run(*e, 24000), 0.2, 0.5);
+    e->setWheel(0, Lane::Expression, 0.5f);
+    const auto b = run(*e, 24000);
+    CHECK(std::fabs(level(b, 0.2, 0.5) - full / 4) < full * 0.02 && biggestStep(b, 0, 24000) < 0.05f);
+    e->setWheel(0, Lane::Expression, 0.f);
+    CHECK(level(run(*e, 24000), 0.2, 0.5) < 1e-4);
+    e->setWheel(0, 9, 1.f); e->setWheel(99, 0, 1.f); e->setWheel(0, 0, NAN); e->setWheel(0, 0, 1e30f);
+    CHECK(sane(run(*e, 4800)));
 }
 
 static void busesSendsAndMasterEffects() {
@@ -1131,7 +1214,7 @@ static void clockFollowsPlayback() {
 int main() {
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
-    samplesPlayFromNotes(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
+    samplesPlayFromNotes(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
     inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
@@ -1170,6 +1253,7 @@ int main() {
     loadPacks();
     everyKeyHasARecording(); repeatsUseDifferentTakes(); harderIsLouder(); electricPianoLoopsAndDiesAway(); heldNotesHold();
     std::printf("with recordings\n");
+    wheelsBendEveryInstrument();
     exportMatchesPlayback(); sequencedNotesStartOnTheirExactFrame(); loopRepeatsAndEditsApplyLive(); sequencedNotesEndAndSurviveDeletion();
     everyInstrumentSounds(); pitchedInstrumentsAreInTune(); articulationsDiffer(); noteOffAndPanicSilence(); muteSoloAndPan();
     denseLoadStaysBoundedWithoutAllocating(); bendsAndDivesLandInTune(); vibratoSwingsAboveTheNote(); legatoContinuesTheString();

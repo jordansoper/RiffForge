@@ -142,7 +142,8 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 MuteSolo(vm, t)
                 if (!compact) {
-                    MiniFader(t.gain, color, "${t.name} volume", { g -> vm.setTrack("gain", t.id) { it.copy(gain = g) } }, Modifier.weight(1f).padding(horizontal = 6.dp))
+                    MiniFader(t.gain, color, "${t.name} volume", { g -> vm.setControl(t, null to VolumeParam, g, "gain${t.id}") }, Modifier.weight(1f).padding(horizontal = 6.dp),
+                        shown = { vm.shown(t, null to VolumeParam) }, onTouch = { vm.touchControl(t, null to VolumeParam, it) })
                 }
             }
         }

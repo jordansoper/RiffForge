@@ -38,6 +38,20 @@ class MidiPlayer(private val port: MidiPort) {
         val live = HashSet<Int>()
         var last = 0L
         var volume = -1; var pan = -1
+        var wheels = emptyList<Wheel>()
+        /** What the device was last sent for each wheel, and which of them the player has taken from the song. */
+        val turned = HashMap<Int, Int>()
+        val touched = HashSet<Int>()
+
+        fun turn(number: Int, value: Float, at: Long) {
+            val v = wheelValue(number, value)
+            if (v == (turned[number] ?: wheelRest(number)?.let { wheelValue(number, it) })) return
+            turned[number] = v
+            send(*wheelMessage(number, v, channel), at = at)
+        }
+        /** As the song has them on [beat]. */
+        fun turnAll(beat: Double, at: Long) = wheels.forEach { w -> if (w.number !in touched) turn(w.number, w.points.valueAt(beat + 1e-6), at) }
+        fun restWheels(at: Long) = turned.keys.toList().forEach { n -> wheelRest(n)?.let { turn(n, it, at) } }
 
         fun send(vararg bytes: Int, at: Long = 0) {
             val device = track.midiOut.device ?: return
@@ -64,11 +78,12 @@ class MidiPlayer(private val port: MidiPort) {
         fun setUp() {
             track.midiOut.device?.let { d -> track.midiOut.selection().forEach { port.send(d, it, 0) } }
             volume = -1; pan = -1
+            turned.clear()
             controls(null, 0)
         }
 
         fun controls(beat: Double?, at: Long) {
-            fun value(param: Int, resting: Float) = track.automationOf(null to param)?.points?.takeIf { it.isNotEmpty() }.let { p -> if (p == null) resting else p.valueAt(beat ?: 0.0) }
+            fun value(param: Int, resting: Float) = track.heardAutomationOf(null to param)?.points?.takeIf { it.isNotEmpty() }.let { p -> if (p == null) resting else p.valueAt(beat ?: 0.0) }
             val v = volumeCc(value(VolumeParam, track.gain)); val p = panCc(value(PanParam, track.pan))
             if (v != volume) { volume = v; send(0xB0 or channel, 7, v, at = at) }
             if (p != pan) { pan = p; send(0xB0 or channel, 10, p, at = at) }
@@ -101,6 +116,7 @@ class MidiPlayer(private val port: MidiPort) {
             if (moved) { part.release(); part.releaseLive() }
             val fresh = known == null || moved || known.track.midiOut.selection().map { it.toList() } != t.midiOut.selection().map { it.toList() }
             if (known == null || known.track.regions !== t.regions) {
+                part.wheels = t.wheelsOfSong()
                 part.notes.clear(); part.notes += Project(tracks = listOf(t)).flatten().sortedBy { it.start }
                 part.shorten()
             }
@@ -122,6 +138,12 @@ class MidiPlayer(private val port: MidiPort) {
     }
     fun noteOff(track: Long, pitch: Int) { parts[track]?.let { if (it.live.remove(pitch)) it.off(pitch) } }
 
+    fun wheel(track: Long, number: Int, value: Float) {
+        val part = parts[track]?.takeIf { it.audible } ?: return
+        part.touched += number
+        part.turn(number, value, 0)
+    }
+
     /** Silences everything, including notes that something else left hanging. */
     fun panic() = parts.values.forEach { p ->
         p.release(); p.releaseLive()
@@ -134,7 +156,7 @@ class MidiPlayer(private val port: MidiPort) {
         val jumped = jumps != null && clock != null && clock.jumps != jumps
         if (playing && (!on || jumped)) {
             devices.forEach(port::flush)
-            parts.values.forEach { it.release(); it.sent = null; it.last = 0 }
+            parts.values.forEach { p -> p.release(); if (p.wheels.isNotEmpty()) p.restWheels(p.last + 2_000_000); p.sent = null; p.last = 0 }
         }
         if (clock != null) {
             if (on && (!playing || jumped)) {
@@ -142,7 +164,7 @@ class MidiPlayer(private val port: MidiPort) {
                 // When only the sound output was away for a moment, as when headphones are plugged in, the song has
                 // gone on: what came before must not be played again.
                 val begun = if (jumps == null) tempo.seconds(clock.beat) - tempo.seconds(clock.from) < 0.25 else jumped
-                parts.values.forEach { it.sent = if (begun) Spot(clock.laps, clock.from) else null }
+                parts.values.forEach { it.touched.clear(); it.sent = if (begun) Spot(clock.laps, clock.from) else null }
             }
             jumps = clock.jumps
         }
@@ -158,7 +180,12 @@ class MidiPlayer(private val port: MidiPort) {
                 part.sounding.replaceAll { if (it.until.lap > until.lap) Sounding(it.pitch, until, it.start) else it }
             }
             part.controls(until.beat, now + Ahead)
-            if (part.sent!! < until) { part.play(part.sent!!, until, clock, early); part.sent = until }
+            if (part.sent!! < until) {
+                if (until.lap != part.sent!!.lap) part.touched.clear()
+                // A moment early, so that a note finds its wheels where they should be.
+                if (part.audible && until.beat >= clock.from) part.turnAll(until.beat, max(1L, time(part.sent!!, clock) - early))
+                part.play(part.sent!!, until, clock, early); part.sent = until
+            }
         }
         loopMoved = false
     }
@@ -208,6 +235,7 @@ class MidiPlayer(private val port: MidiPort) {
     }
 
     companion object {
+        private fun wheelValue(number: Int, v: Float) = if (number == BendWheel) (8192 + v * if (v < 0) 8192 else 8191).roundToInt().coerceIn(0, 16383) else (v * 127).roundToInt().coerceIn(0, 127)
         /** Longer than any pause between two calls of [pump], but short enough to stop without a tail. */
         const val Ahead = 50_000_000L
         private fun midiVelocity(v: Float) = (v * 127).roundToInt().coerceIn(1, 127)

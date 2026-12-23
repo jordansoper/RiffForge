@@ -53,9 +53,9 @@ fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = 
             Column(StripModifier.background(if (vm.trackId == MasterId) Color(0xFF4A4A50) else Color(0xFF323236)).clickable { vm.selectTrack(MasterId) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Stereo Out", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 8.dp))
                 Inserts(vm, vm.project.master, onOpenPlugins, if (inserts) 96.dp else 26.dp)
-                Fader(vm.project.masterGain, "Master volume", vm.live, intArrayOf(MasterSlot, MasterSlot + 1), Modifier.weight(1f), vm.project.master.automationOf(null to VolumeParam) != null) { g ->
-                    vm.edit("master") { it.copy(masterGain = g) }
-                }
+                Fader(vm.project.masterGain, "Master volume", vm.live, intArrayOf(MasterSlot, MasterSlot + 1), Modifier.weight(1f), vm.automated(vm.project.master, null to VolumeParam),
+                    shown = { vm.shown(vm.project.master, null to VolumeParam) }, onTouch = { vm.touchControl(vm.project.master, null to VolumeParam, it) }) { g -> vm.setControl(vm.project.master, null to VolumeParam, g, "master") }
+                AutoModeMenu(vm, vm.project.master, 26.dp, Modifier.fillMaxWidth())
                 Text("Master", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 6.dp))
             }
         }
@@ -76,11 +76,13 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
             else Box(Modifier.height(112.dp)) { InsertSlot("MIDI ch ${t.midiOut.channel + 1}", t.midiOut.device != null) { vm.selectTrack(t.id); onOpenPlugins() } }
         }
         if (t.instrument.isTrack && t.instrument.hasAudio && vm.project.buses.isNotEmpty()) Routing(vm, t)
-        val pan = (t.pan * 100).roundToInt()
-        Knob("Pan", t.pan, PanRange, if (t.automationOf(null to PanParam) != null) "auto" else if (pan == 0) "C" else if (pan < 0) "L${-pan}" else "R$pan", { v ->
-            vm.setTrack("pan", t.id) { it.copy(pan = if (abs(v) < 0.03f) 0f else v) }
-        }, size = 36.dp, color = Studio.Play)
-        Fader(t.gain, "${t.name} volume", vm.live, intArrayOf(t.slot), Modifier.weight(1f), t.automationOf(null to VolumeParam) != null) { g -> vm.setTrack("gain", t.id) { it.copy(gain = g) } }
+        val pan = ((if (vm.writing(t, null to PanParam)) vm.shown(t, null to PanParam) else t.pan) * 100).roundToInt()
+        Knob("Pan", t.pan, PanRange, if (vm.automated(t, null to PanParam)) "auto" else if (pan == 0) "C" else if (pan < 0) "L${-pan}" else "R$pan", { v ->
+            vm.setControl(t, null to PanParam, if (abs(v) < 0.03f) 0f else v, "pan${t.id}")
+        }, size = 36.dp, color = Studio.Play, shown = { vm.shown(t, null to PanParam) }, onTouch = { vm.touchControl(t, null to PanParam, it) })
+        Fader(t.gain, "${t.name} volume", vm.live, intArrayOf(t.slot), Modifier.weight(1f), vm.automated(t, null to VolumeParam),
+            shown = { vm.shown(t, null to VolumeParam) }, onTouch = { vm.touchControl(t, null to VolumeParam, it) }) { g -> vm.setControl(t, null to VolumeParam, g, "gain${t.id}") }
+        AutoModeMenu(vm, t, 26.dp, Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stack != null) StackMuteSolo(vm, stack) else MuteSolo(vm, t)
             if (stack == null && t.instrument == Instrument.Bus) StudioButton(R.drawable.ic_delete, "Delete ${t.name}", { vm.deleteTrack(t.id) }, size = 28.dp)
@@ -156,22 +158,25 @@ private fun InsertSlot(text: String, lit: Boolean, onClick: () -> Unit) = Box(
 
 /** Has a meter for each of [channels], or one for the loudest of them if [joined]. */
 @Composable
-private fun Fader(gain: Float, description: String, live: LiveState, channels: IntArray, modifier: Modifier, automated: Boolean, joined: Boolean = false, onChange: (Float) -> Unit) {
+private fun Fader(gain: Float, description: String, live: LiveState, channels: IntArray, modifier: Modifier, automated: Boolean, joined: Boolean = false,
+                  shown: () -> Float = { gain }, onTouch: (Boolean) -> Unit = {}, onChange: (Float) -> Unit) {
     val change by rememberUpdatedState(onChange)
-    val current by rememberUpdatedState(gain)
+    val current by rememberUpdatedState(shown)
+    val touch by rememberUpdatedState(onTouch)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (automated) "auto" else "${gainText(gain)} dB", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
         Canvas(
             Modifier.weight(1f).width(72.dp).semantics {
                 contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo(gainToFader(gain), 0f..1f)
-                setProgress { change(faderToGain(it)); true }
+                setProgress { touch(true); change(faderToGain(it)); touch(false); true }
             }.pointerInput(Unit) {
                 awaitEachGesture {
                     // Relative movement: grabbing the fader never makes the level jump.
                     val down = awaitFirstDown(); down.consume()
-                    var f = gainToFader(current)
-                    drag(down.id) { it.consume(); f = (f - (it.position.y - it.previousPosition.y) / (size.height - 28.dp.toPx())).coerceIn(0f, 1f); change(faderToGain(f)) }
+                    touch(true)
+                    var f = gainToFader(current())
+                    try { drag(down.id) { it.consume(); f = (f - (it.position.y - it.previousPosition.y) / (size.height - 28.dp.toPx())).coerceIn(0f, 1f); change(faderToGain(f)) } } finally { touch(false) }
                 }
             },
         ) {
@@ -182,7 +187,7 @@ private fun Fader(gain: Float, description: String, live: LiveState, channels: I
                 val ty = y(gainToFader(Math.pow(10.0, db / 20.0).toFloat()))
                 drawLine(if (db == 0) Studio.Dim else Color(0x55FFFFFF), Offset(2.dp.toPx(), ty), Offset(6.dp.toPx(), ty), 1.dp.toPx())
             }
-            val top = y(gainToFader(gain)) - cap.height / 2
+            val top = y(gainToFader(shown())) - cap.height / 2
             drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFE2E2E6), Color(0xFF9A9AA0)), top, top + cap.height), Offset(x - cap.width / 2, top), cap, CornerRadius(4.dp.toPx()))
             drawLine(Color(0xFF2A2A2D), Offset(x - cap.width / 2, top + cap.height / 2), Offset(x + cap.width / 2, top + cap.height / 2), 2.dp.toPx())
 

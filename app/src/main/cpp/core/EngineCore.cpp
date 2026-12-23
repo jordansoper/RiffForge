@@ -121,6 +121,12 @@ void EngineCore::setFxParam(int t, int fx, int p, float v) noexcept {
     mParams[t].fx[fx][p].store(std::clamp(v, kFxRanges[fx][p].min, kFxRanges[fx][p].max), kRelaxed);
 }
 
+void EngineCore::setWheel(int t, int wheel, float v) noexcept {
+    if (!validTrack(t) || wheel < 0 || wheel >= kWheels || !std::isfinite(v)) return;
+    mParams[t].wheels[wheel].store(v, kRelaxed);
+    mParams[t].wheelMoves[wheel].fetch_add(1, std::memory_order_release);
+}
+
 void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
     if (!validTrack(t)) return;
     mParams[t].bus.store(bus >= 0 && bus < kBuses ? bus : -1, kRelaxed);
@@ -251,6 +257,9 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
         const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
         const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
+        const bool pitched = p.clip < 0 && !p.oneShot;
+        if (pitched && p.pos == 0.0) p.bent = mWheels[p.track].speed;
+        const double bending = pitched ? (mWheels[p.track].speed - p.bent) / n : 0.0;
         for (int i = from; i < from + n; ++i) {
             const auto k = static_cast<int64_t>(p.pos);
             if (k >= frames) { p.sample = nullptr; break; }
@@ -260,7 +269,8 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
             if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
             ch.left[i] += g * (l[k] + f * (l[k1] - l[k]));
             ch.right[i] += g * (r[k] + f * (r[k1] - r[k]));
-            p.pos += p.step;
+            p.pos += p.step * p.bent;
+            p.bent += bending;
             p.env = std::min(1.f, p.env + p.slope);
             if (p.env <= 0.f) { p.sample = nullptr; break; }
         }
@@ -285,6 +295,7 @@ void EngineCore::handle(const Event& e) noexcept {
         case Event::Type::NoteOff: if (validTrack(e.track)) noteOff(e.track, e.note); break;
         case Event::Type::Play:
             chokeAll();
+            releaseWheels();
             locate(e.position - e.countIn, e.position);
             mCountInEnd = e.countIn > 0.0 ? e.position : -1e18;
             mTransport.play(e.position - e.countIn);
@@ -385,6 +396,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
             const double start = mLoopStart.load(kRelaxed);
             mCountInEnd = -1e18;
             locate(start, start);
+            releaseWheels();
             ++mLaps;
         }
     }
@@ -464,6 +476,33 @@ void EngineCore::render(float* out, int frames, int channels, const float* input
     mRecordingOut.store(mRecording, std::memory_order_release);
 }
 
+// The song has the wheels again, wherever the player left theirs.
+void EngineCore::releaseWheels() noexcept {
+    for (int t = 0; t < kMaxTracks; ++t)
+        for (int k = 0; k < kWheels; ++k) mWheels[t].moves[k] = mParams[t].wheelMoves[k].load(std::memory_order_acquire);
+}
+
+// Works out where every track's wheels are and tells its voices.
+void EngineCore::turnWheels(double position, int frames) noexcept {
+    for (int t = 0; t < kMaxTracks; ++t)
+        for (int k = 0; k < kWheels; ++k) mWheels[t].now[k] = mParams[t].wheels[k].load(kRelaxed);
+    if (mTransport.playing()) for (const auto& lane : mSong->lanes) {
+        if (lane.fx != Lane::Performance) continue;
+        auto& w = mWheels[lane.channel];
+        if (mParams[lane.channel].wheelMoves[lane.param].load(std::memory_order_acquire) != w.moves[lane.param]) continue;
+        w.now[lane.param] = lane.value(position + 1e-9);
+    }
+    for (int t = 0; t < kMaxTracks; ++t) {
+        auto& w = mWheels[t];
+        const float bend = std::clamp(w.now[Lane::Bend], -48.f, 48.f), mod = std::clamp(std::max(w.now[Lane::Mod], w.now[Lane::Pressure]), 0.f, 1.f);
+        for (auto& v : mVoices[t]) if (v.active()) v.control(bend, mod);
+        w.phase += Voice::kModHz * static_cast<float>(frames) / mSampleRate;
+        w.phase -= std::floor(w.phase);
+        if (mod == 0.f) w.phase = 0.f;
+        w.speed = bend == 0.f && mod == 0.f ? 1.0 : std::exp2((bend + Voice::kModDepth * mod * std::sin(dsp::kTwoPi * w.phase)) / 12.0);
+    }
+}
+
 void EngineCore::renderClick(int from, int to) noexcept {
     for (int i = from; i < to; ++i) {
         mClick[i] = std::sin(dsp::kTwoPi * mClickPhase) * mClickEnv;
@@ -485,6 +524,7 @@ void EngineCore::loadControls(double position) noexcept {
             for (int k = 0; k < kFxParams; ++k) mChannels[c].values[f][k] = p.fx[f][k].load(kRelaxed);
     }
     for (const auto& lane : mSong->lanes) {
+        if (lane.fx == Lane::Performance) continue;
         const float v = lane.value(position);
         if (lane.fx != Lane::Mix) {
             const auto& range = kFxRanges[lane.fx][lane.param];
@@ -555,6 +595,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     }
     for (int pos = 0; pos < frames;) {
         const int n = mTransport.playing() ? runDueEvents(frames - pos) : frames - pos;
+        turnWheels(mTransport.position(), n);
         for (int t = 0; t < kMaxTracks; ++t)
             for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
         renderPlayers(pos, n);
@@ -571,6 +612,19 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         auto& ch = mChannels[monitor];
         ch.idleFrames = 0;
         for (int i = 0; i < frames; ++i) { ch.left[i] += input[i]; ch.right[i] += input[i]; }
+    }
+
+    // Expression comes before the effects, as a volume pedal does.
+    for (int t = 0; t < kMaxTracks; ++t) {
+        auto& w = mWheels[t]; auto& ch = mChannels[t];
+        const float x = std::clamp(w.now[Lane::Expression], 0.f, 1.f), goal = x * x;
+        if (ch.asleep) w.level = goal;
+        if (goal == 1.f && w.level == 1.f) continue;
+        for (int i = 0; i < frames; ++i) {
+            w.level += (goal - w.level) * mGainSmooth;
+            ch.left[i] *= w.level; ch.right[i] *= w.level;
+        }
+        if (std::fabs(goal - w.level) < 1e-5f) w.level = goal;
     }
 
     loadControls(mTransport.position());

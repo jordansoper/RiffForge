@@ -94,6 +94,12 @@ object AudioController {
         external(slot)?.let { midi?.noteOff(it, pitch); return }
         NativeEngine.noteOff(slot, pitch)
     }
+    /** Moves a wheel or pedal, as numbered in model/Curves.kt. It overrides the song's until playback next starts. */
+    fun wheel(slot: Int, number: Int, value: Float, bendRange: Int) {
+        external(slot)?.let { midi?.wheel(it, number, value); return }
+        val which = com.riffforge.model.PlayedWheels.indexOf(number)
+        if (which >= 0) NativeEngine.setWheel(slot, which, if (number == com.riffforge.model.BendWheel) value * bendRange else value)
+    }
     fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false, from, Double.MAX_VALUE); midi?.follow() }
     fun stopTransport() { NativeEngine.stopTransport() }
     fun seek(to: Double) { NativeEngine.seek(to) }

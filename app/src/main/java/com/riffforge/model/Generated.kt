@@ -24,7 +24,7 @@ fun Project.refreshed(old: Project? = null): Project {
     val settled = if (tracks.none { t -> t.material.any { it.isFolder } }) this else copy(tracks = tracks.map { t ->
         t.mapMaterial { r ->
             val was = before[r.id]
-            val byHand = was != null && was.isFolder && was.takes === r.takes && was.comp === r.comp && was.notes !== r.notes && was.notes != r.notes
+            val byHand = was != null && was.isFolder && was.takes === r.takes && was.comp === r.comp && (was.notes !== r.notes && was.notes != r.notes || was.wheels != r.wheels)
             (if (byHand) r.writtenBack(was) else r).settled()
         }
     })

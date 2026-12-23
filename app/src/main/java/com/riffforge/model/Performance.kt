@@ -208,4 +208,14 @@ private fun Struck.perform(slot: Int, open: List<Int>, beat: Float): List<PlayNo
 }
 
 /** 14-bit MIDI pitch bend for an offset in semitones, given a range of plus or minus [range]. */
+/** The MIDI message that moves a wheel to [value], which has 14 bits for pitch bend and 7 for the rest. */
+fun wheelMessage(number: Int, value: Int, channel: Int): IntArray = when (number) {
+    BendWheel -> intArrayOf(0xE0 or channel, value and 0x7F, value shr 7)
+    PressureWheel -> intArrayOf(0xD0 or channel, value)
+    else -> intArrayOf(0xB0 or channel, number, value)
+}
+
+/** From the two halves of a pitch bend message, -1 to 1. */
+fun bendOf(low: Int, high: Int) = ((high shl 7 or low) - 8192).let { if (it < 0) it / 8192f else it / 8191f }
+
 fun bendValue(semitones: Float, range: Int) = (8192 + semitones / range * 8191).roundToInt().coerceIn(0, 16383)

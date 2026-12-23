@@ -5,7 +5,7 @@ fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.material.flatMap
 
 /**
  * Everything the engine plays except notes, as one flat list: tempos, time signatures, clips, samples and
- * automation in turn, each a count and then its records. [sound] gives what to play for a piece, and from how far in. Read by Arrangement::decodeSong in cpp/core.
+ * automation in turn (what keyboards' wheels do counts as automation), each a count and then its records. [sound] gives what to play for a piece, and from how far in. Read by Arrangement::decodeSong in cpp/core.
  */
 fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Double> = { it.clip.file to it.source(tempo, it.start) }): DoubleArray {
     val out = ArrayList<Double>()
@@ -20,8 +20,10 @@ fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Doubl
     val zones = tracks.flatMap { t -> t.samples.map { (note, file) -> Triple(t.slot, note, files.indexOf(file)) } }
     add(zones.size); zones.forEach { (slot, note, file) -> add(slot, note, file) }
 
-    val lanes = channels.flatMap { c -> c.automation.filter { it.points.isNotEmpty() }.map { c.slot to it } }
-    add(lanes.size)
+    val lanes = channels.flatMap { c -> c.heardAutomation.filter { it.points.isNotEmpty() }.map { c.slot to it } }
+    val wheels = tracks.filter { it.instrument.hasAudio }.flatMap { t -> t.wheelsOfSong().filter { it.number in PlayedWheels }.map { t to it } }
+    add(lanes.size + wheels.size)
     lanes.forEach { (slot, a) -> add(slot, a.effect?.ordinal ?: -1, a.param, a.points.size); a.points.forEach { add(it.beat, it.value) } }
+    wheels.forEach { (t, w) -> add(t.slot, -2, PlayedWheels.indexOf(w.number), w.points.size); w.points.forEach { add(it.beat, it.value * if (w.number == BendWheel) t.bendRange else 1) } }
     return out.toDoubleArray()
 }

@@ -89,7 +89,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
                     NoteGrid(vm, track, view, pitches) { if (it != gridSize) { gridSize = it; pitches.height = it.height } }
                     Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
                 }
-                VelocityLane(vm, track, view)
+                vm.wheelLane.let { n -> if (n == null) VelocityLane(vm, track, view) else WheelLane(vm, track, n, view, Modifier.height(LaneHeight)) }
             }
         }
     }
@@ -205,8 +205,9 @@ private fun Keys(vm: DawViewModel, track: Track, pitches: PitchViewport) {
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(LaneHeight).background(Studio.Panel).padding(6.dp)) {
-            Text(if (track.instrument.isStringed) "Technique\n\nVelocity" else "Velocity", style = style, color = Studio.Dim)
+        Column(Modifier.fillMaxWidth().height(LaneHeight).background(Studio.Panel).padding(2.dp), Arrangement.SpaceBetween) {
+            if (vm.wheelLane == null && track.instrument.isStringed) Text("Technique", Modifier.padding(horizontal = 4.dp), style = style, color = Studio.Dim)
+            LaneChoice(vm, track)
         }
     }
 }

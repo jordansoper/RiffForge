@@ -84,6 +84,7 @@ jboolean noteOff(JNIEnv*, jobject, jint track, jint note) {
     if (!validNote(track, note)) return JNI_FALSE;
     return engine().post({Event::Type::NoteOff, static_cast<uint8_t>(track), static_cast<uint8_t>(note)});
 }
+void setWheel(JNIEnv*, jobject, jint track, jint wheel, jfloat value) { core().setWheel(track, wheel, value); }
 jboolean allNotesOff(JNIEnv*, jobject) { return engine().post({Event::Type::AllNotesOff}); }
 jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean record, jdouble recordFrom, jdouble recordTo) {
     Event e{Event::Type::Play};
@@ -328,7 +329,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
 #define METHOD(name, sig) {#name, sig, reinterpret_cast<void*>(name)}
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
-    METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"),
+    METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
     METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),

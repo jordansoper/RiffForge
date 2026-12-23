@@ -127,6 +127,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(type.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Color.White)
+            AutoModeMenu(vm, track, 36.dp)
             StudioButton(R.drawable.ic_back, "Move earlier in the chain", { move(-1) }, enabled = index > 0, size = 36.dp)
             StudioButton(R.drawable.ic_forward, "Move later in the chain", { move(1) }, enabled = index < track.effects.lastIndex, size = 36.dp)
             StudioButton(R.drawable.ic_delete, "Remove ${type.label}", { vm.effect = null; vm.setEffects(track.id) { l -> l.filter { it.type != type } } }, size = 36.dp)
@@ -146,7 +147,9 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 type.params.forEachIndexed { p, spec ->
                     if (spec.choices == null && !spec.special) key(type, p) {
-                        Knob(spec.name, value(p), AudioController.range(type, p), if (track.automationOf(type to p) != null) "auto" else spec.format(value(p)), { set(p, it) }, log = spec.log, color = type.color)
+                        Knob(spec.name, value(p), AudioController.range(type, p), if (vm.automated(track, type to p)) "auto" else spec.format(if (vm.writing(track, type to p)) vm.shown(track, type to p) else value(p)),
+                            { vm.setControl(track, type to p, it, "fx${type.ordinal}.$p.${track.id}") }, log = spec.log, color = type.color,
+                            shown = { vm.shown(track, type to p) }, onTouch = { vm.touchControl(track, type to p, it) })
                     }
                 }
             }

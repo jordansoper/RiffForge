@@ -61,7 +61,7 @@ void Arrangement::tidy() {
             if (!std::isfinite(f->at) || !std::isfinite(f->length) || !(f->power >= 0.1f && f->power <= 10.f)) *f = {};
     std::erase_if(zones, [](const Zone& z) { return !z.sample || z.track < 0 || z.track >= kMaxTracks || z.note < 0 || z.note > 127; });
     std::erase_if(lanes, [](const Lane& l) {
-        const bool known = l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;
+        const bool known = l.fx == Lane::Performance ? l.param >= 0 && l.param < kWheels && l.channel < kMaxTracks : l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;
         return l.points.empty() || !known || l.channel < 0 || l.channel >= kChannels;
     });
     std::stable_sort(notes.begin(), notes.end(), byStart);

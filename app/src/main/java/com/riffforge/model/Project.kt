@@ -94,6 +94,8 @@ data class Region(
     val takes: List<Take> = emptyList(), val comp: List<CompPart> = emptyList(),
     /** For audio; see [heardFades]. */
     val fadeIn: Fade? = null, val fadeOut: Fade? = null,
+    /** Pitch bend and controllers played with the notes; see Curves.kt. */
+    val wheels: List<Wheel> = emptyList(),
 ) {
     val end get() = start + length
 }
@@ -145,6 +147,9 @@ data class Track(
     val midiOut: MidiOut = MidiOut(),
     /** Its row of the Live Loops grid, at most one for each scene. */
     val cells: List<Cell> = emptyList(),
+    val autoMode: AutoMode = AutoMode.Read,
+    /** How far the pitch wheel goes, in semitones either way. */
+    val bendRange: Int = 2,
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

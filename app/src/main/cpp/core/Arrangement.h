@@ -49,9 +49,10 @@ struct Zone { int track, note; std::shared_ptr<const Sample> sample; };
 
 // Straight lines between points, held at both ends. Takes over from the matching control.
 struct Lane {
-    enum : int { Mix = -1, Volume = 0, Pan = 1 };
+    // Performance controls are what a keyboard's wheels send: Bend in semitones, Mod, Expression and Pressure 0 to 1.
+    enum : int { Mix = -1, Volume = 0, Pan = 1, Performance = -2, Bend = 0, Mod = 1, Expression = 2, Pressure = 3 };
     struct Point { double at; float value; };
-    int channel, fx, param;  // fx is Mix for volume and pan
+    int channel, fx, param;  // fx is Mix for volume and pan, or Performance
     std::vector<Point> points;
     float value(double at) const;
 };

@@ -99,6 +99,8 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mGate = 1.f; mGateDecay = 1.f;
     mNoise = 0.f; mNoiseDecay = 1.f; mHpState = 0.f;
     mPanL = mPanR = 1.f;
+    mBent = false; mFresh = true;
+    mBendGoal = mModGoal = mBend = mMod = mModPhase = mExtra = 0.f;
     mPack = InstrumentPack::get(type);
     if (mPack) { startRecorded(art, take); return; }
     switch (type) {
@@ -108,6 +110,7 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
         case Instrument::Piano: case Instrument::UprightPiano: startPiano(); break;
         default: startSynth(); break;
     }
+    std::copy(std::begin(mInc), std::end(mInc), mUnbent.begin());
 }
 
 void Voice::release() {
@@ -138,6 +141,19 @@ void Voice::damp() {
 
 void Voice::render(float* l, float* r, int frames) {
     if (!mActive) return;
+    mFresh = false;
+    // Strings and recordings work out their pitch as they go; the rest are retuned a few samples at a time.
+    if (mBent && !mPack && !isStringed(mType)) {
+        while (mBent && mActive && frames > 0) {
+            const int n = std::min(frames, kControl);
+            followWheels(n);
+            retune();
+            if (isPiano(mType)) renderPiano(l, r, n); else renderSynth(l, r, n);
+            l += n; r += n; frames -= n;
+            mBent = mBendGoal != 0.f || mModGoal != 0.f || mExtra != 0.f;
+        }
+        if (!mActive || frames == 0) { if (mGate < kSilence) mActive = false; return; }
+    }
     if (mPack) renderRecorded(l, r, frames);
     else switch (mType) {
         case Instrument::Guitar: case Instrument::NylonGuitar:
@@ -254,6 +270,36 @@ float Voice::bendAt(float t) {
     return k.pitch[mPoint - 1] + (k.pitch[mPoint] - k.pitch[mPoint - 1]) * (t - a) / (b - a);
 }
 
+// Moves on by some samples towards where the wheels are, taking about 5 ms.
+void Voice::followWheels(int frames) {
+    const float n = static_cast<float>(frames), near = std::min(1.f, n / (0.005f * mSampleRate));
+    const auto approach = [near](float& at, float goal) { at += (goal - at) * near; if (std::fabs(goal - at) < 1e-3f) at = goal; };
+    approach(mBend, mBendGoal);
+    approach(mMod, mModGoal);
+    if (mMod == 0.f) mModPhase = 0.f;
+    mModPhase += kModHz * n / mSampleRate;
+    wrap(mModPhase);
+    mExtra = mBend + kModDepth * mMod * std::sin(kTwoPi * mModPhase);
+}
+
+// Applies the wheels to oscillators and resonators that otherwise keep the pitch they started with.
+void Voice::retune() {
+    const float ratio = std::exp2(mExtra / 12.f);
+    if (isPiano(mType) || mType == Instrument::DrawbarOrgan) {
+        for (auto& p : mPartials) {
+            if (p.c == 0.f && p.r2 == 0.f) continue;
+            const float to = std::min(p.w * ratio, 2.9f);
+            // The same loudness and phase at the new speed.
+            const float across = (p.y1 * std::cos(p.now) - p.rad * p.y2) / std::sin(p.now), c = std::cos(to);
+            p.y2 = (p.y1 * c - across * std::sin(to)) / p.rad;
+            p.c = 2.f * p.rad * c;
+            p.now = to;
+        }
+        return;  // an organ's rotor keeps its own time
+    }
+    for (size_t i = 0; i < mUnbent.size(); ++i) mInc[i] = std::min(mUnbent[i] * ratio, 0.45f);
+}
+
 void Voice::updatePitch() {
     mClock += static_cast<float>(kControl) / mSampleRate;
     mGlide = std::fabs(mGlide) <= std::fabs(mGlideStep) ? 0.f : mGlide - mGlideStep;
@@ -265,7 +311,8 @@ void Voice::updatePitch() {
         vibrato = in * mTechnique.vibratoDepth * (0.5f - 0.5f * std::cos(kTwoPi * mVibrato));
     }
     mPitch = bendAt(mClock) + vibrato + mGlide;
-    const float hz = mHz * std::exp2(mPitch / 12.f);
+    if (mBent) { followWheels(kControl); mBent = mBendGoal != 0.f || mModGoal != 0.f || mExtra != 0.f; }
+    const float hz = mHz * std::exp2((mPitch + mExtra) / 12.f);
     mInc[0] = hz / mSampleRate;
     if (mScrape || mPack) return;
     mStrings[0].glide(hz * mRatio, mSampleRate, kControl);
@@ -303,7 +350,7 @@ void Voice::renderScrape(float* l, float* r, int frames) {
 void Voice::renderString(float* l, float* r, int frames) {
     if (mScrape) { renderScrape(l, r, frames); return; }
     for (int i = 0; i < frames; ++i) {
-        if (mMoving && mControlLeft-- <= 0) { updatePitch(); mControlLeft = kControl - 1; }
+        if ((mMoving || mBent) && mControlLeft-- <= 0) { updatePitch(); mControlLeft = kControl - 1; }
         const float n = mRng.bipolar() * mNoise * mVelocity;
         const float body = std::sin(kTwoPi * mPhase[0]) * mBody * mVelocity;
         mPhase[0] += mInc[0]; wrap(mPhase[0]);
@@ -434,7 +481,7 @@ void Voice::slurRecorded(Articulation art, unsigned take, float seconds) {
 void Voice::steer(int frames) {
     for (auto& t : mTakes) {
         if (!t.recording) continue;
-        const float semitones = mTracks ? static_cast<float>(mNote) + mPitch + t.shift - t.root : mScrape ? mPitch : 0.f;
+        const float semitones = mTracks ? static_cast<float>(mNote) + mPitch + mExtra + t.shift - t.root : mScrape ? mPitch : 0.f;
         const float step = std::exp2(semitones / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
         if (isKit(mType)) t.step = std::exp2((static_cast<float>(mNote) - t.root) / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
         else if (frames == 0) t.step = step;
@@ -477,8 +524,8 @@ void Voice::renderRecorded(float* l, float* r, int frames) {
     const float follow = 1.f - std::exp(-1.f / (0.02f * mSampleRate));
     for (int from = 0; from < frames;) {
         int n = std::min(frames - from, kControl);
-        if (mMoving) {
-            if (mControlLeft <= 0) { updatePitch(); steer(kControl); mControlLeft = kControl; }
+        if (mMoving || mBent) {
+            if (mControlLeft <= 0) { updatePitch(); steer(mMoving || mBent ? kControl : 0); mControlLeft = kControl; }
             n = std::min(n, mControlLeft);
             mControlLeft -= n;
         }
@@ -598,6 +645,7 @@ void Voice::startPiano() {
         const float w = kTwoPi * hz / mSampleRate, rad = decay(ring / (1.f + 0.4f * (fn - 1.f)));
         auto& p = mPartials[static_cast<size_t>(mNumPartials++)];
         p.c = 2.f * rad * std::cos(w); p.r2 = rad * rad;
+        p.w = p.now = w; p.rad = rad;
         p.y1 = 0.f; p.y2 = -std::sin(w) / rad;  // resonator primed to start at a zero crossing
         const float spread = std::clamp(key * 0.12f + (n & 1 ? 0.12f : -0.12f), -0.5f, 0.5f);
         p.panL = level * (1.f - spread); p.panR = level * (1.f + spread);
@@ -651,6 +699,7 @@ void Voice::startSynth() {
             if (kFeet[i] == 0.f || w > 2.8f) continue;
             const float at = kTwoPi * mRng.unipolar();
             p.c = 2.f * std::cos(w); p.r2 = 1.f;
+            p.w = p.now = w;
             p.y1 = kDrawn[i] * std::sin(at); p.y2 = kDrawn[i] * std::sin(at - w);
         }
         mAmp = 0.8f;

@@ -118,10 +118,11 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
             TextToggle("Oct −", "Octave down", false, { octave = max(0, octave - 1) }, height = 36.dp)
             Text("C$octave", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge)
             TextToggle("Oct +", "Octave up", false, { octave = minOf(7, octave + 1) }, height = 36.dp)
+            WheelButtons(vm, track)
             if (track.instrument.isStringed) ArticulationButtons(vm, track)
         }
         TechniqueBar(vm, track)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BesideWheels(vm, track) { BoxWithConstraints(Modifier.fillMaxSize()) {
             // Keys stay wide enough for fingertips: more screen means more octaves, not fatter keys.
             val whites = (maxWidth / 46.dp).toInt().coerceIn(8, 29)
             val whitePitch = { i: Int -> (octave + 1) * 12 + (i / 7) * 12 + WhiteSteps[i % 7] }
@@ -162,7 +163,7 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
                     if (p !in down) drawRoundRect(Color(0xFF38383C), at + Offset(w * 0.08f, 0f), Size(key.width - w * 0.16f, key.height - 10.dp.toPx()), r)
                 }
             }
-        }
+        } }
     }
 }
 
@@ -181,10 +182,11 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
             extra()
             TuningMenu(vm, track)
             ArticulationButtons(vm, track)
+            WheelButtons(vm, track)
             if (!bass) TextToggle("Power chord", "Power chord", chord, { vm.powerChord = !vm.powerChord }, height = 36.dp)
         }
         TechniqueBar(vm, track)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BesideWheels(vm, track) { BoxWithConstraints(Modifier.fillMaxSize()) {
             val frets = (maxWidth / 54.dp).toInt().coerceIn(6, 17)  // includes the open-string column
             val locate = remember(strings, frets, chord) {
                 { at: Offset, size: IntSize ->
@@ -220,7 +222,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
                 }
                 for (f in 1 until frets) label(m, "$f", Offset(f * fw, size.height - 15.dp.toPx()), fw, style, Color(0x99FFFFFF), centered = true)
             }
-        }
+        } }
     }
 }
 

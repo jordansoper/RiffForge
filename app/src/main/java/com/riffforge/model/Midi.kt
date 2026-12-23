@@ -78,9 +78,41 @@ private fun TrackWriter.writeBend(n: PlayNote, channel: Int, bpm: Int, starts: L
     bend(min(next ?: Long.MAX_VALUE, off + TicksPerQuarter), 2, 8192)
 }
 
+/** Every pitch bend of a track whose regions have some, together with those that techniques make. */
+private fun TrackWriter.writeWheelBend(notes: List<PlayNote>, bend: List<AutomationPoint>, bendRange: Int, channel: Int, range: Int, tempo: TempoMap, starts: List<Long>) {
+    val techniques = java.util.TreeMap<Long, Float>()
+    notes.filter { it.technique.moves }.sortedBy { it.start }.forEach { n ->
+        val on = (n.start * TicksPerQuarter).roundToLong(); val off = max(on + 1, (n.end * TicksPerQuarter).roundToLong())
+        techniques.tailMap(on, true).clear()
+        for (tick in on until off step BendStep.toLong()) techniques[tick] = n.technique.pitchAt((tick - on) * 60f / (tempo.bpm(n.start) * TicksPerQuarter))
+        val next = starts.binarySearch(off).let { if (it >= 0) off else starts.getOrNull(-it - 1) }
+        techniques[min(next ?: Long.MAX_VALUE, off + TicksPerQuarter)] = 0f
+    }
+    var last = 8192
+    (techniques.keys + bend.ticks()).toSortedSet().forEach { tick ->
+        val value = bendValue((techniques.floorEntry(tick)?.value ?: 0f) + bend.valueAt(tick.toDouble() / TicksPerQuarter + 1e-6) * bendRange, range)
+        if (value != last) { val m = wheelMessage(BendWheel, value, channel); add(tick, 3, *m) }
+        last = value
+    }
+}
+
+/** Moments at which a curve has to be sampled. */
+private fun List<AutomationPoint>.ticks(): List<Long> = map { (it.beat * TicksPerQuarter).roundToLong() }.let { at ->
+    at + indices.drop(1).filter { this[it].value != this[it - 1].value }.flatMap { (at[it - 1] until at[it]).step(BendStep.toLong()) }
+}
+
+private fun TrackWriter.writeWheel(w: Wheel, channel: Int) {
+    var last = wheelRest(w.number)?.let { (it * 127).roundToInt() }
+    w.points.ticks().toSortedSet().forEach { tick ->
+        val value = (w.points.valueAt(tick.toDouble() / TicksPerQuarter + 1e-6) * 127).roundToInt().coerceIn(0, 127)
+        if (value != last) { val m = wheelMessage(w.number, value, channel); add(tick, 3, *m) }
+        last = value
+    }
+}
+
 /**
  * A Type 1 Standard MIDI File: a tempo track, then one track per instrument that has notes.
- * Bends, slides, vibrato and dives become pitch bend; tremolo picking, trills and rakes become notes.
+ * Bends, slides, vibrato and dives become pitch bend, along with that of the pitch wheel, and other wheels their controllers; tremolo picking, trills and rakes become notes.
  * MIDI has no standard for other techniques. With [splitTechniques], palm mutes, harmonics, scrapes
  * and dead notes get tracks of their own, ready to point at a different sound; otherwise they
  * become ordinary notes.
@@ -106,20 +138,25 @@ fun Project.toMidi(splitTechniques: Boolean = false): ByteArray {
     tracks.forEach { t ->
         val notes = byTrack[t.slot] ?: return@forEach
         val moving = notes.any { it.technique.moves }
+        val wheels = t.wheelsOfSong(); val bend = wheels.of(BendWheel)
+        val range = if (moving) max(BendRange, t.bendRange) else t.bendRange
         val starts = notes.map { (it.start * TicksPerQuarter).roundToLong() }.sorted()
         val parts = if (splitTechniques && t.instrument.isStringed) notes.groupBy { if (it.articulation.isSlur) Articulation.Open else it.articulation }.toSortedMap() else mapOf(null to notes)
         // A track's parts share its channel: same instrument, volume and pan.
         val channel = if (t.instrument.isKit || t.instrument == Instrument.ExternalMidi && t.midiOut.channel == DrumChannel) DrumChannel else melodic[used++ % melodic.size]
-        parts.forEach { (technique, part) ->
+        parts.entries.forEachIndexed { i, (technique, part) ->
             chunks += TrackWriter().apply {
                 meta(0x03, (if (technique == null || technique == Articulation.Open) t.name else "${t.name} (${technique.label})").toByteArray())
                 add(0, 0, 0xC0 or channel, if (t.instrument == Instrument.ExternalMidi) t.midiOut.program ?: 0 else t.instrument.program)
                 add(0, 0, 0xB0 or channel, 7, volumeCc(t.gain))
                 add(0, 0, 0xB0 or channel, 10, panCc(t.pan))
-                if (moving) {
+                // They are the channel's, so one track is enough.
+                if (i == 0) wheels.filter { it.number != BendWheel }.forEach { writeWheel(it, channel) }
+                if (moving || bend.isNotEmpty()) {
                     // Registered parameter 0 sets the bend range; then deselect it.
-                    listOf(101 to 0, 100 to 0, 6 to BendRange, 38 to 0, 101 to 127, 100 to 127).forEach { (c, v) -> add(0, 0, 0xB0 or channel, c, v) }
-                    part.filter { it.technique.moves }.forEach { writeBend(it, channel, tempo.bpm(it.start), starts) }
+                    listOf(101 to 0, 100 to 0, 6 to range, 38 to 0, 101 to 127, 100 to 127).forEach { (c, v) -> add(0, 0, 0xB0 or channel, c, v) }
+                    if (bend.isNotEmpty()) { if (i == 0) writeWheelBend(notes, bend, t.bendRange, channel, range, tempo, starts) }
+                    else part.filter { it.technique.moves }.forEach { writeBend(it, channel, tempo.bpm(it.start), starts) }
                 }
                 part.groupBy { it.pitch }.values.forEach { same ->
                     val sorted = same.map { Triple((it.start * TicksPerQuarter).roundToLong(), (it.end * TicksPerQuarter).roundToLong(), it.velocity) }.sortedBy { it.first }
