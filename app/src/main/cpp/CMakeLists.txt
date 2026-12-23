@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(riffforge CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(oboe REQUIRED CONFIG)  # prefab package from the Oboe AAR
+
+include(nam.cmake)
+add_nam(nam)
+target_compile_options(nam PRIVATE -fvisibility=hidden)
+target_compile_definitions(nam PUBLIC NDEBUG)
+
+add_library(riffforge SHARED
+    jni/jni_bridge.cpp
+    audio/AudioEngine.cpp
+    core/Arrangement.cpp
+    core/EngineCore.cpp
+    core/Offline.cpp
+    core/Recorder.cpp
+    core/Sample.cpp
+    core/Voice.cpp
+    core/Fx.cpp
+    core/Neural.cpp)
+
+# Optimise even in debug builds: an -O0 callback underruns and hides real latency.
+target_compile_options(riffforge PRIVATE -Wall -Wextra -Wno-missing-field-initializers
+    -O3 -fno-math-errno -fvisibility=hidden)
+target_link_libraries(riffforge PRIVATE nam oboe::oboe android log)

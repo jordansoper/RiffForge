@@ -1,0 +1,55 @@
+#pragma once
+#include <array>
+#include <cstdint>
+
+namespace riff {
+
+constexpr int kMaxTracks = 16;
+constexpr int kBuses = 4;
+// Mixer channels: the tracks, then the buses, then the stereo output.
+constexpr int kFirstBus = kMaxTracks, kMasterChannel = kFirstBus + kBuses, kChannels = kMasterChannel + 1;
+constexpr int kVoicesPerTrack = 10;
+constexpr int kMaxBlock = 256;  // internal processing block, callbacks are split to fit
+
+// Ordinals are shared with Kotlin (model/Project.kt). Append only.
+enum class Instrument : uint8_t { Guitar, Bass, Drums, Piano, ElectricPiano, Lead, Pad, Sampler, Audio, Bus, Master, Count };
+enum class Articulation : uint8_t { Open, PalmMute, Harmonic, Dead, Pinch, Legato, Slide, Tap, Scrape, Count };
+
+constexpr uint8_t kAnyString = 255;
+
+// How a guitar or bass note is played, beyond how it is struck. Kotlin (model/Performance.kt)
+// turns bends, slides, dives and so on into one pitch curve, so the engine needs only this.
+struct Technique {
+    static constexpr int kMaxPoints = 12;
+    enum Stroke : uint8_t { Neutral, Down, Up };
+
+    float muteDepth = 0.5f;             // palm mute: 0 barely touching, 1 choked
+    uint8_t stroke = Neutral;
+    uint8_t string = kAnyString;        // a string sounds one note at a time
+    uint8_t points = 0;                 // curve: straight lines between (seconds, semitones)
+    float vibratoDepth = 0.f, vibratoHz = 0.f;  // semitones above the note, as fingers push it
+    std::array<float, kMaxPoints> time{}, pitch{};
+
+    bool moves() const { return points > 0 || vibratoDepth > 0.f; }
+
+    // Reads the flat layout Kotlin sends: mute, stroke, string (-1 any), vibrato depth, vibrato
+    // Hz, point count, then time/pitch pairs. Returns the floats used, or 0 if malformed.
+    static size_t decode(const float* in, size_t available, Technique& out);
+};
+
+// Discrete, ordered events. Continuous parameters use atomics in EngineCore
+// instead, so dragging a slider can never crowd out a note-off.
+struct Event {
+    enum class Type : uint8_t { NoteOn, NoteOff, Play, Stop, Seek, AllNotesOff };
+    Type type = Type::NoteOn;
+    uint8_t track = 0;
+    uint8_t note = 0;
+    Articulation articulation = Articulation::Open;
+    float velocity = 0.f;
+    double position = 0.0;  // Play, Seek: quarter notes from the start
+    double countIn = 0.0;   // Play: quarter notes of click before `position`
+    bool record = false;    // Play: capture audio input from `position` until Stop
+    Technique technique{};
+};
+
+}  // namespace riff

@@ -1,0 +1,62 @@
+package com.riffforge.audio
+
+import com.riffforge.model.*
+import java.io.File
+
+/** Tells one engine about a project: the live one if [target] is 0, else one made for exporting. */
+internal class EngineLink(private val target: Long) {
+
+    /** Sends the controls that differ. [neural] is called when a channel's Neural Amp may have changed. */
+    fun sendControls(old: Project?, new: Project, neural: (slot: Int, EffectSlot?) -> Unit) {
+        if (old?.bpm != new.bpm) NativeEngine.setBpm(target, new.bpm.toDouble())
+        if (old?.timeSignature != new.timeSignature) NativeEngine.setTimeSignature(target, new.timeSignature.numerator, new.timeSignature.denominator)
+        if (old?.masterGain != new.masterGain) NativeEngine.setMasterGain(target, new.masterGain)
+        for (slot in 0..MasterSlot) {
+            val before = old?.channels?.find { it.slot == slot }
+            val now = new.channels.find { it.slot == slot }
+            if (before !== now || old == null) sendChannel(slot, before, now, neural)
+        }
+    }
+
+    private fun sendChannel(slot: Int, before: Track?, now: Track?, neural: (Int, EffectSlot?) -> Unit) {
+        if (now == null) {
+            neural(slot, null)
+            NativeEngine.setFxChain(target, slot, 0)
+            NativeEngine.setTrackMix(target, slot, 0f, 0f, false, false)
+            NativeEngine.setRouting(target, slot, -1, FloatArray(MaxBuses))
+            return
+        }
+        if (before?.instrument != now.instrument) NativeEngine.setInstrument(target, slot, now.instrument.ordinal)
+        NativeEngine.setTrackMix(target, slot, now.gain, now.pan, now.muted, now.soloed)
+        NativeEngine.setRouting(target, slot, now.output?.minus(MaxTracks) ?: -1, FloatArray(MaxBuses) { now.sends[MaxTracks + it] ?: 0f })
+        if (before?.effects == now.effects) return
+        // Values first, so a newly added effect never runs with another track's leftovers.
+        neural(slot, now.effects.find { it.type == EffectType.Neural })
+        now.effects.forEach { e ->
+            e.type.params.indices.forEach { p -> NativeEngine.setFxParam(target, slot, e.type.ordinal, p, e.values[p] ?: AudioController.range(e.type, p).default) }
+        }
+        NativeEngine.setFxChain(target, slot, now.effects.take(MaxInserts).foldIndexed(0L) { i, chain, e ->
+            chain or ((e.type.ordinal + 1L or (if (e.bypassed) 0x80L else 0L)) shl (8 * i))
+        })
+    }
+
+    /** Bends and slides are timed in seconds, so a new tempo needs the notes worked out again. */
+    fun sameArrangement(a: Project, b: Project): Boolean {
+        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.tuning, it.instrument.isStringed, it.automation, it.samples) } }
+        return a.bpm == b.bpm && a.timeSignature == b.timeSignature && a.tempoChanges == b.tempoChanges && a.meterChanges == b.meterChanges &&
+            ((a.tracks === b.tracks && a.buses === b.buses && a.master === b.master) || parts(a) == parts(b))
+    }
+
+    fun sendArrangement(project: Project, audioDir: File) {
+        val notes = project.flatten()
+        val files = project.audioFiles().toList()
+        NativeEngine.setArrangement(
+            target,
+            DoubleArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start else notes[it / 2].end },
+            IntArray(notes.size) { notes[it].let { n -> (n.slot shl 16) or (n.pitch shl 8) or n.articulation.ordinal } },
+            FloatArray(notes.size) { notes[it].velocity },
+            ArrayList<Float>(notes.size * 8).also { out -> notes.forEach { it.technique.encodeTo(out) } }.toFloatArray(),
+            project.encodeSong(files), Array(files.size) { File(audioDir, files[it]).path },
+        )
+    }
+}

@@ -1,0 +1,118 @@
+package com.riffforge.model
+
+import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
+
+data class ParamSpec(val name: String, val unit: String = "", val log: Boolean = false, val choices: List<String>? = null,
+    /** Has a control of its own instead of a knob. */
+    val special: Boolean = false,
+) {
+    val automatable get() = choices == null && !special
+
+    fun format(v: Float): String = when {
+        choices != null -> choices[v.roundToInt().coerceIn(choices.indices)]
+        unit == "Hz" && v >= 1000 -> "%.1f kHz".format(v / 1000)
+        unit == "ms" && v < 10 -> "%.1f ms".format(v)
+        unit == "dB" -> "%+.1f dB".format(v)
+        unit == ":1" -> "%.1f:1".format(v)
+        unit == "" -> "%.1f".format(v)
+        unit == "Hz" && v < 20 -> "%.2f Hz".format(v)
+        else -> "${v.roundToInt()} $unit"
+    }
+}
+
+/** Ordinals and parameter order are shared with cpp/core/Fx.h, which also owns the ranges. Append only. */
+enum class EffectType(val label: String, val params: List<ParamSpec>) {
+    Gate("Noise Gate", listOf(ParamSpec("Threshold", "dB"), ParamSpec("Release", "ms", log = true))),
+    Compressor("Compressor", listOf(
+        ParamSpec("Threshold", "dB"), ParamSpec("Ratio", ":1", log = true), ParamSpec("Attack", "ms", log = true),
+        ParamSpec("Release", "ms", log = true), ParamSpec("Make-up", "dB"), ParamSpec("Mix", "%"),
+        ParamSpec("Sidechain", special = true), ParamSpec("Sidechain hears", choices = listOf("Everything", "Lows only")),
+    )),
+    Overdrive("Overdrive", listOf(ParamSpec("Drive", "%"), ParamSpec("Tone", "%"), ParamSpec("Level", "dB"))),
+    Amp("Amp", listOf(
+        ParamSpec("Gain"), ParamSpec("Bass"), ParamSpec("Mid"), ParamSpec("Treble"), ParamSpec("Presence"), ParamSpec("Level", "dB"),
+        ParamSpec("Channel", choices = listOf("Clean", "Crunch", "Modern")), ParamSpec("Cabinet", choices = listOf("Off", "4x12")),
+    )),
+    Eq("Channel EQ", listOf(
+        ParamSpec("Low cut", "Hz", log = true), ParamSpec("Low", "dB"), ParamSpec("Lo-mid freq", "Hz", log = true), ParamSpec("Lo-mid", "dB"),
+        ParamSpec("Hi-mid freq", "Hz", log = true), ParamSpec("Hi-mid", "dB"), ParamSpec("High", "dB"), ParamSpec("High cut", "Hz", log = true),
+    )),
+    Chorus("Chorus", listOf(ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Mix", "%"))),
+    Delay("Tape Delay", listOf(
+        ParamSpec("Time", choices = listOf("1/16", "1/8 T", "1/8", "1/8 .", "1/4", "1/2")),
+        ParamSpec("Feedback", "%"), ParamSpec("Tone", "%"), ParamSpec("Mix", "%"),
+    )),
+    Reverb("Reverb", listOf(ParamSpec("Size", "%"), ParamSpec("Damping", "%"), ParamSpec("Pre-delay", "ms"), ParamSpec("Mix", "%"))),
+    Neural("Neural Amp", listOf(
+        ParamSpec("Input", "dB"), ParamSpec("Bass"), ParamSpec("Mid"), ParamSpec("Treble"), ParamSpec("Presence"), ParamSpec("Level", "dB"),
+        ParamSpec("Image", choices = listOf("Mono", "Stereo")), ParamSpec("Cabinet", choices = listOf("Off", "4x12", "IR file")),
+    )),
+}
+
+/** The engine packs a chain into 64 bits, one byte per insert. */
+const val MaxInserts = 8
+const val NeuralCabinet = 7
+/** [EffectType.Compressor]: 0 listens to its own channel, otherwise to track slot + 1, before that track's effects. */
+const val SidechainParam = 6
+const val StarterCapture = "Example High Gain A1.nam"
+
+/** One insert. [values] holds only knobs the user or a preset moved; the rest use engine defaults. */
+@Serializable
+data class EffectSlot(
+    val type: EffectType, val bypassed: Boolean = false, val values: Map<Int, Float> = emptyMap(),
+    /** [EffectType.Neural] only: file names in the capture library. */
+    val capture: String? = null, val impulse: String? = null,
+)
+
+data class ChainPreset(val name: String, val instruments: Set<Instrument>, val effects: List<EffectSlot>)
+
+private fun fx(type: EffectType, vararg v: Pair<Int, Number>) = EffectSlot(type, values = v.associate { it.first to it.second.toFloat() })
+private val Synths = setOf(Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad)
+private val Mixing = setOf(Instrument.Bus, Instrument.Master)
+
+val ChainPresets = listOf(
+    ChainPreset("Modern Metal Rhythm", setOf(Instrument.Guitar, Instrument.Audio), listOf(
+        fx(EffectType.Gate, 0 to -50), fx(EffectType.Overdrive, 0 to 20, 1 to 60, 2 to 4),
+        fx(EffectType.Amp, 0 to 6.5, 1 to 5.5, 2 to 4.5, 3 to 5.5, 4 to 5.5), fx(EffectType.Eq, 0 to 70, 2 to 350, 3 to -2),
+    )),
+    ChainPreset("Neural High Gain", setOf(Instrument.Guitar, Instrument.Audio), listOf(
+        fx(EffectType.Gate, 0 to -50), fx(EffectType.Overdrive, 0 to 15, 1 to 60, 2 to 0),
+        fx(EffectType.Neural).copy(capture = StarterCapture), fx(EffectType.Eq, 0 to 70, 2 to 350, 3 to -2),
+    )),
+    ChainPreset("Doom Wall", setOf(Instrument.Guitar), listOf(
+        fx(EffectType.Amp, 0 to 9, 1 to 7.5, 2 to 6, 3 to 3.5, 4 to 4), fx(EffectType.Reverb, 0 to 60, 3 to 14),
+    )),
+    ChainPreset("Soaring Lead", setOf(Instrument.Guitar, Instrument.Lead), listOf(
+        fx(EffectType.Compressor, 0 to -24), fx(EffectType.Overdrive, 0 to 35), fx(EffectType.Amp, 0 to 6, 2 to 7, 3 to 5),
+        fx(EffectType.Delay, 0 to 3, 1 to 40, 3 to 28), fx(EffectType.Reverb, 0 to 55, 3 to 22),
+    )),
+    ChainPreset("Crunch", setOf(Instrument.Guitar), listOf(fx(EffectType.Amp, 0 to 5, 6 to 1), fx(EffectType.Reverb, 0 to 30, 3 to 10))),
+    ChainPreset("Glass Clean", setOf(Instrument.Guitar, Instrument.Audio), listOf(
+        fx(EffectType.Compressor, 0 to -26, 1 to 3, 4 to 5), fx(EffectType.Amp, 0 to 3, 2 to 4, 3 to 6.5, 6 to 0, 5 to 0),
+        fx(EffectType.Chorus, 0 to 0.6, 2 to 45), fx(EffectType.Reverb, 0 to 65, 3 to 30),
+    )),
+    ChainPreset("Growl Bass", setOf(Instrument.Bass), listOf(
+        fx(EffectType.Compressor, 0 to -22, 1 to 5, 4 to 4), fx(EffectType.Overdrive, 0 to 30, 1 to 45, 2 to 0),
+        fx(EffectType.Eq, 1 to 3, 2 to 500, 3 to -3, 7 to 6000),
+    )),
+    ChainPreset("Clean Bass", setOf(Instrument.Bass), listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
+    ChainPreset("Punchy Metal Kit", setOf(Instrument.Drums), listOf(
+        fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -4, 4 to 3500, 5 to 3, 6 to 3),
+        fx(EffectType.Reverb, 0 to 30, 1 to 45, 3 to 10),
+    )),
+    ChainPreset("Huge Room Kit", setOf(Instrument.Drums), listOf(
+        fx(EffectType.Reverb, 0 to 58, 1 to 25, 3 to 28), fx(EffectType.Compressor, 0 to -22, 1 to 6, 2 to 20, 4 to 5),
+    )),
+    ChainPreset("Concert Grand", setOf(Instrument.Piano), listOf(fx(EffectType.Eq, 0 to 40, 6 to 2), fx(EffectType.Reverb, 0 to 55, 3 to 18))),
+    ChainPreset("Shared Reverb", Mixing, listOf(fx(EffectType.Eq, 0 to 200, 7 to 9000), fx(EffectType.Reverb, 0 to 60, 3 to 100))),
+    ChainPreset("Parallel Crush", Mixing, listOf(fx(EffectType.Compressor, 0 to -34, 1 to 10, 2 to 2, 3 to 80, 4 to 10))),
+    ChainPreset("Mix Glue", Mixing, listOf(fx(EffectType.Compressor, 0 to -14, 1 to 2, 2 to 30, 3 to 150, 4 to 1.5), fx(EffectType.Eq, 0 to 28, 6 to 1))),
+    ChainPreset("Dark Cinematic", setOf(Instrument.Piano) + Synths, listOf(
+        fx(EffectType.Eq, 6 to -8, 7 to 5000), fx(EffectType.Delay, 0 to 4, 3 to 20), fx(EffectType.Reverb, 0 to 80, 3 to 40),
+    )),
+    ChainPreset("Wide Space", Synths, listOf(fx(EffectType.Chorus, 2 to 45), fx(EffectType.Delay, 3 to 18), fx(EffectType.Reverb, 0 to 65, 3 to 28))),
+)
+
+fun defaultChain(i: Instrument): List<EffectSlot> =
+    if (i in Mixing || i == Instrument.Sampler || i == Instrument.Audio) emptyList() else (if (i in Synths) ChainPresets.first { it.name == "Wide Space" } else ChainPresets.first { i in it.instruments }).effects

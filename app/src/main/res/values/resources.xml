@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">RiffForge</string>
+    <color name="launcher_background">#121416</color>
+    <style name="Theme.RiffForge" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/launcher_background</item>
+    </style>
+</resources>

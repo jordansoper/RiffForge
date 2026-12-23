@@ -1,0 +1,80 @@
+#include "Arrangement.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "Fx.h"
+
+namespace riff {
+
+float Lane::value(double at) const {
+    const auto next = std::upper_bound(points.begin(), points.end(), at, [](double b, const Point& p) { return b < p.at; });
+    if (next == points.begin()) return next->value;
+    const auto last = next - 1;
+    if (next == points.end()) return last->value;
+    return last->value + (next->value - last->value) * static_cast<float>((at - last->at) / (next->at - last->at));
+}
+
+bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
+    size_t at = 0;
+    const auto records = [&](size_t width, const auto& each) {
+        if (at >= size || !(in[at] >= 0 && in[at] <= 1e6)) return false;
+        const auto count = static_cast<size_t>(in[at++]);
+        for (size_t i = 0; i < count; ++i) {
+            if (size - at < width) return false;
+            for (size_t k = 0; k < width; ++k) if (!(std::fabs(in[at + k]) < 1e15)) return false;  // NaN too
+            const double* r = in + at;
+            at += width;
+            if (!each(r)) return false;
+        }
+        return true;
+    };
+    return records(2, [&](const double* r) { tempos.push_back({r[0], r[1]}); return true; })
+        && records(3, [&](const double* r) { meters.push_back({r[0], int(r[1]), int(r[2])}); return true; })
+        && records(7, [&](const double* r) {
+               clips.push_back({r[0], r[1], int64_t(r[2]), int(r[3]), r[4], float(r[5]), find(int(r[6]))});
+               return true;
+           })
+        && records(3, [&](const double* r) { zones.push_back({int(r[0]), int(r[1]), find(int(r[2]))}); return true; })
+        && records(4, [&](const double* r) {
+               Lane lane{int(r[0]), int(r[1]), int(r[2]), {}};
+               if (!(r[3] >= 0) || r[3] * 2 > double(size - at)) return false;
+               for (auto n = static_cast<size_t>(r[3]); n > 0; --n, at += 2) {
+                   if (!(std::fabs(in[at]) < 1e15) || !std::isfinite(in[at + 1])) return false;
+                   lane.points.push_back({in[at], float(in[at + 1])});
+               }
+               lanes.push_back(std::move(lane));
+               return true;
+           });
+}
+
+void Arrangement::tidy() {
+    const auto byStart = [](const auto& a, const auto& b) { return a.start < b.start; };
+    const auto byAt = [](const auto& a, const auto& b) { return a.at < b.at; };
+    std::erase_if(notes, [](const SeqNote& n) { return n.track >= kMaxTracks || n.note > 127 || !std::isfinite(n.start) || !(n.end > n.start); });
+    std::erase_if(tempos, [](const TempoChange& t) { return !(t.at >= 0) || !(t.bpm >= 20 && t.bpm <= 400); });
+    std::erase_if(meters, [](const MeterChange& m) { return !(m.at >= 0) || m.num < 1 || m.num > 32 || m.den < 1 || m.den > 32 || (m.den & (m.den - 1)); });
+    std::erase_if(clips, [](const Clip& c) { return !c.sample || c.track < 0 || c.track >= kMaxTracks || !(c.end > c.start) || !(c.offset >= 0) || !std::isfinite(c.gain); });
+    std::erase_if(zones, [](const Zone& z) { return !z.sample || z.track < 0 || z.track >= kMaxTracks || z.note < 0 || z.note > 127; });
+    std::erase_if(lanes, [](const Lane& l) {
+        const bool known = l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;
+        return l.points.empty() || !known || l.channel < 0 || l.channel >= kChannels;
+    });
+    std::stable_sort(notes.begin(), notes.end(), byStart);
+    std::stable_sort(tempos.begin(), tempos.end(), byAt);
+    std::stable_sort(meters.begin(), meters.end(), byAt);
+    std::stable_sort(clips.begin(), clips.end(), byStart);
+    for (auto& l : lanes) std::stable_sort(l.points.begin(), l.points.end(), byAt);
+}
+
+double Arrangement::seconds(double from, double to, double startBpm) const {
+    double total = 0, at = from, bpm = startBpm;
+    for (const auto& t : tempos) {
+        if (t.at >= to) break;
+        if (t.at > at) { total += (t.at - at) * 60.0 / bpm; at = t.at; }
+        bpm = t.bpm;
+    }
+    return total + (to - at) * 60.0 / bpm;
+}
+
+}  // namespace riff

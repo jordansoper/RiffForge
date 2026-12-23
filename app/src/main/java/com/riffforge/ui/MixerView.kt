@@ -1,0 +1,178 @@
+package com.riffforge.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.riffforge.R
+import com.riffforge.audio.ParamRange
+import com.riffforge.model.*
+import com.riffforge.ui.theme.Studio
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private val PanRange = ParamRange(-1f, 1f, 0f)
+
+@Composable
+fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.background(Studio.Window)) {
+        // In a short pane the inserts list gives up its room to the faders.
+        val inserts = maxHeight > 330.dp
+        Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+            (vm.project.tracks + vm.project.buses).forEach { t -> key(t.id) { Strip(vm, t, inserts, onOpenPlugins) } }
+            if (vm.project.buses.size < MaxBuses) Column(StripModifier.background(Studio.Panel).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                StudioButton(R.drawable.ic_add, "Add bus", { vm.edit { it.addBus() } })
+                Text("Bus", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
+            }
+            Column(StripModifier.background(if (vm.trackId == MasterId) Color(0xFF4A4A50) else Color(0xFF323236)).clickable { vm.selectTrack(MasterId) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Stereo Out", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 8.dp))
+                Inserts(vm, vm.project.master, onOpenPlugins, if (inserts) 96.dp else 26.dp)
+                Fader(vm.project.masterGain, "Master volume", vm.live, intArrayOf(MasterSlot, MasterSlot + 1), Modifier.weight(1f), vm.project.master.automationOf(null to VolumeParam) != null) { g ->
+                    vm.edit("master") { it.copy(masterGain = g) }
+                }
+                Text("Master", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 6.dp))
+            }
+        }
+    }
+}
+
+private val StripModifier = Modifier.width(92.dp).fillMaxHeight().padding(end = 1.dp)
+
+@Composable
+private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: () -> Unit) {
+    val selected = t.id == vm.trackId
+    Column(
+        StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).clickable { vm.selectTrack(t.id) }.padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (inserts) {
+            Inserts(vm, t, onOpenPlugins, 112.dp)
+        }
+        if (t.instrument.isTrack && vm.project.buses.isNotEmpty()) Routing(vm, t)
+        val pan = (t.pan * 100).roundToInt()
+        Knob("Pan", t.pan, PanRange, if (t.automationOf(null to PanParam) != null) "auto" else if (pan == 0) "C" else if (pan < 0) "L${-pan}" else "R$pan", { v ->
+            vm.setTrack("pan", t.id) { it.copy(pan = if (abs(v) < 0.03f) 0f else v) }
+        }, size = 36.dp, color = Studio.Play)
+        Fader(t.gain, "${t.name} volume", vm.live, intArrayOf(t.slot), Modifier.weight(1f), t.automationOf(null to VolumeParam) != null) { g -> vm.setTrack("gain", t.id) { it.copy(gain = g) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            MuteSolo(vm, t)
+            if (t.instrument == Instrument.Bus) StudioButton(R.drawable.ic_delete, "Delete ${t.name}", { vm.deleteTrack(t.id) }, size = 28.dp)
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t.slot)).padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(t.instrument.icon), null, Modifier.size(14.dp), tint = Color.Black)
+            Text(t.name, Modifier.padding(start = 4.dp), color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, height: androidx.compose.ui.unit.Dp) =
+    Column(Modifier.fillMaxWidth().height(height).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; onOpenPlugins() } }
+        if (t.effects.size < MaxInserts) InsertSlot("+ Insert", false) { vm.selectTrack(t.id); onOpenPlugins() }
+    }
+
+/** Where the track goes, and how much of it is sent to each bus as well. */
+@Composable
+private fun Routing(vm: DawViewModel, t: Track) {
+    var open by remember { mutableStateOf(false) }
+    val buses = vm.project.buses
+    val out = buses.find { it.slot == t.output }
+    Box {
+        InsertSlot(if (out != null) "→ ${out.name}" else if (t.sends.isNotEmpty()) "Sends ${t.sends.size}" else "Sends", out != null || t.sends.isNotEmpty()) { open = true }
+        DropdownMenu(open, { open = false }) {
+            Column(Modifier.padding(horizontal = 12.dp).width(220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Send ${t.name} to", style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+                buses.forEach { b ->
+                    val level = t.sends[b.slot] ?: 0f
+                    Text("${b.name}: ${if (level > 0) "${gainText(level)} dB" else "off"}", style = MaterialTheme.typography.labelMedium)
+                    MiniFader(level, Studio.track(b.slot), "Send ${t.name} to ${b.name}", { g ->
+                        vm.setTrack("send${b.slot}.", t.id) { it.copy(sends = if (g < 0.001f) it.sends - b.slot else it.sends + (b.slot to g)) }
+                    }, Modifier.fillMaxWidth())
+                }
+                Text("Main output", style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+                (listOf<Track?>(null) + buses).forEach { b ->
+                    TextToggle(b?.name ?: "Stereo Out", "Output ${b?.name ?: "Stereo Out"}", t.output == b?.slot, { vm.setTrack(null, t.id) { it.copy(output = b?.slot) } }, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsertSlot(text: String, lit: Boolean, onClick: () -> Unit) = Box(
+    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) Color(0xFF2F6FB5) else Color(0xFF48484D)).clickable(onClick = onClick),
+    contentAlignment = Alignment.Center,
+) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
+
+@Composable
+private fun Fader(gain: Float, description: String, live: LiveState, channels: IntArray, modifier: Modifier, automated: Boolean, onChange: (Float) -> Unit) {
+    val change by rememberUpdatedState(onChange)
+    val current by rememberUpdatedState(gain)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(if (automated) "auto" else "${gainText(gain)} dB", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
+        Canvas(
+            Modifier.weight(1f).width(72.dp).semantics {
+                contentDescription = description
+                progressBarRangeInfo = ProgressBarRangeInfo(gainToFader(gain), 0f..1f)
+                setProgress { change(faderToGain(it)); true }
+            }.pointerInput(Unit) {
+                awaitEachGesture {
+                    // Relative movement: grabbing the fader never makes the level jump.
+                    val down = awaitFirstDown(); down.consume()
+                    var f = gainToFader(current)
+                    drag(down.id) { it.consume(); f = (f - (it.position.y - it.previousPosition.y) / (size.height - 28.dp.toPx())).coerceIn(0f, 1f); change(faderToGain(f)) }
+                }
+            },
+        ) {
+            val cap = Size(30.dp.toPx(), 28.dp.toPx()); val x = 22.dp.toPx(); val run = size.height - cap.height
+            val y = { f: Float -> cap.height / 2 + (1 - f) * run }
+            drawRoundRect(Color(0xFF111113), Offset(x - 2.dp.toPx(), cap.height / 2), Size(4.dp.toPx(), run), CornerRadius(2.dp.toPx()))
+            for (db in intArrayOf(3, 0, -6, -12, -24)) {
+                val ty = y(gainToFader(Math.pow(10.0, db / 20.0).toFloat()))
+                drawLine(if (db == 0) Studio.Dim else Color(0x55FFFFFF), Offset(2.dp.toPx(), ty), Offset(6.dp.toPx(), ty), 1.dp.toPx())
+            }
+            val top = y(gainToFader(gain)) - cap.height / 2
+            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFE2E2E6), Color(0xFF9A9AA0)), top, top + cap.height), Offset(x - cap.width / 2, top), cap, CornerRadius(4.dp.toPx()))
+            drawLine(Color(0xFF2A2A2D), Offset(x - cap.width / 2, top + cap.height / 2), Offset(x + cap.width / 2, top + cap.height / 2), 2.dp.toPx())
+
+            live.meterTick  // subscribes this draw to meter updates
+            channels.forEachIndexed { i, ch ->
+                val w = 7.dp.toPx(); val mx = 48.dp.toPx() + i * (w + 2.dp.toPx())
+                drawRect(Color(0xFF111113), Offset(mx, 0f), Size(w, size.height))
+                val f = gainToFader(live.levels[ch])
+                val h = f * size.height
+                drawRect(
+                    Brush.verticalGradient(0f to Studio.Record, 0.12f to Studio.Cycle, 0.35f to Studio.Play, 1f to Studio.Play, startY = 0f, endY = size.height),
+                    Offset(mx, size.height - h), Size(w, max(0f, h)),
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+package com.riffforge.audio
+
+/** Raw JNI surface. Signatures are checked at load time against cpp/jni/jni_bridge.cpp. */
+internal object NativeEngine {
+    init {
+        System.loadLibrary("riffforge")
+    }
+
+    // Stream lifecycle: may block for tens of milliseconds, keep off the main thread.
+    external fun start(): Boolean
+    external fun stop()
+    external fun readStats(out: DoubleArray)
+
+    // Queued events: false means the queue was full and the event was dropped.
+    external fun noteOn(track: Int, note: Int, velocity: Float, articulation: Int, technique: FloatArray): Boolean
+    external fun noteOff(track: Int, note: Int): Boolean
+    external fun allNotesOff(): Boolean
+    external fun play(position: Double, countIn: Double, record: Boolean): Boolean
+    external fun stopTransport(): Boolean
+    external fun seek(position: Double): Boolean
+
+    // Calls that describe a song take a target: 0 for the live engine, or a handle from createOffline.
+
+    /**
+     * [times] holds start/end pairs; [info] packs track << 16 | pitch << 8 | articulation; [techniques] holds one
+     * Technique.encode record per note. [song] is laid out by Project.encodeSong and refers to [files] by index.
+     */
+    external fun setArrangement(target: Long, times: DoubleArray, info: IntArray, velocities: FloatArray, techniques: FloatArray, song: DoubleArray, files: Array<String>)
+
+    // Atomic parameters.
+    external fun setBpm(target: Long, bpm: Double)
+    external fun setTimeSignature(target: Long, numerator: Int, denominator: Int)
+    external fun setMetronome(on: Boolean)
+    external fun setLoop(on: Boolean, start: Double, end: Double)
+    external fun setMasterGain(target: Long, gain: Float)
+    external fun setInstrument(target: Long, track: Int, instrument: Int)
+    external fun setTrackMix(target: Long, channel: Int, gain: Float, pan: Float, mute: Boolean, solo: Boolean)
+    external fun setRouting(target: Long, track: Int, bus: Int, sends: FloatArray)
+    external fun setFxChain(target: Long, channel: Int, chain: Long)
+    external fun setFxParam(target: Long, channel: Int, fx: Int, param: Int, value: Float)
+    external fun fxRanges(out: FloatArray)
+
+    // Slow. Those returning a String give an error message, or null if all went well.
+
+    /** [kind]: 0 amp capture, 1 cabinet impulse. An empty path unloads. */
+    external fun loadNeural(target: Long, channel: Int, kind: Int, path: String): String?
+    /** Holds a WAV file in memory for arrangements to use. */
+    external fun loadSample(path: String): String?
+    external fun dropSample(path: String)
+    /** Seconds, then the peak of each hundredth of a second. Null if the file is not loaded. */
+    external fun waveform(path: String): FloatArray?
+
+    external fun setInput(on: Boolean): Boolean
+    external fun setMonitor(track: Int)
+    external fun startRecording(path: String): String?
+    external fun finishRecording(): String?
+
+    external fun createOffline(): Long
+    external fun destroyOffline(handle: Long)
+    external fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int): String?
+    external fun offlineProgress(handle: Long): Float
+    external fun cancelOffline(handle: Long)
+
+    external fun isPlaying(): Boolean
+    external fun position(): Double
+    external fun takePeaks(out: FloatArray)
+}

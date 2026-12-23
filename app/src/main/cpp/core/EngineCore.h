@@ -1,0 +1,177 @@
+#pragma once
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+#include "Arrangement.h"
+#include "Fx.h"
+#include "SampleRing.h"
+#include "SpscQueue.h"
+#include "Transport.h"
+#include "Types.h"
+#include "Voice.h"
+
+namespace riff {
+
+// Platform-independent engine: no Oboe, no Android, so it is unit-tested on the host.
+//
+// Threading: render() belongs to the audio thread. post(), setArrangement(), setNeural() and
+// reclaim() have one producer at a time (AudioEngine serialises callers). Other setters and getters are
+// lock-free from any thread.
+class EngineCore {
+public:
+    EngineCore();
+    ~EngineCore();
+    EngineCore(const EngineCore&) = delete;
+    EngineCore& operator=(const EngineCore&) = delete;
+
+    // Call only while no stream is running. Silences voices, drops stale notes.
+    void prepare(double sampleRate);
+
+    // Audio thread. Interleaved float output; no locks, allocation or I/O. `input` is mono live
+    // audio of the same length, or null.
+    void render(float* out, int frames, int channels, const float* input = nullptr) noexcept;
+
+    bool post(const Event& e) noexcept { return mEvents.push(e); }
+
+    // Hands a new arrangement to the audio thread, which swaps it in without a glitch and
+    // returns the old one to be freed here.
+    void setArrangement(Arrangement next);
+    void setSequence(std::vector<SeqNote> notes) { Arrangement a; a.notes = std::move(notes); setArrangement(std::move(a)); }
+
+    // Same handover for a channel's amp capture or cabinet. An empty unit unloads the slot.
+    void setNeural(int channel, NeuralUnit::Kind kind, std::unique_ptr<NeuralUnit> unit);
+    // Frees whatever the audio thread has finished with. Producer thread.
+    void reclaim();
+
+    // The track that live input plays through, or -1.
+    void setMonitor(int track) noexcept { mMonitor.store(track, std::memory_order_relaxed); }
+    // Input captured since a Play event that asked for it. One reader at a time.
+    SampleRing& recorded() noexcept { return mRecorded; }
+    bool recording() const noexcept { return mRecordingOut.load(std::memory_order_acquire); }
+
+    // Tempo and time signature at the start of the song.
+    void setBpm(double bpm) noexcept;
+    void setTimeSignature(int num, int den) noexcept;
+    void setMetronome(bool on) noexcept { mMetronome.store(on, std::memory_order_relaxed); }
+    void setLoop(bool on, double start, double end) noexcept;
+    void setMasterGain(float g) noexcept;
+
+    void setInstrument(int track, int instrument) noexcept;
+    // The rest take any mixer channel (Types.h). The master's level is setMasterGain.
+    void setTrackMix(int channel, float gain, float pan, bool mute, bool solo) noexcept;
+    void setFxChain(int channel, uint64_t chain) noexcept;
+    void setFxParam(int channel, int fx, int param, float value) noexcept;
+    // Where a track goes: a bus, or -1 for the stereo output, plus a post-fader level to each bus.
+    void setRouting(int track, int bus, const std::array<float, kBuses>& sends) noexcept;
+
+    bool playing() const noexcept { return mPlayingOut.load(std::memory_order_relaxed); }
+    double position() const noexcept { return mPositionOut.load(std::memory_order_relaxed); }
+    // Peak since the last call. Indexed by channel; the master has two, left and right.
+    float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
+    static constexpr int kMeters = kChannels + 1;
+
+private:
+    static constexpr int kPlayers = 96;
+
+    struct Channel {  // audio-thread state
+        FxRack fx;
+        std::array<FxValues, kNumFx> values{};
+        std::array<NeuralUnit*, NeuralUnit::KindCount> neural{};
+        float gainL = 0.f, gainR = 0.f;  // smoothed
+        std::array<float, kBuses> send{};
+        int idleFrames = 1 << 30;
+        alignas(16) std::array<float, kMaxBlock> left{}, right{};
+    };
+    // A sample being played, by a clip or by a note.
+    struct Player {
+        const Sample* sample = nullptr;  // null when free
+        int64_t clip = -1;               // -1 for notes
+        int track = 0, note = 0;
+        bool oneShot = false;
+        double pos = 0, step = 1;
+        float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
+        void fade(float frames) { slope = -1.f / frames; }
+    };
+    struct Params {  // written by control threads
+        std::atomic<uint8_t> instrument{0};
+        std::atomic<int> bus{-1};
+        std::array<std::atomic<float>, kBuses> sends{};
+        std::atomic<float> gain{0.7f}, pan{0.f};
+        std::atomic<bool> mute{false}, solo{false};
+        std::atomic<uint64_t> chain{0};
+        std::array<std::atomic<NeuralUnit*>, NeuralUnit::KindCount> neural{};
+        std::array<std::array<std::atomic<float>, kFxParams>, kNumFx> fx;
+    };
+    struct Held { double end; uint8_t track, note, string; };
+
+    void handle(const Event& e) noexcept;
+    void noteOn(int track, int note, float velocity, Articulation art, const Technique& technique) noexcept;
+    void noteOff(int track, int note, int string = kAnyString) noexcept;
+    void chokeAll() noexcept;
+    void locate(double position, double firstNote) noexcept;
+    bool playSample(Instrument type, int track, int note, float velocity) noexcept;
+    Player& freePlayer() noexcept;
+    void startClip(const Clip& c, double at) noexcept;
+    void renderPlayers(int from, int n) noexcept;
+    double tempo() const noexcept;
+    void refreshMeter(bool exactly = false) noexcept;
+    void adoptArrangement() noexcept;
+    void adoptNeural() noexcept;
+    int runDueEvents(int maxFrames) noexcept;
+    void renderBlock(float* out, int frames, int channels, const float* input) noexcept;
+    void loadControls(double position) noexcept;
+    void processChannel(int c, int frames, float* mixL, float* mixR) noexcept;
+    void renderClick(int from, int to) noexcept;
+
+    SpscQueue<Event, 1024> mEvents;
+    std::atomic<Arrangement*> mIncoming{nullptr};
+    SpscQueue<Arrangement*, 16> mRetired;
+    SampleRing mRecorded{1 << 17};  // 2.7 s, far longer than the reader sleeps
+    SpscQueue<NeuralUnit*, 128> mRetiredNeural;
+    std::array<Params, kChannels> mParams;
+    std::atomic<double> mBpm{120.0}, mLoopStart{0.0}, mLoopEnd{0.0};
+    std::atomic<uint32_t> mTimeSig{(4u << 8) | 4u};
+    std::atomic<bool> mMetronome{true}, mLoop{false};
+    std::atomic<float> mMasterGain{1.f};
+
+    std::atomic<int> mMonitor{-1};
+
+    std::atomic<bool> mPlayingOut{false}, mRecordingOut{false};
+    std::atomic<double> mPositionOut{0.0};
+    std::array<std::atomic<float>, kMeters> mPeaks{};
+
+    // Audio-thread state.
+    std::vector<float> mStringMemory;
+    std::array<std::array<Voice, kVoicesPerTrack>, kMaxTracks> mVoices;
+    std::array<Player, kPlayers> mPlayers{};
+    std::array<Channel, kChannels> mChannels;
+    std::array<float, kChannels> mGain{}, mPan{};  // after automation
+    std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
+    bool mAnySolo = false;
+    Transport mTransport;
+    Arrangement* mSong;
+    size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;
+    double mResumeAt = 0.0;   // where clips already under way pick up after a jump
+    bool mResume = false, mRecording = false;
+    double mRecordFrom = 0.0;
+    std::array<Held, kMaxTracks * kVoicesPerTrack> mHeld{};
+    int mNumHeld = 0;
+    bool mLoopArmed = false;
+    double mClickBeat = 1.0;       // quarter notes per click
+    int mClicksPerBar = 4;
+    double mMeterStart = 0.0;
+    int64_t mNextClick = 0;
+    double mCountInEnd = -1e18;
+    float mSampleRate = 48000.f, mGainSmooth = 0.f, mMaster = 0.f;
+    float mClickPhase = 0.f, mClickInc = 0.f, mClickEnv = 0.f, mClickDecay = 1.f;
+    uint32_t mAge = 0;
+    alignas(16) std::array<float, kMaxBlock> mClick{};
+
+    static_assert(std::atomic<double>::is_always_lock_free);
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    static_assert(std::atomic<Arrangement*>::is_always_lock_free);
+};
+
+}  // namespace riff

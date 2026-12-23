@@ -1,0 +1,693 @@
+package com.riffforge.ui
+
+import android.app.Application
+import android.net.Uri
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.riffforge.audio.AudioController
+import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.audio.MidiInputs
+import com.riffforge.audio.StreamStats
+import com.riffforge.model.*
+import com.riffforge.storage.AudioLibrary
+import com.riffforge.storage.CaptureInfo
+import com.riffforge.storage.CaptureLibrary
+import com.riffforge.storage.ProjectEntry
+import com.riffforge.storage.ProjectStore
+import com.riffforge.storage.displayName
+import com.riffforge.storage.readUpTo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+enum class Pane(val label: String) { Roll("Piano Roll"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
+/** [string] counts from the lowest; [beat] is song time. */
+data class TabCursor(val string: Int, val beat: Double)
+enum class Tool { Draw, Select, Erase }
+enum class Snap(val label: String, val beats: Double) {
+    Quarter("1/4", 1.0), Eighth("1/8", 0.5), EighthT("1/8 T", 1.0 / 3), Sixteenth("1/16", 0.25),
+    SixteenthT("1/16 T", 1.0 / 6), ThirtySecond("1/32", 0.125), Off("Off", 0.0)
+}
+
+/**
+ * What the engine is doing right now, sampled once per display frame. Read it inside draw
+ * lambdas so that playback redraws without recomposing.
+ */
+class LiveState {
+    var beat by mutableDoubleStateOf(0.0); private set
+    var playing by mutableStateOf(false); private set
+    var meterTick by mutableIntStateOf(0); private set
+    val levels = FloatArray(AudioController.MeterCount)
+    private val raw = FloatArray(AudioController.MeterCount)
+
+    fun poll() {
+        playing = AudioController.isPlaying
+        beat = AudioController.position
+        AudioController.takePeaks(raw)
+        var moved = false
+        for (i in raw.indices) {
+            val v = max(raw[i], levels[i] * 0.9f).let { if (it < 1e-4f) 0f else it }
+            if (v != levels[i]) { levels[i] = v; moved = true }
+        }
+        if (moved) meterTick++
+    }
+}
+
+class DawViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = ProjectStore(app.filesDir)
+    val captures = CaptureLibrary(File(app.filesDir, "captures"))
+    val audio = AudioLibrary(File(app.filesDir, "audio"))
+    val live = LiveState()
+
+    private var projectId = store.current ?: store.newId()
+    var project by mutableStateOf(store.load(projectId) ?: demoProject()); private set
+    var projects by mutableStateOf(emptyList<ProjectEntry>()); private set
+    /** Something to tell the user once. */
+    var message by mutableStateOf<String?>(null)
+    var trackId by mutableStateOf(project.tracks.firstOrNull()?.id); private set
+    var regionId by mutableStateOf(project.tracks.firstOrNull()?.regions?.firstOrNull()?.id); private set
+    var notes by mutableStateOf(emptySet<Long>())
+    var effect by mutableStateOf<EffectType?>(null)
+
+    var pane by mutableStateOf(Pane.Roll)
+    var tool by mutableStateOf(Tool.Draw)
+    var snap by mutableStateOf(Snap.Sixteenth)
+    /** What new notes get. The selection, if any, has its own. */
+    var articulation by mutableStateOf(Articulation.Open)
+    var expression by mutableStateOf(Expression())
+    val newExpression get() = if (track?.instrument?.isStringed == true) expression else Expression()
+    var showTechniques by mutableStateOf(false)
+    var metronome by mutableStateOf(true); private set
+    var countIn by mutableStateOf(true)
+    /** Shared by the piano roll and tab, so switching between them keeps your place. */
+    var editorView: TimeViewport? = null
+    /** Where the next typed fret goes. */
+    var tabCursor by mutableStateOf(TabCursor(0, 0.0))
+    var powerChord by mutableStateOf(false)
+    var recording by mutableStateOf(false); private set
+    /** True between asking for an audio take and it starting or being saved. */
+    var busy by mutableStateOf(false); private set
+    /** The audio track whose input is heard, if any. */
+    var monitored by mutableStateOf<Long?>(null); private set
+    /** Shows each track's automation over its lane, and the mixer channels too. */
+    var automating by mutableStateOf(false)
+    val automationTargets = mutableStateMapOf<Long, Pair<EffectType?, Int>>()
+    val lanes get() = if (automating) project.channels else project.tracks
+    var stats by mutableStateOf<StreamStats?>(null); private set
+    var clipboard by mutableStateOf(emptyList<Note>()); private set
+
+    private val undo = ArrayDeque<Project>()
+    private val redo = ArrayDeque<Project>()
+    var canUndo by mutableStateOf(false); private set
+    var canRedo by mutableStateOf(false); private set
+    private var lastKey: String? = null
+    private var lastEditAt = 0L
+    private var saveJob: Job? = null
+    private var synced = false
+
+    val track get() = project.track(trackId)
+    val region get() = project.regionOf(regionId)
+    /** The selected note the technique buttons describe. */
+    val shownNote get() = if (notes.isEmpty()) null else region?.notes?.firstOrNull { it.id in notes }
+
+    init {
+        AudioController.captureDir = captures.dir
+        AudioController.audioDir = audio.dir
+        store.current = projectId
+        AudioController.setMetronome(metronome)
+        // Starter captures must be on disk before a project can refer to them.
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { captures.installStarters(app.assets) }.onFailure { Log.e("RiffForge", "Could not install starter captures", it) }
+            }
+            synced = true
+            AudioController.sync(null, project)
+        }
+        viewModelScope.launch {
+            while (true) {
+                stats = AudioController.stats()
+                stats?.latencyMs?.let { latencyMs = it }
+                delay(1000)
+            }
+        }
+    }
+
+    // --- Editing ---------------------------------------------------------------------
+
+    /** Applies an undoable change. Rapid edits sharing a [key], like a fader drag, undo as one step. */
+    fun edit(key: String? = null, f: (Project) -> Project) {
+        val old = project
+        val new = f(old)
+        if (new == old) return
+        val now = System.currentTimeMillis()
+        if (key == null || key != lastKey || now - lastEditAt > 1500) {
+            undo.addLast(old)
+            if (undo.size > 100) undo.removeFirst()
+        }
+        redo.clear()
+        lastKey = key; lastEditAt = now
+        apply(new)
+    }
+
+    fun undo() { undo.removeLastOrNull()?.let { redo.addLast(project); lastKey = null; apply(it) } }
+    fun redo() { redo.removeLastOrNull()?.let { undo.addLast(project); lastKey = null; apply(it) } }
+
+    private fun apply(new: Project) {
+        val old = project
+        project = new
+        if (synced) AudioController.sync(old, new)
+        canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
+        if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
+        if (new.regionOf(regionId) == null) regionId = null
+        val alive = region?.notes?.map { it.id }?.toSet().orEmpty()
+        if (!alive.containsAll(notes)) notes = notes intersect alive
+        if (monitored != null && new.track(monitored)?.instrument != Instrument.Audio) monitor(null)
+        saveJob?.cancel()
+        val id = projectId
+        saveJob = viewModelScope.launch(Dispatchers.IO) { delay(800); store.save(id, new) }
+    }
+
+    fun saveNow() {
+        val p = project
+        saveJob?.cancel()
+        store.save(projectId, p)
+    }
+
+    // --- Projects -----------------------------------------------------------------------
+
+    fun listProjects() { saveNow(); viewModelScope.launch { projects = withContext(Dispatchers.IO) { store.list() } } }
+    val currentProjectId get() = projectId
+
+    private fun show(id: String, p: Project) {
+        val old = project
+        projectId = id
+        store.current = id
+        undo.clear(); redo.clear(); lastKey = null
+        canUndo = false; canRedo = false
+        notes = emptySet(); effect = null; clipboard = emptyList()
+        automationTargets.clear()
+        monitor(null)
+        project = p
+        trackId = p.tracks.firstOrNull()?.id
+        regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
+        editorView?.scroll = 0.0
+        tabCursor = TabCursor(0, 0.0)
+        if (synced) AudioController.sync(old, p)
+        AudioController.seek(0.0)
+    }
+
+    fun openProject(id: String) {
+        if (id == projectId || busy) return
+        stop(); saveNow()
+        val p = store.load(id)
+        if (p == null) message = "This project could not be opened." else show(id, p)
+        listProjects()
+    }
+
+    fun newProject(p: Project = Project()) {
+        if (busy) return
+        stop(); saveNow()
+        show(store.newId(), p)
+        saveNow(); listProjects()
+    }
+
+    fun newDemo() = newProject(demoProject())
+    fun renameProject(name: String) { edit { it.copy(name = name) }; listProjects() }
+    fun duplicateProject() = newProject(project.copy(name = "${project.name} copy"))
+
+    /** Also deletes recordings and imported audio that nothing else uses. */
+    fun deleteProject(id: String) {
+        if (busy) return
+        if (id == projectId) stop()
+        saveJob?.cancel()
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                store.delete(id).forEach { File(audio.dir, it).delete() }
+                store.list()
+            }
+            if (id == projectId) {
+                val other = next.firstNotNullOfOrNull { e -> store.load(e.id)?.let { e.id to it } }
+                if (other != null) show(other.first, other.second) else { show(store.newId(), Project()); saveNow() }
+            }
+            projects = withContext(Dispatchers.IO) { store.list() }
+        }
+    }
+
+    fun importMidiFile(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<Application>().contentResolver
+                    val bytes = resolver.openInputStream(uri)?.use { it.readUpTo(MaxMidiBytes + 1) } ?: throw IOException("The file could not be opened.")
+                    if (bytes.size > MaxMidiBytes) throw IOException("The file is too large.")
+                    importMidi(bytes, displayName(resolver, uri)?.substringBeforeLast('.')?.take(60) ?: "Imported MIDI")
+                }
+            }
+            result.onSuccess { r ->
+                newProject(r.project)
+                message = if (r.skippedTracks > 0) "Imported ${r.project.tracks.size} tracks. ${r.skippedTracks} more did not fit." else "Imported ${r.project.tracks.size} tracks as a new project."
+            }.onFailure { message = it.message ?: "The MIDI file could not be imported." }
+        }
+    }
+
+    // --- Selection ----------------------------------------------------------------------
+
+    fun selectTrack(id: Long) {
+        if (id == trackId) return
+        trackId = id
+        effect = null
+        notes = emptySet()
+        regionId = track?.regions?.let { rs -> (rs.find { live.beat >= it.start && live.beat < it.end } ?: rs.firstOrNull())?.id }
+    }
+
+    fun selectRegion(id: Long?) {
+        project.tracks.find { t -> t.regions.any { it.id == id } }?.let { selectTrack(it.id) }
+        if (regionId != id) notes = emptySet()
+        regionId = id
+    }
+
+    // --- Tracks and regions ----------------------------------------------------------------
+
+    fun addTrack(i: Instrument) {
+        edit { it.addTrack(i) }
+        project.tracks.lastOrNull()?.let { selectTrack(it.id) }
+    }
+
+    fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
+    fun deleteTrack(id: Long) = edit { it.deleteTrack(id) }
+
+    // --- Regions ----------------------------------------------------------------------------
+
+    val canSplit get() = region?.let { live.beat > it.start + MinNoteLength && live.beat < it.end - MinNoteLength } == true
+    /** At the playhead, on the snap grid unless that would miss the region. */
+    fun splitRegion() {
+        val r = region ?: return
+        val on = snap(live.beat, if (r.clip != null) 0.0 else snap.beats)
+        val at = if (on > r.start + MinNoteLength && on < r.end - MinNoteLength) on else live.beat
+        edit { it.splitRegion(r.id, at) }
+    }
+    fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
+    fun duplicateRegion() { regionId?.let { id -> edit { it.duplicateRegion(id) } } }
+    fun deleteRegion() { regionId?.let { id -> edit { it.deleteRegion(id) } } }
+
+    // --- Audio files -------------------------------------------------------------------------
+
+    /** Copies an audio file into the library, then hands its name to [use]. */
+    fun importAudio(uri: Uri, use: (String) -> Unit) {
+        busy = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { audio.import(getApplication<Application>().contentResolver, uri) } }
+            busy = false
+            result.onSuccess(use).onFailure { message = it.message ?: "The audio file could not be imported." }
+        }
+    }
+
+    /** Puts a whole library file on an audio track at the playhead's bar, adding the track if needed. */
+    fun placeAudio(file: String) {
+        viewModelScope.launch {
+            val seconds = withContext(Dispatchers.IO) { (File(audio.dir, file).length() - 44) / 4.0 / com.riffforge.storage.LibraryRate / channelsOf(file) }
+            val start = project.bars.down(live.beat)
+            edit { p ->
+                val onto = p.track(trackId)?.takeIf { it.instrument == Instrument.Audio }
+                val with = if (onto != null) p else p.addTrack(Instrument.Audio)
+                if (onto == null && with === p) { message = "There is no room for another track."; return@edit p }
+                val t = onto ?: with.tracks.last().copy(name = file.removeSuffix(".wav").take(40))
+                with.updateTrack(t.id) { t }.addClip(t.id, AudioClip(file), start, seconds)
+            }
+            project.tracks.find { t -> t.regions.any { it.clip?.file == file } }?.let { selectTrack(it.id) }
+        }
+    }
+
+    private fun channelsOf(file: String) = File(audio.dir, file).inputStream().use { it.readUpTo(24) }.let { if (it.size > 22) it[22].toInt().coerceIn(1, 2) else 1 }
+
+    fun setSample(trackId: Long, note: Int, file: String?) = setTrack(null, trackId) { it.copy(samples = if (file == null) it.samples - note else it.samples + (note to file)) }
+
+    // --- Automation --------------------------------------------------------------------------
+
+    fun automationTarget(t: Track): Pair<EffectType?, Int> =
+        automationTargets[t.id]?.takeIf { (fx, _) -> fx == null || t.effects.any { it.type == fx } } ?: (t.automation.firstOrNull()?.target ?: (null to VolumeParam))
+
+    fun setAutomation(t: Track, points: List<AutomationPoint>, key: String? = null) =
+        setTrack(key, t.id) { it.withAutomation(automationTarget(t), points) }
+
+    fun setTrack(key: String? = null, id: Long, f: (Track) -> Track) = edit(key?.let { "$it$id" }) { it.updateTrack(id, f) }
+
+    fun newRegionAt(trackId: Long, beat: Double) {
+        if (project.track(trackId)?.instrument?.hasNotes != true) return
+        val bars = project.bars
+        val id = project.nextId
+        edit { it.addRegion(trackId, bars.down(beat), bars.barStart(bars.bar(beat) + 4) - bars.down(beat)) }
+        selectRegion(id)
+    }
+
+    // --- Notes --------------------------------------------------------------------------------
+
+    /** [note] is in song time. */
+    fun drawNote(note: Note) {
+        val t = trackId ?: return
+        val firstNew = project.nextId
+        edit { it.addNote(t, note, regionId) }
+        val home = track?.regions?.find { r -> r.notes.any { it.id >= firstNew } } ?: return
+        regionId = home.id
+        notes = home.notes.filter { it.id >= firstNew }.map { it.id }.toSet()
+    }
+
+    fun changeNotes(key: String? = null, ids: Set<Long> = notes, f: (Note) -> Note) {
+        val r = regionId ?: return
+        if (ids.isNotEmpty()) edit(key) { it.mapNotes(r, ids, f) }
+    }
+
+    fun deleteNotes(ids: Set<Long> = notes, key: String? = null) {
+        val r = regionId ?: return
+        if (ids.isNotEmpty()) edit(key) { it.deleteNotes(r, ids) }
+    }
+
+    fun quantize() {
+        val r = region ?: return
+        edit { it.quantize(r.id, notes.ifEmpty { r.notes.map { n -> n.id }.toSet() }, if (snap == Snap.Off) 0.25 else snap.beats) }
+    }
+
+    private val chosenNotes get() = notes.ifEmpty { region?.notes?.map { it.id }?.toSet().orEmpty() }
+    fun swing(grid: Double, amount: Double) { regionId?.let { r -> edit("swing$r") { it.swing(r, chosenNotes, grid, amount) } } }
+    fun humanize(milliseconds: Int, velocity: Float) {
+        val r = region ?: return
+        edit { it.humanize(r.id, chosenNotes, milliseconds / 1000.0 * it.tempo.bpm(r.start) / 60, velocity) }
+    }
+
+    fun chooseArticulation(a: Articulation) {
+        articulation = a
+        changeNotes { it.copy(articulation = a) }
+    }
+
+    /** Changes the selected notes, each keeping its other techniques, or else what new notes get. */
+    fun changeExpression(f: (Expression) -> Expression) {
+        if (shownNote == null) expression = f(expression) else changeNotes { it.copy(expression = f(it.expression)) }
+    }
+
+    fun alternateStrokes() { regionId?.let { r -> edit { it.alternateStrokes(r, notes) } } }
+
+    fun copyNotes() { clipboard = region?.notes?.filter { it.id in notes }.orEmpty() }
+
+    fun paste(clip: List<Note> = clipboard, atPlayhead: Boolean = true) {
+        val r = region ?: return
+        if (clip.isEmpty()) return
+        val grid = snap.beats.takeIf { it > 0 } ?: 0.25
+        // Duplicates land in the next whole beat after the selection.
+        val at = if (atPlayhead) max(0.0, snap(live.beat - r.start, grid)) else kotlin.math.ceil(clip.maxOf { it.end } - 1e-6)
+        var pasted = emptySet<Long>()
+        edit { p -> p.pasteNotes(r.id, clip, at).also { pasted = it.second }.first }
+        notes = pasted
+    }
+
+    fun duplicateNotes() = paste(region?.notes?.filter { it.id in notes }.orEmpty(), atPlayhead = false)
+
+    // --- Tab ---------------------------------------------------------------------------------------
+
+    val step get() = snap.beats.takeIf { it > 0 } ?: 0.25
+
+    /** Writes a fret at the cursor, keeping the length of a note it replaces, then moves on. */
+    fun typeFret(fret: Int) {
+        val t = track ?: return
+        val c = tabCursor
+        val old = noteAtCursor()
+        val length = old?.length ?: step
+        val firstNew = project.nextId
+        edit {
+            if (powerChord) it.enterPowerChord(t.id, regionId, c.string, fret, c.beat, length, articulation, expression)
+            else it.enterFret(t.id, regionId, c.string, fret, c.beat, length, articulation = articulation, expression = expression)
+        }
+        val added = track?.regions?.find { r -> r.notes.any { it.id >= firstNew } } ?: return
+        regionId = added.id
+        notes = emptySet()
+        if (!live.playing) audition(t, added.notes.filter { it.id >= firstNew })
+        tabCursor = c.copy(beat = c.beat + max(step, length))
+    }
+
+    private fun audition(t: Track, played: List<Note>) {
+        played.forEach { AudioController.noteOn(t.slot, it.pitch, it.velocity, it.articulation, it.liveTechnique()) }
+        viewModelScope.launch { delay(if (expression == Expression()) 250 else 600); played.forEach { AudioController.noteOff(t.slot, it.pitch) } }
+    }
+
+    fun noteAtCursor(): Note? {
+        val t = track ?: return null
+        val r = t.regions.find { tabCursor.beat >= it.start - 1e-6 && tabCursor.beat < it.end - 1e-6 } ?: return null
+        val at = fingering(r.notes, t.strings)
+        return r.notes.find { at[it.id]?.string == tabCursor.string && abs(r.start + it.start - tabCursor.beat) < 0.04 }
+    }
+
+    /** Backspace: clears the selection or the note under the cursor, else steps back. */
+    fun tabDelete() {
+        if (notes.isNotEmpty()) { deleteNotes(); return }
+        val n = noteAtCursor()
+        if (n != null) edit { p -> p.tracks.flatMap { it.regions }.find { r -> r.notes.any { it.id == n.id } }?.let { p.deleteNotes(it.id, setOf(n.id)) } ?: p }
+        else tabCursor = tabCursor.copy(beat = max(0.0, tabCursor.beat - step))
+    }
+
+    // --- Files --------------------------------------------------------------------------------------
+
+    /** Both report through [done], on the main thread, with a message for the user or null. */
+    fun exportMidi(uri: Uri, split: Boolean, done: (String) -> Unit) {
+        val p = project
+        viewModelScope.launch {
+            done(withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file could not be opened.")
+                    out.use { it.write(p.toMidi(split)) }
+                    "MIDI file saved"
+                }.getOrElse { "Could not save the MIDI file. ${it.message.orEmpty()}" }
+            })
+        }
+    }
+
+    /** The running export, if any. */
+    var export by mutableStateOf<AudioController.Export?>(null); private set
+
+    fun exportAudio(uri: Uri, cycle: Boolean, bits: Int) {
+        if (export != null) return
+        stop()
+        val p = project; val job = AudioController.Export()
+        export = job
+        viewModelScope.launch {
+            message = withContext(Dispatchers.Default) {
+                val app = getApplication<Application>(); val temp = File(app.cacheDir, "export.wav")
+                try {
+                    val error = if (cycle) job.run(p, temp, p.loopStart, p.loopEnd, false, bits) else job.run(p, temp, 0.0, p.end, true, bits)
+                    error ?: withContext(Dispatchers.IO) {
+                        val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file could not be opened.")
+                        out.use { o -> temp.inputStream().use { it.copyTo(o) } }
+                        "Audio file saved"
+                    }
+                } catch (e: IOException) { "Could not save the audio file. ${e.message.orEmpty()}"
+                } finally { temp.delete() }
+            }.also { text ->
+                // The save dialog has already made the file, so a failed export would leave an empty one.
+                if (text != "Audio file saved") withContext(Dispatchers.IO) { runCatching { android.provider.DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) } }
+            }
+            export = null
+        }
+    }
+
+    fun importNeural(uri: Uri, kind: NeuralFile, trackId: Long, done: (String?) -> Unit) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { captures.import(getApplication<Application>().contentResolver, uri, kind).let { it to if (kind == NeuralFile.Capture) captures.info(it) else null } }
+            }
+            result.onSuccess { (name, info) -> chooseNeural(trackId, kind, name, info) }
+            done(result.exceptionOrNull()?.let { it.message ?: "The file could not be imported." })
+        }
+    }
+
+    /** Also sets the cabinet to match: a capture made through a cabinet must not get a second one. */
+    fun chooseNeural(trackId: Long, kind: NeuralFile, name: String?, info: CaptureInfo?) = setEffects(trackId) { l ->
+        l.map { e ->
+            if (e.type != EffectType.Neural) e
+            else if (kind == NeuralFile.Impulse) e.copy(impulse = name, values = e.values + (NeuralCabinet to if (name == null) 1f else 2f))
+            else e.copy(capture = name, values = when (info?.includesCabinet) {
+                true -> e.values + (NeuralCabinet to 0f)
+                false -> if (e.values[NeuralCabinet] == 0f) e.values - NeuralCabinet else e.values
+                null -> e.values
+            })
+        }
+    }
+
+    // --- Effects ----------------------------------------------------------------------------------
+
+    fun setEffects(trackId: Long, key: String? = null, f: (List<EffectSlot>) -> List<EffectSlot>) =
+        setTrack(key, trackId) { it.copy(effects = f(it.effects)) }
+
+    // --- Transport and recording --------------------------------------------------------------------
+
+    private class LiveNote(val start: Double, val velocity: Float, val articulation: Articulation, val string: Int?, val expression: Expression)
+    private val held = HashMap<Pair<Long, Int>, LiveNote>()
+    private var recordFrom = 0.0
+    @Volatile private var latencyMs = 0.0  // last known: devices stop reporting it for a moment after an underrun
+    private var recordKey = ""
+    private var recordRegion: Long? = null
+
+    fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
+
+    fun togglePlay() {
+        if (live.playing) stop() else AudioController.play(max(0.0, live.beat))
+    }
+
+    fun stop() {
+        val take = take
+        if (take != null) { finishTake(take); return }
+        finishHeldNotes()
+        recording = false
+        AudioController.stopTransport()
+    }
+
+    fun toStart() {
+        val to = if (project.loopOn && live.beat > project.loopStart + 0.01) project.loopStart else 0.0
+        if (live.playing && !recording) AudioController.play(to) else { if (recording) stop(); AudioController.seek(to) }
+    }
+
+    /** Moves the playhead to the nearest grid line, counted from the bar so odd meters stay on it. */
+    fun seekNear(beat: Double, grid: Double) {
+        val b = max(0.0, beat); val bar = project.bars.down(b)
+        seek(min(bar + snap(b - bar, grid), project.bars.barStart(project.bars.bar(b) + 1)))
+    }
+    fun seek(beat: Double) { if (!recording) AudioController.seek(max(0.0, beat)) }
+
+    fun toggleRecord() {
+        if (recording) { stop(); return }
+        val t = track ?: return
+        if (busy) return
+        if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
+        recordFrom = project.bars.down(max(0.0, live.beat))
+        val countIn = if (countIn) project.bars.barLength(recordFrom) else 0.0
+        if (t.instrument == Instrument.Audio) { startTake(t, countIn); return }
+        recordKey = "record${System.nanoTime()}"
+        recordRegion = null
+        recording = true
+        AudioController.play(recordFrom, countIn)
+    }
+
+    // --- Audio input ----------------------------------------------------------------------------
+
+    private class Take(val track: Long, val file: File, val from: Double)
+    private var take: Take? = null
+
+    /** Plays the input through a track's effects. Needs the microphone permission. */
+    fun monitor(id: Long?) {
+        if (id == monitored) return
+        monitored = id
+        val slot = project.track(id)?.slot
+        viewModelScope.launch {
+            val open = AudioController.setInput(slot != null || take != null, slot)
+            if (slot != null && !open) { monitored = null; message = "No audio input is available." }
+        }
+    }
+
+    private fun startTake(t: Track, countIn: Double) {
+        val new = Take(t.id, audio.newRecording(), recordFrom)
+        busy = true
+        viewModelScope.launch {
+            val error = AudioController.startRecording(new.file, new.from, countIn)
+            busy = false
+            if (error != null) { message = error; new.file.delete(); if (monitored == null) AudioController.setInput(false, null); return@launch }
+            take = new
+            recording = true
+        }
+    }
+
+    private fun finishTake(done: Take) {
+        take = null
+        recording = false
+        busy = true
+        // What is played arrives late by the way out and the way in; the clip skips that much.
+        val late = (latencyMs + (stats?.inputLatencyMs ?: latencyMs)) / 1000
+        viewModelScope.launch {
+            val error = AudioController.finishRecording()
+            if (monitored == null) AudioController.setInput(false, null)
+            busy = false
+            if (error != null) message = error
+            val seconds = (done.file.length() - 44) / 4.0 / (stats?.sampleRate ?: com.riffforge.storage.LibraryRate) - late
+            if (seconds < 0.1 || project.track(done.track) == null) { done.file.delete(); return@launch }
+            edit { it.addClip(done.track, AudioClip(done.file.name, late), done.from, seconds) }
+            regionId = project.track(done.track)?.regions?.lastOrNull()?.id
+            saveNow()
+        }
+    }
+
+    // --- MIDI keyboards --------------------------------------------------------------------------
+
+    private val midiDown = java.util.concurrent.ConcurrentHashMap<Int, Track>()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Sounds the note straight from the MIDI thread; only the bookkeeping waits for the main one. */
+    private val midi = MidiInputs(app, on = { pitch, velocity ->
+        track?.takeIf { it.instrument.hasNotes }?.let { t ->
+            midiDown[pitch] = t
+            val n = liveNote(t, pitch, velocity / 127f, articulation, null)
+            val at = heardBeat()
+            sound(t, n)
+            main.post { remember(t, n, at, false) }
+        }
+    }, off = { pitch ->
+        midiDown.remove(pitch)?.let { t ->
+            AudioController.noteOff(t.slot, pitch)
+            val at = heardBeat()
+            main.post { release(t, pitch, at) }
+        }
+    })
+    val midiDevices get() = midi.devices
+
+    /** Players respond to what they hear, which is behind the engine by the output latency. */
+    private fun heardBeat() = AudioController.position.let { it - latencyMs / 60000.0 * project.tempo.bpm(it) }
+
+    fun noteOn(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int? = null, recordString: Boolean = true) {
+        val n = liveNote(t, pitch, velocity, a, string)
+        sound(t, n)
+        remember(t, n, heardBeat(), recordString)
+    }
+
+    private fun liveNote(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int?) =
+        Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression else Expression())
+    private fun sound(t: Track, n: Note) =
+        AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
+    private fun remember(t: Track, n: Note, at: Double, withString: Boolean) {
+        if (recording) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression)
+    }
+
+    fun noteOff(t: Track, pitch: Int) {
+        AudioController.noteOff(t.slot, pitch)
+        release(t, pitch, heardBeat())
+    }
+    private fun release(t: Track, pitch: Int, at: Double) { held.remove(t.id to pitch)?.let { if (recording) commit(t.id, pitch, it, at) } }
+
+    private fun finishHeldNotes() {
+        if (recording) held.forEach { (k, n) -> commit(k.first, k.second, n) }
+        held.clear()
+    }
+
+    private fun commit(track: Long, pitch: Int, n: LiveNote, now: Double = heardBeat()) {
+        if (n.start < recordFrom - 0.25) return  // played during the count-in
+        val start = max(recordFrom, n.start)
+        val end = if (now < start) project.loopEnd else now  // the cycle wrapped while the note was held
+        val firstNew = project.nextId
+        edit(recordKey) {
+            it.addNote(track, Note(0, start, max(MinNoteLength, end - start), pitch, n.velocity, n.articulation, n.string, n.expression), recordRegion, Double.MAX_VALUE)
+        }
+        lastEditAt = Long.MAX_VALUE / 2  // a whole take is one undo step, however long the pauses
+        project.track(track)?.regions?.find { r -> r.notes.any { it.id >= firstNew } }?.let { recordRegion = it.id; regionId = it.id }
+    }
+
+    override fun onCleared() { midi.close(); saveNow() }
+
+    private companion object { const val MaxMidiBytes = 16 shl 20 }
+}

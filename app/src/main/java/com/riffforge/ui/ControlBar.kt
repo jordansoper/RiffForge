@@ -1,0 +1,143 @@
+package com.riffforge.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.riffforge.R
+import com.riffforge.model.Instrument
+import com.riffforge.model.TimeSignature
+import com.riffforge.ui.theme.Studio
+import kotlin.math.max
+
+@Composable
+fun ControlBar(vm: DawViewModel, compact: Boolean) {
+    val microphone = rememberMicrophone(vm)
+    val transport = @Composable {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioButton(R.drawable.ic_to_start, "Go to start", vm::toStart)
+            StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", vm::togglePlay, on = vm.live.playing, active = Studio.Play)
+            StudioButton(R.drawable.ic_record, "Record", { if (vm.track?.instrument == Instrument.Audio && !vm.recording) microphone(vm::toggleRecord) else vm.toggleRecord() }, on = vm.recording, active = Studio.Record)
+            StudioButton(R.drawable.ic_cycle, "Cycle", { vm.edit { it.copy(loopOn = !it.loopOn) } }, on = vm.project.loopOn, active = Studio.Cycle)
+        }
+    }
+    val tools = @Composable {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioButton(R.drawable.ic_metronome, "Metronome", vm::toggleMetronome, on = vm.metronome, active = Studio.Click)
+            TextToggle("1234", "Count-in", vm.countIn, { vm.countIn = !vm.countIn }, active = Studio.Click, height = 40.dp)
+            StudioButton(R.drawable.ic_undo, "Undo", vm::undo, enabled = vm.canUndo)
+            StudioButton(R.drawable.ic_redo, "Redo", vm::redo, enabled = vm.canRedo)
+        }
+    }
+    if (compact) Column(Modifier.fillMaxWidth().background(Studio.Panel).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Lcd(vm, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { transport(); tools() }
+    } else Row(
+        Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+    ) { transport(); Lcd(vm, Modifier.weight(1f, fill = false).padding(horizontal = 8.dp).widthIn(max = 420.dp)); tools() }
+}
+
+@Composable
+private fun Lcd(vm: DawViewModel, modifier: Modifier) {
+    var tempo by remember { mutableStateOf(false) }
+    var meter by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf(false) }
+    val p = vm.project
+    Row(
+        modifier.height(44.dp).clip(RoundedCornerShape(8.dp)).background(Studio.Lcd),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        Position(vm, Modifier.weight(1.5f))
+        val here by remember(p) { derivedStateOf { p.tempo.bpm(vm.live.beat) to p.bars.signature(vm.live.beat) } }
+        Cell("${here.first}", "TEMPO", "Tempo ${here.first}", Modifier.weight(1f)) { tempo = true }
+        Box(Modifier.weight(1f)) {
+            Cell("${here.second}", "TIME", "Time signature ${here.second}", Modifier.fillMaxWidth()) { meter = true }
+            DropdownMenu(meter, { meter = false }) {
+                if (p.meterChanges.isNotEmpty()) DropdownMenuItem({ Text("At the start of the song") }, {}, enabled = false)
+                TimeSignature.Presets.forEach { DropdownMenuItem({ Text(it.toString()) }, { meter = false; vm.edit { p -> p.copy(timeSignature = it) } }) }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            Cell(vm.stats?.latencyMs?.let { "%.0f ms".format(it) } ?: "–", "LATENCY", "Audio status", Modifier.fillMaxWidth()) { status = true }
+            DropdownMenu(status, { status = false }) { AudioStatus(vm) }
+        }
+    }
+    if (tempo) TempoDialog(p.bpm, p.tempoChanges.isNotEmpty(), { tempo = false }) { bpm -> vm.edit { it.copy(bpm = bpm) } }
+}
+
+/** Alone in its own scope, because it recomposes on every sixteenth while playing. */
+@Composable
+private fun Position(vm: DawViewModel, modifier: Modifier) {
+    val bars = vm.project.bars
+    val text by remember(bars) {
+        derivedStateOf {
+            val b = vm.live.beat + 1e-6
+            val p = bars.position(b)
+            "%d  %d  %d".format(if (p.bar < 0) p.bar else p.bar + 1, p.beat + 1, (p.rest / 0.25).toInt() + 1)
+        }
+    }
+    Cell(text, "BAR  BEAT  DIV", "Position", modifier, big = true) {}
+}
+
+@Composable
+private fun Cell(value: String, caption: String, description: String, modifier: Modifier, big: Boolean = false, onClick: () -> Unit) = Column(
+    modifier.fillMaxHeight().clickable(enabled = !big, onClick = onClick).semantics { contentDescription = description },
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+) {
+    Text(value, color = Studio.LcdText, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = if (big) 18.sp else 15.sp, lineHeight = 20.sp, maxLines = 1)
+    Text(caption, color = Studio.LcdText.copy(alpha = 0.6f), fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1)
+}
+
+/** What the device actually granted, which can differ from what we asked for. */
+@Composable
+private fun AudioStatus(vm: DawViewModel) = Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val keyboards by vm.midiDevices.collectAsState()
+    Text(if (keyboards.isEmpty()) "No MIDI keyboard connected" else "MIDI: ${keyboards.values.joinToString()}", color = Studio.Dim)
+    val s = vm.stats
+    if (s == null) { Text("The audio stream is not running."); return@Column }
+    Text(listOfNotNull(if (s.exclusive) "Exclusive" else "Shared", "MMAP".takeIf { s.mmap }, if (s.lowLatency) "Low latency" else "Normal latency").joinToString(" · "))
+    Text("${s.sampleRate} Hz, burst ${s.framesPerBurst}, buffer ${s.bufferFrames}", color = Studio.Dim)
+    Text("Peak load: ${(s.load * 100).toInt()}%", color = if (s.load > 0.8) Studio.Record else Studio.Dim)
+    Text("Underruns: ${s.xRuns}", color = Studio.Dim)
+}
+
+@Composable
+private fun TempoDialog(bpm: Int, changes: Boolean, onClose: () -> Unit, onDone: (Int) -> Unit) {
+    var text by remember { mutableStateOf("$bpm") }
+    val taps = remember { mutableListOf<Long>() }
+    val value = text.toIntOrNull()?.takeIf { it in 20..400 }
+    AlertDialog(
+        onClose, title = { Text(if (changes) "Tempo at the start" else "Tempo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    text, { text = it.filter(Char::isDigit).take(3) }, singleLine = true, isError = value == null, suffix = { Text("BPM") },
+                    supportingText = { Text("20 to 400") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                FilledTonalButton({
+                    val now = System.currentTimeMillis()
+                    if (taps.isNotEmpty() && now - taps.last() > 2000) taps.clear()
+                    taps += now
+                    if (taps.size > 8) taps.removeAt(0)
+                    if (taps.size > 1) text = "${(60000.0 * (taps.size - 1) / max(1L, taps.last() - taps.first())).toInt().coerceIn(20, 400)}"
+                }) { Text("Tap tempo") }
+            }
+        },
+        confirmButton = { TextButton({ onClose(); value?.let(onDone) }, enabled = value != null) { Text("Set") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}

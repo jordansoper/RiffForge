@@ -1,0 +1,126 @@
+package com.riffforge.model
+
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Thrown with a message for the user. */
+class MidiFormatException(message: String) : Exception(message)
+
+private class Reader(val data: ByteArray, var at: Int, val end: Int) {
+    fun byte(): Int { if (at >= end) throw MidiFormatException("The MIDI file ends early."); return data[at++].toInt() and 0xFF }
+    fun int(bytes: Int): Int { var v = 0; repeat(bytes) { v = (v shl 8) or byte() }; return v }
+    fun varLen(): Int { var v = 0; repeat(4) { val b = byte(); v = (v shl 7) or (b and 0x7F); if (b < 0x80) return v }; throw MidiFormatException("The MIDI file is damaged.") }
+    fun take(n: Int): ByteArray { if (n < 0 || n > end - at) throw MidiFormatException("The MIDI file ends early."); return data.copyOfRange(at, at + n).also { at += n } }
+}
+
+private class RawNote(val on: Long, val off: Long, val pitch: Int, val velocity: Int)
+private class RawTrack(val name: String?, val channel: Int, val program: Int, val notes: List<RawNote>)
+
+private fun instrumentFor(channel: Int, program: Int) = when {
+    channel == 9 -> Instrument.Drums
+    program in 24..31 -> Instrument.Guitar
+    program in 32..39 -> Instrument.Bass
+    program in 4..7 || program in 16..23 -> Instrument.ElectricPiano
+    program in 40..55 || program in 88..103 -> Instrument.Pad
+    program in 56..87 -> Instrument.Lead
+    else -> Instrument.Piano
+}
+
+data class MidiImport(val project: Project, val skippedTracks: Int)
+
+/**
+ * Reads a Standard MIDI File of type 0 or 1 into a new project: notes, track names, tempo and time signature
+ * changes and markers. Pitch bend and controllers are left out.
+ */
+fun importMidi(data: ByteArray, name: String): MidiImport {
+    val file = Reader(data, 0, data.size)
+    if (data.size < 14 || file.take(4).decodeToString() != "MThd") throw MidiFormatException("This is not a MIDI file.")
+    val header = Reader(data, 8, 8 + file.int(4).coerceIn(6, data.size - 8))
+    if (header.int(2) > 1) throw MidiFormatException("MIDI files of type 2 are not supported.")
+    header.int(2)
+    val division = header.int(2)
+    if (division and 0x8000 != 0 || division == 0) throw MidiFormatException("MIDI files timed in video frames are not supported.")
+    file.at = header.end
+    fun beat(tick: Long) = tick.toDouble() / division
+
+    val tempos = sortedMapOf<Long, Int>(); val meters = sortedMapOf<Long, TimeSignature>(); val markers = sortedMapOf<Long, String>()
+    val found = mutableListOf<RawTrack>()
+    while (file.end - file.at >= 8) {
+        val kind = file.take(4).decodeToString(); val size = file.int(4)
+        val body = Reader(data, file.at, (file.at.toLong() + max(0, size)).coerceAtMost(data.size.toLong()).toInt())
+        file.at = body.end
+        if (kind != "MTrk") continue
+
+        var tick = 0L; var status = 0; var trackName: String? = null
+        val programs = HashMap<Int, Int>()
+        val sounding = HashMap<Pair<Int, Int>, ArrayDeque<Pair<Long, Int>>>()
+        val notes = sortedMapOf<Int, MutableList<RawNote>>()
+        fun off(channel: Int, pitch: Int) {
+            val (on, velocity) = sounding[channel to pitch]?.removeFirstOrNull() ?: return
+            if (tick > on) notes.getOrPut(channel) { mutableListOf() } += RawNote(on, tick, pitch, velocity)
+        }
+        // A damaged ending should not lose what came before it.
+        try {
+            while (body.at < body.end) {
+                tick += body.varLen()
+                val first = body.byte()
+                if (first == 0xFF) {
+                    val type = body.byte(); val bytes = body.take(body.varLen())
+                    when (type) {
+                        0x03 -> trackName = trackName ?: bytes.decodeToString().trim().take(40).ifEmpty { null }
+                        0x06 -> bytes.decodeToString().trim().take(40).ifEmpty { null }?.let { markers[tick] = it }
+                        0x51 -> if (bytes.size == 3) Reader(bytes, 0, 3).int(3).let { if (it > 0) tempos[tick] = (60_000_000.0 / it).roundToInt().coerceIn(20, 400) }
+                        0x58 -> if (bytes.size >= 2 && bytes[0] in 1..32 && bytes[1] in 0..5) meters[tick] = TimeSignature(bytes[0].toInt(), 1 shl bytes[1].toInt())
+                        0x2F -> break
+                    }
+                    continue
+                }
+                if (first == 0xF0 || first == 0xF7) { body.take(body.varLen()); continue }
+                if (first >= 0x80) status = first else { if (status == 0) throw MidiFormatException("The MIDI file is damaged."); body.at-- }
+                val channel = status and 0x0F; val a = body.byte()
+                when (status shr 4) {
+                    0x9 -> { val v = body.byte(); if (v == 0) off(channel, a and 0x7F) else sounding.getOrPut(channel to (a and 0x7F)) { ArrayDeque() }.addLast(tick to (v and 0x7F)) }
+                    0x8 -> { body.byte(); off(channel, a and 0x7F) }
+                    0xC -> programs.putIfAbsent(channel, a and 0x7F)
+                    0xD -> {}
+                    else -> body.byte()
+                }
+            }
+        } catch (e: MidiFormatException) { if (notes.isEmpty() && sounding.isEmpty() && found.isEmpty()) throw e }
+        sounding.keys.toList().forEach { (c, p) -> while (sounding[c to p]!!.isNotEmpty()) off(c, p) }  // never released
+        notes.forEach { (channel, list) -> found += RawTrack(trackName, channel, programs[channel] ?: 0, list) }
+    }
+    if (found.isEmpty()) throw MidiFormatException("The MIDI file has no notes.")
+
+    val start = TimeSignature(4, 4)
+    // A time signature belongs to a bar line; a file may put one elsewhere, so it goes to the nearest.
+    var bars = BarMap(meters[0L] ?: start, emptyList())
+    val changes = mutableListOf<MeterChange>()
+    meters.filterKeys { it > 0 }.forEach { (tick, ts) ->
+        val bar = bars.bar(beat(tick) + bars.barLength(beat(tick)) / 2)
+        changes.removeAll { it.bar == bar }
+        if (bar > 0) changes += MeterChange(bar, ts)
+        bars = BarMap(meters[0L] ?: start, changes)
+    }
+
+    var id = 1L
+    val names = HashMap<String, Int>()
+    val tracks = found.take(MaxTracks).mapIndexed { slot, raw ->
+        val instrument = instrumentFor(raw.channel, raw.program)
+        val base = raw.name ?: instrument.label
+        val count = names.merge(base, 1, Int::plus)!!
+        val from = bars.down(beat(raw.notes.minOf { it.on })); val to = bars.up(beat(raw.notes.maxOf { it.off }))
+        val notes = raw.notes.sortedBy { it.on }.map { Note(id++, beat(it.on) - from, max(MinNoteLength, beat(it.off - it.on)), it.pitch, (it.velocity / 127f).coerceAtLeast(0.05f)) }
+        // Written below the default tuning? Take the first one that reaches.
+        val tunings = if (instrument == Instrument.Bass) BassTunings else GuitarTunings
+        val low = notes.minOf { it.pitch }
+        val tuning = if (instrument.isStringed) tunings.sortedBy { if (it == tunings[0]) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
+        Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, effects = defaultChain(instrument), regions = listOf(Region(id++, from, to - from, notes)), tuning = tuning)
+    }
+    val project = Project(
+        name, bpm = tempos[0L] ?: 120, timeSignature = meters[0L] ?: start, tracks = tracks, nextId = id,
+        tempoChanges = tempos.filterKeys { it > 0 }.map { (t, bpm) -> TempoChange(beat(t), bpm) }, meterChanges = changes,
+        markers = markers.map { (t, n) -> Marker(beat(t), n) },
+    )
+    return MidiImport(project.copy(loopEnd = max(4.0, project.end)), found.size - tracks.size)
+}

@@ -1,0 +1,222 @@
+package com.riffforge.audio
+
+import com.riffforge.model.Articulation
+import com.riffforge.model.EffectType
+import com.riffforge.model.MasterSlot
+import com.riffforge.model.Project
+import com.riffforge.model.Technique
+import com.riffforge.model.Track
+import com.riffforge.model.audioFiles
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.atomic.AtomicReferenceArray
+
+data class StreamStats(
+    val sampleRate: Int,
+    val framesPerBurst: Int,
+    val bufferFrames: Int,
+    val xRuns: Int,
+    val exclusive: Boolean,
+    val lowLatency: Boolean,
+    val mmap: Boolean,
+    val latencyMs: Double?,
+    /** Recent peak share of the callback deadline spent rendering, 0 to 1. */
+    val load: Double,
+    val input: Boolean,
+    val inputLatencyMs: Double?,
+)
+
+data class ParamRange(val min: Float, val max: Float, val default: Float)
+
+/** Typed facade over [NativeEngine]. Process-scoped, like the engine itself. */
+object AudioController {
+    private const val ParamsPerEffect = 8
+    /** One per mixer channel, and a second for the master, which is stereo. */
+    const val MeterCount = MasterSlot + 2
+
+    // One thread at a time keeps start/stop in the order the lifecycle issued them, and the
+    // scope outlives any ViewModel so a final stop() is never cancelled.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val streamDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + streamDispatcher)
+
+    private val ranges: List<ParamRange> by lazy {
+        val raw = FloatArray(EffectType.entries.size * ParamsPerEffect * 3)
+        NativeEngine.fxRanges(raw)
+        raw.toList().chunked(3) { ParamRange(it[0], it[1], it[2]) }
+    }
+
+    fun range(type: EffectType, param: Int) = ranges[type.ordinal * ParamsPerEffect + param]
+
+    fun start() { scope.launch { NativeEngine.start() } }
+
+    fun stop() {
+        NativeEngine.stopTransport()
+        scope.launch { NativeEngine.stop() }
+    }
+
+    fun noteOn(slot: Int, pitch: Int, velocity: Float, articulation: Articulation, technique: Technique = Technique()) {
+        NativeEngine.noteOn(slot, pitch, velocity, articulation.ordinal, technique.encode())
+    }
+
+    fun noteOff(slot: Int, pitch: Int) { NativeEngine.noteOff(slot, pitch) }
+    fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false) }
+    fun stopTransport() { NativeEngine.stopTransport() }
+    fun seek(to: Double) { NativeEngine.seek(to) }
+    fun setMetronome(on: Boolean) = NativeEngine.setMetronome(on)
+
+    val isPlaying: Boolean get() = NativeEngine.isPlaying()
+    val position: Double get() = NativeEngine.position()
+    fun takePeaks(out: FloatArray) = NativeEngine.takePeaks(out)
+
+    private val live = EngineLink(0)
+
+    /** Sends the engine only what differs between two versions of the project. */
+    fun sync(old: Project?, new: Project) {
+        if (old == null || old.loopOn != new.loopOn || old.loopStart != new.loopStart || old.loopEnd != new.loopEnd) {
+            NativeEngine.setLoop(new.loopOn, new.loopStart, new.loopEnd)
+        }
+        live.sendControls(old, new) { slot, neural ->
+            want(slot, NeuralFile.Capture, neural?.capture)
+            want(slot, NeuralFile.Impulse, neural?.impulse)
+        }
+        if (old != null && live.sameArrangement(old, new)) return
+        current = new
+        live.sendArrangement(new, audioDir)
+        val files = new.audioFiles()
+        if (files != wantedFiles) { wantedFiles = files; loadAudio() }
+    }
+
+    // --- Audio files ---------------------------------------------------------------------
+
+    /** Where the audio library keeps its files. Set before the first [sync]. */
+    lateinit var audioDir: File
+    @Volatile private var current: Project? = null
+    @Volatile private var wantedFiles = emptySet<String>()
+    private val loadedFiles = HashSet<String>()  // touched only on [loader]
+
+    /** What is in memory: its length in seconds, then the peak of each hundredth of a second. */
+    val waveforms: StateFlow<Map<String, FloatArray>> get() = waves
+    private val waves = MutableStateFlow(emptyMap<String, FloatArray>())
+    val audioErrors: StateFlow<Map<String, String>> get() = fileErrors
+    private val fileErrors = MutableStateFlow(emptyMap<String, String>())
+
+    private fun loadAudio() = scope.launch(loader) {
+        val wanted = wantedFiles
+        (loadedFiles - wanted).forEach { NativeEngine.dropSample(File(audioDir, it).path); loadedFiles -= it }
+        var added = false
+        (wanted - loadedFiles).forEach { name ->
+            val file = File(audioDir, name)
+            val error = if (file.exists()) NativeEngine.loadSample(file.path) else "$name is missing."
+            if (error == null) { loadedFiles += name; added = true }
+            fileErrors.update { if (error == null) it - name else it + (name to error) }
+            NativeEngine.waveform(file.path)?.let { w -> waves.update { it + (name to w) } }
+        }
+        waves.update { w -> w.filterKeys { it in loadedFiles } }
+        // The arrangement skipped what had not loaded when it was sent.
+        if (added) scope.launch(Dispatchers.Main) { current?.let { live.sendArrangement(it, audioDir) } }
+    }
+
+    // --- Input and recording --------------------------------------------------------------
+
+    /** Opens the microphone or interface, playing it through [monitor] if that is not null. Needs the permission. */
+    suspend fun setInput(on: Boolean, monitor: Int?): Boolean = withContext(streamDispatcher) {
+        NativeEngine.setMonitor(monitor ?: -1)
+        NativeEngine.setInput(on)
+    }
+
+    /** Returns an error message, or null once the take is running. */
+    suspend fun startRecording(file: File, from: Double, countIn: Double): String? = withContext(streamDispatcher) {
+        if (!NativeEngine.setInput(true)) return@withContext "No audio input is available."
+        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true) }
+    }
+
+    suspend fun finishRecording(): String? = withContext(streamDispatcher) { NativeEngine.stopTransport(); NativeEngine.finishRecording() }
+
+    // --- Export ------------------------------------------------------------------------------
+
+    /** Renders a project to a WAV file with an engine of its own, faster than real time on most devices. */
+    class Export {
+        private var handle = 0L
+        private var cancelled = false
+
+        val progress: Float @Synchronized get() = if (handle == 0L) 0f else NativeEngine.offlineProgress(handle)
+        @Synchronized fun cancel() { cancelled = true; if (handle != 0L) NativeEngine.cancelOffline(handle) }
+
+        /** [from] and [to] are beats. Slow. Returns an error message or null. */
+        fun run(project: Project, file: File, from: Double, to: Double, tail: Boolean, bits: Int): String? {
+            val h = NativeEngine.createOffline()
+            if (h == 0L) return "There is not enough memory."
+            synchronized(this) { handle = h; if (cancelled) NativeEngine.cancelOffline(h) }
+            try {
+                val link = EngineLink(h)
+                var error: String? = null
+                link.sendControls(null, project) { slot, neural ->
+                    listOf(neural?.capture, neural?.impulse).forEachIndexed { kind, name ->
+                        if (name != null) NativeEngine.loadNeural(h, slot, kind, File(captureDir, name).path)?.let { error = "$name: $it" }
+                    }
+                }
+                project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path)?.let { error = "$name: $it" } }
+                if (error != null) return error
+                link.sendArrangement(project, audioDir)
+                return NativeEngine.renderOffline(h, file.path, from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits)
+            } finally {
+                synchronized(this) { handle = 0L }
+                NativeEngine.destroyOffline(h)
+            }
+        }
+    }
+
+    // --- Neural captures ---------------------------------------------------------------
+
+    enum class NeuralFile { Capture, Impulse }
+
+    /** Where capture file names resolve. Set before the first [sync]. */
+    lateinit var captureDir: File
+    /** Why a track's file is not playing, by engine channel. */
+    val neuralErrors: StateFlow<Map<Pair<Int, NeuralFile>, String>> get() = errors
+    private val errors = MutableStateFlow(emptyMap<Pair<Int, NeuralFile>, String>())
+    private val wanted = AtomicReferenceArray<String?>((MasterSlot + 1) * NeuralFile.entries.size)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val loader = Dispatchers.Default.limitedParallelism(1)
+
+    private fun want(slot: Int, kind: NeuralFile, name: String?) {
+        val i = slot * NeuralFile.entries.size + kind.ordinal
+        if (wanted.getAndSet(i, name) == name) return
+        scope.launch(loader) {
+            if (wanted.get(i) != name) return@launch  // superseded while queued
+            val file = name?.let { File(captureDir, it) }
+            val error = if (file != null && !file.exists()) "$name is missing. Import it again."
+                else NativeEngine.loadNeural(0, slot, kind.ordinal, file?.path.orEmpty())
+            if (error != null) NativeEngine.loadNeural(0, slot, kind.ordinal, "")  // not the previous amp by surprise
+            errors.update { if (error == null) it - (slot to kind) else it + ((slot to kind) to error) }
+        }
+    }
+
+    /** Null while no stream is open. */
+    suspend fun stats(): StreamStats? = withContext(streamDispatcher) {
+        val v = DoubleArray(11)
+        NativeEngine.readStats(v)
+        if (v[0] == 0.0) null else StreamStats(
+            sampleRate = v[0].toInt(),
+            framesPerBurst = v[1].toInt(),
+            bufferFrames = v[2].toInt(),
+            xRuns = v[3].toInt(),
+            exclusive = v[4] != 0.0,
+            lowLatency = v[5] != 0.0,
+            mmap = v[6] != 0.0,
+            latencyMs = v[7].takeIf { it >= 0 },
+            load = v[8],
+            input = v[9] != 0.0,
+            inputLatencyMs = v[10].takeIf { it >= 0 },
+        )
+    }
+}

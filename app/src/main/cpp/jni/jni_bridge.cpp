@@ -1,0 +1,279 @@
+#include <jni.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <exception>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../audio/AudioEngine.h"
+#include "../core/Offline.h"
+
+// Kotlin counterpart: com.riffforge.audio.NativeEngine
+namespace {
+using riff::AudioEngine;
+using riff::EngineCore;
+using riff::Event;
+
+AudioEngine& engine() { return AudioEngine::instance(); }
+EngineCore& core() { return engine().core(); }
+
+// Calls that describe a song take a target: 0 for the live engine, else an Offline.
+riff::Offline* offline(jlong h) { return reinterpret_cast<riff::Offline*>(h); }
+EngineCore& target(jlong h) { return h ? offline(h)->core : core(); }
+
+std::string text(JNIEnv* env, jstring s) {
+    const char* chars = env->GetStringUTFChars(s, nullptr);
+    if (!chars) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(s, chars);
+    return out;
+}
+
+// Runs something that may fail. Returns null on success, otherwise why, for the user to read.
+template <typename F>
+jstring attempt(JNIEnv* env, F&& f) {
+    try {
+        f();
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        return env->NewStringUTF("There is not enough memory.");
+    } catch (const std::exception& e) {
+        // The text can quote a file, and NewStringUTF aborts on malformed UTF-8.
+        std::string why = e.what();
+        for (char& c : why) if (static_cast<unsigned char>(c) > 126 || c < 32) c = ' ';
+        return env->NewStringUTF(why.c_str());
+    }
+}
+
+// Audio files in memory, by path. Arrangements share ownership, so one can be dropped here
+// while it is still playing.
+std::mutex gSampleLock;
+std::map<std::string, std::shared_ptr<const riff::Sample>> gSamples;
+std::shared_ptr<const riff::Sample> sampleAt(const std::string& path) {
+    std::lock_guard lock(gSampleLock);
+    const auto it = gSamples.find(path);
+    return it == gSamples.end() ? nullptr : it->second;
+}
+
+jboolean start(JNIEnv*, jobject) { return engine().start(); }
+void stop(JNIEnv*, jobject) { engine().stop(); }
+
+bool validNote(jint track, jint note) { return track >= 0 && track < riff::kMaxTracks && note >= 0 && note <= 127; }
+
+jboolean noteOn(JNIEnv* env, jobject, jint track, jint note, jfloat velocity, jint articulation, jfloatArray technique) {
+    if (!validNote(track, note) || articulation < 0 || articulation >= static_cast<jint>(riff::Articulation::Count)) return JNI_FALSE;
+    Event e{Event::Type::NoteOn, static_cast<uint8_t>(track), static_cast<uint8_t>(note),
+            static_cast<riff::Articulation>(articulation), std::clamp(velocity, 0.f, 1.f)};
+    float raw[6 + 2 * riff::Technique::kMaxPoints];
+    const jsize n = std::min(env->GetArrayLength(technique), static_cast<jsize>(std::size(raw)));
+    env->GetFloatArrayRegion(technique, 0, n, raw);
+    riff::Technique::decode(raw, static_cast<size_t>(n), e.technique);
+    return engine().post(e);
+}
+jboolean noteOff(JNIEnv*, jobject, jint track, jint note) {
+    if (!validNote(track, note)) return JNI_FALSE;
+    return engine().post({Event::Type::NoteOff, static_cast<uint8_t>(track), static_cast<uint8_t>(note)});
+}
+jboolean allNotesOff(JNIEnv*, jobject) { return engine().post({Event::Type::AllNotesOff}); }
+jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean record) {
+    Event e{Event::Type::Play};
+    e.position = std::max(0.0, position);
+    e.countIn = std::max(0.0, countIn);
+    e.record = record;
+    return engine().post(e);
+}
+jboolean stopTransport(JNIEnv*, jobject) { return engine().post({Event::Type::Stop}); }
+jboolean seek(JNIEnv*, jobject, jdouble position) {
+    Event e{Event::Type::Seek};
+    e.position = std::max(0.0, position);
+    return engine().post(e);
+}
+
+// times: start, end pairs. info: (track << 16 | note << 8 | articulation) per note.
+// techniques: one variable-length record per note, see Technique::decode.
+// song: everything else, see Arrangement::decodeSong, with its files listed in `files`.
+void setArrangement(JNIEnv* env, jobject, jlong h, jdoubleArray times, jintArray info, jfloatArray velocities, jfloatArray techniques,
+                    jdoubleArray song, jobjectArray files) {
+    const jsize n = env->GetArrayLength(info);
+    if (env->GetArrayLength(times) != 2 * n || env->GetArrayLength(velocities) != n) return;
+    std::vector<jdouble> t(static_cast<size_t>(2 * n));
+    std::vector<jint> i(static_cast<size_t>(n));
+    std::vector<jfloat> v(static_cast<size_t>(n));
+    env->GetDoubleArrayRegion(times, 0, 2 * n, t.data());
+    env->GetIntArrayRegion(info, 0, n, i.data());
+    env->GetFloatArrayRegion(velocities, 0, n, v.data());
+    std::vector<jfloat> x(static_cast<size_t>(env->GetArrayLength(techniques)));
+    env->GetFloatArrayRegion(techniques, 0, static_cast<jsize>(x.size()), x.data());
+    size_t at = 0;
+    riff::Arrangement next;
+    auto& notes = next.notes;
+    notes.reserve(static_cast<size_t>(n));
+    for (size_t k = 0; k < i.size(); ++k) {
+        const int art = std::min(i[k] & 0xFF, static_cast<int>(riff::Articulation::Count) - 1);
+        notes.push_back({t[2 * k], t[2 * k + 1], static_cast<uint8_t>(i[k] >> 16), static_cast<uint8_t>(i[k] >> 8),
+                         static_cast<riff::Articulation>(art), std::clamp(v[k], 0.f, 1.f)});
+        const size_t used = riff::Technique::decode(x.data() + at, x.size() - at, notes.back().technique);
+        at = used ? at + used : x.size();  // after a bad record the rest play plainly
+    }
+    std::vector<std::shared_ptr<const riff::Sample>> samples;
+    for (jsize f = 0; f < env->GetArrayLength(files); ++f) {
+        const auto s = static_cast<jstring>(env->GetObjectArrayElement(files, f));
+        samples.push_back(sampleAt(text(env, s)));  // null if it has not loaded, which skips it
+        env->DeleteLocalRef(s);
+    }
+    std::vector<jdouble> rest(static_cast<size_t>(env->GetArrayLength(song)));
+    env->GetDoubleArrayRegion(song, 0, static_cast<jsize>(rest.size()), rest.data());
+    next.decodeSong(rest.data(), rest.size(), [&](int f) { return f >= 0 && f < static_cast<int>(samples.size()) ? samples[static_cast<size_t>(f)] : nullptr; });
+    if (h) target(h).setArrangement(std::move(next));
+    else engine().setArrangement(std::move(next));
+}
+
+void setBpm(JNIEnv*, jobject, jlong h, jdouble bpm) { target(h).setBpm(bpm); }
+void setTimeSignature(JNIEnv*, jobject, jlong h, jint n, jint d) { target(h).setTimeSignature(n, d); }
+void setMetronome(JNIEnv*, jobject, jboolean on) { core().setMetronome(on); }
+void setLoop(JNIEnv*, jobject, jboolean on, jdouble start, jdouble end) { core().setLoop(on, start, end); }
+void setMasterGain(JNIEnv*, jobject, jlong h, jfloat g) { target(h).setMasterGain(g); }
+void setInstrument(JNIEnv*, jobject, jlong h, jint t, jint i) { target(h).setInstrument(t, i); }
+void setTrackMix(JNIEnv*, jobject, jlong h, jint t, jfloat gain, jfloat pan, jboolean mute, jboolean solo) {
+    target(h).setTrackMix(t, gain, pan, mute, solo);
+}
+void setRouting(JNIEnv* env, jobject, jlong h, jint t, jint bus, jfloatArray sends) {
+    std::array<float, riff::kBuses> v{};
+    env->GetFloatArrayRegion(sends, 0, std::min<jsize>(riff::kBuses, env->GetArrayLength(sends)), v.data());
+    target(h).setRouting(t, bus, v);
+}
+void setFxChain(JNIEnv*, jobject, jlong h, jint t, jlong chain) { target(h).setFxChain(t, static_cast<uint64_t>(chain)); }
+void setFxParam(JNIEnv*, jobject, jlong h, jint t, jint fx, jint p, jfloat v) { target(h).setFxParam(t, fx, p, v); }
+
+// Fills [min, max, default] for every parameter of every effect.
+void fxRanges(JNIEnv* env, jobject, jfloatArray out) {
+    std::vector<jfloat> v;
+    for (const auto& fx : riff::kFxRanges)
+        for (const auto& r : fx) v.insert(v.end(), {r.min, r.max, r.def});
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+}
+
+jstring loadNeural(JNIEnv* env, jobject, jlong h, jint channel, jint kind, jstring path) {
+    if (channel < 0 || channel >= riff::kChannels || kind < 0 || kind >= riff::NeuralUnit::KindCount) return nullptr;
+    const std::string file = text(env, path);
+    const auto k = static_cast<riff::NeuralUnit::Kind>(kind);
+    return attempt(env, [&] {
+        if (!h) { engine().loadNeural(channel, k, file); return; }
+        constexpr double rate = riff::Offline::kRate;
+        target(h).setNeural(channel, k, file.empty() ? std::make_unique<riff::NeuralUnit>()
+            : k == riff::NeuralUnit::Capture ? riff::NeuralUnit::loadCapture(file, rate) : riff::NeuralUnit::loadImpulse(file, rate));
+    });
+}
+
+// --- Audio files ----------------------------------------------------------------------
+
+jstring loadSample(JNIEnv* env, jobject, jstring path) {
+    const std::string file = text(env, path);
+    return attempt(env, [&] {
+        if (sampleAt(file)) return;
+        auto s = riff::Sample::load(file);
+        std::lock_guard lock(gSampleLock);
+        gSamples[file] = std::move(s);
+    });
+}
+void dropSample(JNIEnv* env, jobject, jstring path) {
+    const std::string file = text(env, path);
+    std::shared_ptr<const riff::Sample> last;  // freed after the lock is let go
+    std::lock_guard lock(gSampleLock);
+    if (const auto it = gSamples.find(file); it != gSamples.end()) { last = std::move(it->second); gSamples.erase(it); }
+}
+
+// Length in seconds, then the peak of every hundredth of a second. Null if not loaded.
+jfloatArray waveform(JNIEnv* env, jobject, jstring path) {
+    const auto s = sampleAt(text(env, path));
+    if (!s) return nullptr;
+    const auto frames = static_cast<size_t>(s->frames()), step = static_cast<size_t>(s->rate / 100.0);
+    std::vector<jfloat> out{static_cast<jfloat>(static_cast<double>(frames) / s->rate)};
+    for (size_t at = 0; at < frames; at += step) {
+        float peak = 0.f;
+        for (int c = 0; c < 2; ++c) for (size_t i = at; i < std::min(frames, at + step); ++i) peak = std::max(peak, std::fabs(s->channel(c)[i]));
+        out.push_back(peak);
+    }
+    const auto array = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (array) env->SetFloatArrayRegion(array, 0, static_cast<jsize>(out.size()), out.data());
+    return array;
+}
+
+// --- Audio input ------------------------------------------------------------------------
+
+jboolean setInput(JNIEnv*, jobject, jboolean on) { return engine().setInput(on); }
+void setMonitor(JNIEnv*, jobject, jint track) { core().setMonitor(track); }
+jstring startRecording(JNIEnv* env, jobject, jstring path) {
+    return attempt(env, [&] {
+        const auto s = engine().stats();
+        if (!s.input) throw std::runtime_error("No audio input is available.");
+        engine().recorder().start(text(env, path), s.sampleRate);
+    });
+}
+jstring finishRecording(JNIEnv* env, jobject) { return attempt(env, [&] { engine().recorder().finish(); }); }
+
+// --- Export -------------------------------------------------------------------------------
+
+jlong createOffline(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new (std::nothrow) riff::Offline); }
+void destroyOffline(JNIEnv*, jobject, jlong h) { delete offline(h); }
+jstring renderOffline(JNIEnv* env, jobject, jlong h, jstring path, jdouble start, jdouble seconds, jboolean tail, jint bits) {
+    return attempt(env, [&] {
+        offline(h)->render(text(env, path), start, seconds, tail, bits == 16 ? riff::WavWriter::Pcm16 : riff::WavWriter::Pcm24);
+    });
+}
+jfloat offlineProgress(JNIEnv*, jobject, jlong h) { return offline(h)->progress; }
+void cancelOffline(JNIEnv*, jobject, jlong h) { offline(h)->cancelled = true; }
+
+jboolean isPlaying(JNIEnv*, jobject) { return core().playing(); }
+jdouble position(JNIEnv*, jobject) { return core().position(); }
+void takePeaks(JNIEnv* env, jobject, jfloatArray out) {
+    jfloat v[EngineCore::kMeters];
+    for (int i = 0; i < EngineCore::kMeters; ++i) v[i] = core().takePeak(i);
+    env->SetFloatArrayRegion(out, 0, EngineCore::kMeters, v);
+}
+
+// [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs]
+void readStats(JNIEnv* env, jobject, jdoubleArray out) {
+    const auto s = engine().stats();
+    const jdouble v[] = {double(s.sampleRate), double(s.framesPerBurst), double(s.bufferFrames), double(s.xRuns),
+                         double(s.exclusive), double(s.lowLatency), double(s.mmap), s.latencyMs, s.load,
+                         double(s.input), s.inputLatencyMs};
+    env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
+}
+
+#define METHOD(name, sig) {#name, sig, reinterpret_cast<void*>(name)}
+const JNINativeMethod kMethods[] = {
+    METHOD(start, "()Z"), METHOD(stop, "()V"),
+    METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"),
+    METHOD(play, "(DDZ)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
+    METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
+    METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),
+    METHOD(setLoop, "(ZDD)V"), METHOD(setMasterGain, "(JF)V"), METHOD(setInstrument, "(JII)V"),
+    METHOD(setTrackMix, "(JIFFZZ)V"), METHOD(setRouting, "(JII[F)V"),
+    METHOD(setFxChain, "(JIJ)V"), METHOD(setFxParam, "(JIIIF)V"),
+    METHOD(fxRanges, "([F)V"), METHOD(loadNeural, "(JIILjava/lang/String;)Ljava/lang/String;"),
+    METHOD(loadSample, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(dropSample, "(Ljava/lang/String;)V"),
+    METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"), METHOD(setMonitor, "(I)V"),
+    METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
+    METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI)Ljava/lang/String;"),
+    METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
+    METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"),
+};
+}  // namespace
+
+// Explicit registration turns a Kotlin/C++ signature mismatch into a load-time failure.
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    jclass cls = env->FindClass("com/riffforge/audio/NativeEngine");
+    if (!cls || env->RegisterNatives(cls, kMethods, std::size(kMethods)) != JNI_OK) return JNI_ERR;
+    return JNI_VERSION_1_6;
+}

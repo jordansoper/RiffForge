@@ -1,0 +1,137 @@
+#pragma once
+#include <array>
+
+#include "Dsp.h"
+#include "Types.h"
+
+namespace riff {
+
+// Digital waveguide string: a tuned feedback delay with a damping filter in the loop.
+class PluckedString {
+public:
+    static constexpr int kLineSize = 4096;  // power of two; reaches 24 Hz at 96 kHz
+
+    void attach(float* line) { mLine = line; }
+    void pluck(float hz, float t60, float damping, float pickPosition, float brightness, float level,
+               float sampleRate, dsp::Rng& rng);
+    void setDecay(float t60);
+    void setDamping(float d) { mDamping = d; }
+    // Glides to a new pitch over `steps` samples. From here on the string uses an interpolated
+    // read, which can move smoothly; the fixed one is cheaper and brighter.
+    void glide(float hz, float sampleRate, int steps);
+    // A hammering finger: adds energy to the string without stopping it.
+    void strike(float position, float brightness, float level, dsp::Rng& rng);
+
+    float tick() {
+        if (mGliding) return tickGliding();
+        const float out = mLine[(mWrite - mDelay) & (kLineSize - 1)];
+        mLp = out + mDamping * (mLp - out);
+        const float y = mLp * mLoss;
+        const float tuned = mTune * (y - mApOut) + mApIn;  // fractional delay
+        mApIn = y; mApOut = tuned;
+        mLine[mWrite & (kLineSize - 1)] = tuned;
+        ++mWrite;
+        return out;
+    }
+
+private:
+    float tickGliding() {
+        if (mSteps > 0) { --mSteps; mLength += mStep; }
+        const auto whole = static_cast<uint32_t>(mLength);
+        const float f = mLength - static_cast<float>(whole);
+        const auto at = [&](uint32_t d) { return mLine[(mWrite - d) & (kLineSize - 1)]; };
+        const float a = at(whole - 1), b = at(whole), c = at(whole + 1), d = at(whole + 2);  // third-order Lagrange
+        const float out = -f * (f - 1.f) * (f - 2.f) / 6.f * a + (f + 1.f) * (f - 1.f) * (f - 2.f) / 2.f * b
+                          - (f + 1.f) * f * (f - 2.f) / 2.f * c + (f + 1.f) * f * (f - 1.f) / 6.f * d;
+        mLp = out + mDamping * (mLp - out);
+        mLine[mWrite & (kLineSize - 1)] = mLp * mLoss;
+        ++mWrite;
+        return out;
+    }
+    float loopLength(float hz, float sampleRate) const;
+
+    float* mLine = nullptr;
+    bool mGliding = false;
+    int mSteps = 0;
+    float mLength = 100.f, mStep = 0.f, mT60 = 1.f;
+    uint32_t mWrite = 0, mDelay = 1;
+    float mHz = 100.f;
+    float mDamping = 0.f, mLoss = 0.f, mTune = 0.f, mLp = 0.f, mApIn = 0.f, mApOut = 0.f;
+};
+
+class Voice {
+public:
+    static constexpr int kLineFloats = 2 * PluckedString::kLineSize;
+
+    void attach(float* lines);
+    void seed(uint32_t s) { mRng.s = s | 1u; }
+    void start(Instrument type, int note, float velocity, Articulation art, const Technique& technique,
+               float sampleRate, uint32_t age);
+    // Moves a ringing string to a new note without picking it again.
+    void slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age);
+    void release();  // note-off
+    void choke();    // ~4 ms fade, used on retrigger and stop
+    void kill() { mActive = false; }
+    void render(float* left, float* right, int frames);  // adds into the buffers
+
+    bool active() const { return mActive; }
+    bool releasing() const { return mReleasing; }
+    int string() const { return mTechnique.string; }
+    bool canSlur() const {
+        return mActive && !mChoked && !mScrape && mGate > 0.05f && (mType == Instrument::Guitar || mType == Instrument::Bass);
+    }
+    int note() const { return mNote; }
+    uint32_t age() const { return mAge; }
+
+private:
+    static constexpr int kPartials = 12;
+    struct Partial { float c = 0, r2 = 0, y1 = 0, y2 = 0, panL = 0, panR = 0; };
+
+    void startString(bool bass, Articulation art);
+    void startScrape();
+    void renderScrape(float*, float*, int);
+    float bendAt(float seconds);
+    void updatePitch();
+    void startDrum();
+    void startPiano();
+    void startSynth();
+    void renderString(float*, float*, int);
+    void renderDrum(float*, float*, int);
+    void renderPiano(float*, float*, int);
+    void renderSynth(float*, float*, int);
+    float decay(float t60) const { return dsp::decayCoef(t60, mSampleRate); }
+
+    Instrument mType = Instrument::Guitar;
+    bool mActive = false, mReleasing = false;
+    int mNote = 0;
+    uint32_t mAge = 0;
+    float mSampleRate = 48000.f, mHz = 440.f, mVelocity = 0.f;
+    dsp::Rng mRng;
+
+    float mAmp = 0.f, mAmpDecay = 1.f, mAttack = 0.f, mAttackInc = 1.f;
+    float mGate = 1.f, mGateDecay = 1.f;  // release envelope, applied on top of the body
+    float mNoise = 0.f, mNoiseDecay = 1.f, mNoiseHp = 0.f, mHpState = 0.f;
+    float mPanL = 1.f, mPanR = 1.f;
+
+    PluckedString mStrings[2];
+    int mSecondDelay = 0;  // the double-tracked take is picked slightly late
+    bool mDouble = false;
+    float mBody = 0.f, mBodyDecay = 1.f;
+
+    static constexpr int kControl = 16;  // samples between pitch updates
+    Technique mTechnique;
+    bool mMoving = false, mChoked = false, mScrape = false;
+    int mControlLeft = 0, mPoint = 0;
+    float mRatio = 1.f, mDetune = 1.f;       // harmonic number, second take's tuning
+    float mClock = 0.f, mGlide = 0.f, mGlideStep = 0.f, mPitch = 0.f, mVibrato = 0.f;
+
+    std::array<Partial, kPartials> mPartials{};
+    int mNumPartials = 0;
+
+    float mPhase[6]{}, mInc[6]{};
+    float mIncFloor = 0.f, mIncDecay = 1.f, mTone = 0.f, mMetal = 0.f;
+    float mIndex = 0.f, mIndexDecay = 1.f, mTine = 0.f, mTineDecay = 1.f;
+    float mCut = 0.f, mCutFloor = 0.f, mCutDecay = 1.f, mLp[4]{};
+};
+
+}  // namespace riff

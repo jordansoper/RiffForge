@@ -1,0 +1,556 @@
+#include "EngineCore.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace riff {
+namespace {
+constexpr auto kRelaxed = std::memory_order_relaxed;
+bool validTrack(int t) { return t >= 0 && t < kMaxTracks; }
+bool validChannel(int c) { return c >= 0 && c < kChannels; }
+bool stringed(Instrument i) { return i == Instrument::Guitar || i == Instrument::Bass; }
+
+// Transparent below 0.7, then bends smoothly into a hard ceiling of 1.0.
+float softClip(float x) {
+    const float a = std::fabs(x);
+    if (a <= 0.7f) return x;
+    return std::copysign(0.7f + 0.3f * std::tanh((a - 0.7f) / 0.3f), x);
+}
+void raisePeak(std::atomic<float>& slot, float v) {  // losing a race costs one meter frame
+    if (v > slot.load(kRelaxed)) slot.store(v, kRelaxed);
+}
+}  // namespace
+
+EngineCore::EngineCore() : mStringMemory(static_cast<size_t>(kMaxTracks * kVoicesPerTrack * Voice::kLineFloats)),
+                           mSong(new Arrangement) {
+    float* memory = mStringMemory.data();
+    uint32_t seed = 0x9E3779B9u;
+    for (int t = 0; t < kMaxTracks; ++t) {
+        for (auto& v : mVoices[t]) {
+            v.attach(memory);
+            v.seed(seed *= 0x01000193u);
+            memory += Voice::kLineFloats;
+        }
+    }
+    for (int t = 0; t < kChannels; ++t) {
+        for (int f = 0; f < kNumFx; ++f)
+            for (int p = 0; p < kFxParams; ++p) mParams[t].fx[f][p].store(kFxRanges[f][p].def, kRelaxed);
+    }
+    prepare(48000.0);
+}
+
+EngineCore::~EngineCore() {
+    delete mIncoming.load();
+    delete mSong;
+    Arrangement* s;
+    while (mRetired.pop(s)) delete s;
+    for (auto& c : mChannels) for (auto* u : c.neural) delete u;
+    for (auto& p : mParams) for (auto& u : p.neural) delete u.load();
+    reclaim();
+}
+
+void EngineCore::prepare(double sampleRate) {
+    mSampleRate = static_cast<float>(sampleRate);
+    mTransport.setSampleRate(sampleRate);
+    mGainSmooth = 1.f - std::exp(-1.f / (0.005f * mSampleRate));
+    mClickDecay = dsp::decayCoef(0.05f, mSampleRate);
+    mClickEnv = 0.f;
+    mNumHeld = 0;
+    for (auto& t : mVoices) for (auto& v : t) v.kill();
+    mPlayers.fill({});
+    for (auto& t : mChannels) {
+        for (auto* u : t.neural) if (u) u->prepare(sampleRate);
+        t.fx.prepare(mSampleRate);
+        t.idleFrames = 1 << 30;
+    }
+    // No stream is running, so this thread may act as the consumer. Transport events
+    // are honoured; notes queued for the old stream are dropped.
+    Event e;
+    while (mEvents.pop(e))
+        if (e.type != Event::Type::NoteOn && e.type != Event::Type::NoteOff) handle(e);
+}
+
+// --- Control side -----------------------------------------------------------
+
+void EngineCore::setArrangement(Arrangement next) {
+    next.tidy();
+    delete mIncoming.exchange(new Arrangement(std::move(next)), std::memory_order_acq_rel);
+    Arrangement* old;
+    while (mRetired.pop(old)) delete old;
+}
+
+void EngineCore::setNeural(int t, NeuralUnit::Kind kind, std::unique_ptr<NeuralUnit> unit) {
+    if (!validChannel(t) || !unit) return;
+    delete mParams[t].neural[kind].exchange(unit.release(), std::memory_order_acq_rel);
+    reclaim();
+}
+void EngineCore::reclaim() {
+    NeuralUnit* u;
+    while (mRetiredNeural.pop(u)) delete u;
+}
+
+void EngineCore::setBpm(double bpm) noexcept {
+    if (std::isfinite(bpm)) mBpm.store(std::clamp(bpm, 20.0, 400.0), kRelaxed);
+}
+void EngineCore::setTimeSignature(int num, int den) noexcept {
+    // MIDI can only express power-of-two denominators.
+    if (num < 1 || num > 32 || den < 1 || den > 32 || (den & (den - 1)) != 0) return;
+    mTimeSig.store((static_cast<uint32_t>(num) << 8) | static_cast<uint32_t>(den), kRelaxed);
+}
+void EngineCore::setLoop(bool on, double start, double end) noexcept {
+    mLoopStart.store(start, kRelaxed);
+    mLoopEnd.store(end, kRelaxed);
+    mLoop.store(on && start >= 0.0 && end - start >= 0.25, kRelaxed);
+}
+void EngineCore::setMasterGain(float g) noexcept {
+    if (std::isfinite(g)) mMasterGain.store(std::clamp(g, 0.f, 2.f), kRelaxed);
+}
+void EngineCore::setInstrument(int t, int i) noexcept {
+    if (validTrack(t) && i >= 0 && i < static_cast<int>(Instrument::Count)) mParams[t].instrument.store(static_cast<uint8_t>(i), kRelaxed);
+}
+void EngineCore::setTrackMix(int t, float gain, float pan, bool mute, bool solo) noexcept {
+    if (!validChannel(t) || !std::isfinite(gain) || !std::isfinite(pan)) return;
+    mParams[t].gain.store(std::clamp(gain, 0.f, 2.f), kRelaxed);
+    mParams[t].pan.store(std::clamp(pan, -1.f, 1.f), kRelaxed);
+    mParams[t].mute.store(mute, kRelaxed);
+    mParams[t].solo.store(solo, kRelaxed);
+}
+void EngineCore::setFxChain(int t, uint64_t chain) noexcept { if (validChannel(t)) mParams[t].chain.store(chain, kRelaxed); }
+void EngineCore::setFxParam(int t, int fx, int p, float v) noexcept {
+    if (!validChannel(t) || fx < 0 || fx >= kNumFx || p < 0 || p >= kFxParams || !std::isfinite(v)) return;
+    mParams[t].fx[fx][p].store(std::clamp(v, kFxRanges[fx][p].min, kFxRanges[fx][p].max), kRelaxed);
+}
+
+void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
+    if (!validTrack(t)) return;
+    mParams[t].bus.store(bus >= 0 && bus < kBuses ? bus : -1, kRelaxed);
+    for (int b = 0; b < kBuses; ++b) mParams[t].sends[b].store(std::isfinite(sends[b]) ? std::clamp(sends[b], 0.f, 2.f) : 0.f, kRelaxed);
+}
+
+// --- Notes --------------------------------------------------------------------
+
+void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const Technique& technique) noexcept {
+    auto& voices = mVoices[t];
+    const auto type = static_cast<Instrument>(mParams[t].instrument.load(kRelaxed));
+    if (playSample(type, t, note, velocity) || type >= Instrument::Sampler) return;
+    const bool closedHat = type == Instrument::Drums && (note == 42 || note == 44);
+
+    const int string = stringed(type) ? technique.string : kAnyString;
+
+    if (stringed(type) && (art == Articulation::Legato || art == Articulation::Slide || art == Articulation::Tap)) {
+        Voice* ringing = nullptr;  // the latest note, on this string if we know which
+        for (auto& v : voices)
+            if (v.canSlur() && v.string() == string && (!ringing || v.age() > ringing->age())) ringing = &v;
+        if (ringing) { ringing->slur(note, velocity, art, technique, mAge++); return; }
+    }
+
+    Voice* target = nullptr;
+    for (auto& v : voices) {
+        if (!v.active()) { if (!target) target = &v; continue; }
+        // Restriking a string (or closing the hat) damps what was ringing.
+        const bool same = string == kAnyString || v.string() == kAnyString ? v.note() == note : v.string() == string;
+        if (same || (closedHat && v.note() == 46)) v.choke();
+    }
+    if (!target) {  // steal: prefer releasing voices, then the oldest
+        target = &voices[0];
+        for (auto& v : voices)
+            if (v.releasing() != target->releasing() ? v.releasing() : v.age() < target->age()) target = &v;
+    }
+    target->start(type, note, velocity, art, technique, mSampleRate, mAge++);
+    mChannels[t].idleFrames = 0;
+}
+
+void EngineCore::noteOff(int t, int note, int string) noexcept {
+    for (auto& p : mPlayers)
+        if (p.sample && p.clip < 0 && !p.oneShot && p.track == t && p.note == note) p.fade(mSampleRate * 0.08f);
+    for (auto& v : mVoices[t])
+        if (v.active() && v.note() == note && (string == kAnyString || v.string() == string)) v.release();
+}
+
+void EngineCore::chokeAll() noexcept {
+    for (auto& t : mVoices)
+        for (auto& v : t)
+            if (v.active()) v.choke();
+    for (auto& p : mPlayers) p.fade(mSampleRate * 0.004f);
+    mNumHeld = 0;
+}
+
+// --- Transport and sequencer -----------------------------------------------------
+
+// Moves the playhead. Notes before `firstNote` are skipped, which keeps count-ins silent.
+void EngineCore::locate(double position, double firstNote) noexcept {
+    const double from = firstNote - 1e-9;
+    const auto first = [&](const auto& list, const auto& before) { return static_cast<size_t>(std::partition_point(list.begin(), list.end(), before) - list.begin()); };
+    mCursor = first(mSong->notes, [&](const SeqNote& n) { return n.start < from; });
+    mClipCursor = first(mSong->clips, [&](const Clip& c) { return c.start < from; });
+    mTempoCursor = first(mSong->tempos, [&](const TempoChange& t) { return t.at <= firstNote + 1e-9; });
+    mMeterCursor = first(mSong->meters, [&](const MeterChange& m) { return m.at <= firstNote + 1e-9; });
+    mTransport.setBpm(tempo());
+    mTransport.seek(position);
+    refreshMeter();
+    mNextClick = static_cast<int64_t>(std::ceil((position - mMeterStart) / mClickBeat - 1e-6));
+    mLoopArmed = false;
+    mResumeAt = firstNote;
+    mResume = true;
+}
+
+double EngineCore::tempo() const noexcept { return mTempoCursor ? mSong->tempos[mTempoCursor - 1].bpm : mBpm.load(kRelaxed); }
+
+// Follows the time signature in force. `exactly`: it changed on this very frame.
+void EngineCore::refreshMeter(bool exactly) noexcept {
+    const uint32_t sig = mTimeSig.load(kRelaxed);
+    const MeterChange now = mMeterCursor ? mSong->meters[mMeterCursor - 1] : MeterChange{0.0, static_cast<int>(sig >> 8), static_cast<int>(sig & 0xFF)};
+    const double beat = 4.0 / now.den;
+    if (beat == mClickBeat && now.num == mClicksPerBar && now.at == mMeterStart) return;
+    mClickBeat = beat;
+    mClicksPerBar = now.num;
+    mMeterStart = now.at;
+    mNextClick = exactly ? 0 : static_cast<int64_t>(std::ceil((mTransport.position() - now.at) / beat - 1e-6));
+}
+
+// --- Samples ----------------------------------------------------------------------
+
+EngineCore::Player& EngineCore::freePlayer() noexcept {
+    Player* best = &mPlayers[0];
+    const auto rank = [](const Player& p) { return !p.sample ? 0 : p.slope < 0.f ? 1 : p.clip < 0 ? 2 : 3; };
+    for (auto& p : mPlayers) if (rank(p) < rank(*best)) best = &p;
+    return *best;
+}
+
+bool EngineCore::playSample(Instrument type, int t, int note, float velocity) noexcept {
+    const bool drums = type == Instrument::Drums;
+    if (!drums && type != Instrument::Sampler) return false;
+    const Zone* zone = nullptr;
+    for (const auto& z : mSong->zones)
+        if (z.track == t && (drums ? z.note == note : !zone || std::abs(z.note - note) < std::abs(zone->note - note))) zone = &z;
+    const bool closedHat = drums && (note == 42 || note == 44);
+    for (auto& p : mPlayers)
+        if (p.sample && p.clip < 0 && p.track == t && (p.note == note || (closedHat && p.note == 46))) p.fade(mSampleRate * 0.01f);
+    if (!zone) return false;
+    if (drums) for (auto& v : mVoices[t]) if (v.active() && closedHat && v.note() == 46) v.choke();
+    const double pitch = drums ? 1.0 : std::exp2((note - zone->note) / 12.0);
+    freePlayer() = {zone->sample.get(), -1, t, note, drums, 0.0, pitch * zone->sample->rate / mSampleRate, velocity * velocity, 1.f, 0.f};
+    mChannels[t].idleFrames = 0;
+    return true;
+}
+
+void EngineCore::startClip(const Clip& c, double at) noexcept {
+    const double begin = c.offset + (at > c.start ? mSong->seconds(c.start, at, mBpm.load(kRelaxed)) : 0.0);
+    // Joining part-way through needs a short fade, or it clicks. A true start keeps its attack.
+    const bool whole = begin == 0.0;
+    freePlayer() = {c.sample.get(), c.id, c.track, 0, false, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f)};
+}
+
+void EngineCore::renderPlayers(int from, int n) noexcept {
+    for (auto& p : mPlayers) {
+        if (!p.sample) continue;
+        auto& ch = mChannels[p.track];
+        ch.idleFrames = 0;
+        const int64_t frames = p.sample->frames();
+        const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
+        for (int i = from; i < from + n; ++i) {
+            const auto k = static_cast<int64_t>(p.pos);
+            if (k >= frames) { p.sample = nullptr; break; }
+            const auto f = static_cast<float>(p.pos - static_cast<double>(k));
+            const int64_t k1 = std::min(k + 1, frames - 1);
+            const float g = p.gain * p.env;
+            ch.left[i] += g * (l[k] + f * (l[k1] - l[k]));
+            ch.right[i] += g * (r[k] + f * (r[k1] - r[k]));
+            p.pos += p.step;
+            p.env = std::min(1.f, p.env + p.slope);
+            if (p.env <= 0.f) { p.sample = nullptr; break; }
+        }
+    }
+}
+
+void EngineCore::handle(const Event& e) noexcept {
+    switch (e.type) {
+        case Event::Type::NoteOn:
+            if (validTrack(e.track)) noteOn(e.track, e.note, e.velocity, e.articulation, e.technique);
+            break;
+        case Event::Type::NoteOff: if (validTrack(e.track)) noteOff(e.track, e.note); break;
+        case Event::Type::Play:
+            chokeAll();
+            locate(e.position - e.countIn, e.position);
+            mCountInEnd = e.countIn > 0.0 ? e.position : -1e18;
+            mTransport.play(e.position - e.countIn);
+            mRecording = e.record;
+            mRecordFrom = e.position;
+            break;
+        case Event::Type::Seek:
+            if (mTransport.playing()) chokeAll();
+            locate(e.position, e.position);
+            mCountInEnd = -1e18;
+            break;
+        case Event::Type::Stop: mTransport.stop(); chokeAll(); mRecording = false; break;
+        case Event::Type::AllNotesOff: chokeAll(); break;
+    }
+}
+
+void EngineCore::adoptArrangement() noexcept {
+    if (!mIncoming.load(kRelaxed) || !mRetired.push(mSong)) return;
+    // Only this thread takes non-null values out, so the exchange cannot return null.
+    mSong = mIncoming.exchange(nullptr, std::memory_order_acq_rel);
+    const double now = mTransport.position();
+    const bool armed = mLoopArmed;
+    const int64_t click = mNextClick;
+    const double meterStart = mMeterStart, clickBeat = mClickBeat;
+    // The old arrangement may be freed from here on, so nothing may keep playing a sample that
+    // the new one does not hold. Clips that did not change carry on.
+    for (auto& p : mPlayers) {
+        if (!p.sample) continue;
+        bool keep = false;
+        if (p.clip < 0) for (const auto& z : mSong->zones) keep |= z.sample.get() == p.sample;
+        else for (const auto& c : mSong->clips) {
+            if (c.id != p.clip || c.track != p.track || c.sample.get() != p.sample || c.start > now || c.end <= now) continue;
+            const double at = (c.offset + mSong->seconds(c.start, now, mBpm.load(kRelaxed))) * c.sample->rate;
+            if (std::fabs(at - p.pos) > 48.0) continue;
+            keep = true;
+            p.gain = c.gain;
+        }
+        if (!keep) p.sample = nullptr;
+    }
+    locate(now, std::max(now, mCountInEnd));
+    // Not a real jump: the click and cycle carry on as they were.
+    mLoopArmed = armed;
+    if (meterStart == mMeterStart && clickBeat == mClickBeat) mNextClick = click;
+}
+
+void EngineCore::adoptNeural() noexcept {
+    for (int t = 0; t < kChannels; ++t) {
+        auto& track = mChannels[t];
+        bool changed = false;
+        for (int k = 0; k < NeuralUnit::KindCount; ++k) {
+            auto& incoming = mParams[t].neural[k];
+            if (!incoming.load(kRelaxed)) continue;
+            if (track.neural[k] && !mRetiredNeural.push(track.neural[k])) continue;  // full: retry next time
+            track.neural[k] = incoming.exchange(nullptr, std::memory_order_acq_rel);
+            changed = true;
+        }
+        if (changed) track.fx.setNeural(track.neural[NeuralUnit::Capture], track.neural[NeuralUnit::Impulse]);
+    }
+}
+
+// Fires everything due at the current frame and returns how many frames may be rendered
+// before the next event, so notes start on their exact sample.
+int EngineCore::runDueEvents(int maxFrames) noexcept {
+    double next = maxFrames;
+    const auto due = [&](double beat) {
+        const double f = mTransport.framesUntil(beat);
+        if (f <= 0.0) return true;
+        next = std::min(next, f);
+        return false;
+    };
+
+    // First, because a new tempo moves everything after it.
+    const auto tempoChanges = [&] {
+        while (mTempoCursor < mSong->tempos.size() && due(mSong->tempos[mTempoCursor].at)) { ++mTempoCursor; mTransport.setBpm(tempo()); }
+    };
+    tempoChanges();
+    if (mRecording) due(mRecordFrom);  // so a take starts on its exact frame
+    else if (mLoop.load(kRelaxed)) {
+        const double end = mLoopEnd.load(kRelaxed);
+        if (mTransport.framesUntil(end) > 0.0) mLoopArmed = true;  // starting past the end plays on
+        if (mLoopArmed && due(end)) {
+            for (int i = 0; i < mNumHeld; ++i) noteOff(mHeld[i].track, mHeld[i].note, mHeld[i].string);
+            mNumHeld = 0;
+            for (auto& p : mPlayers) if (p.clip >= 0) p.fade(mSampleRate * 0.004f);
+            const double start = mLoopStart.load(kRelaxed);
+            mCountInEnd = -1e18;
+            locate(start, start);
+        }
+    }
+    tempoChanges();  // again: the cycle may have jumped
+    while (mMeterCursor < mSong->meters.size() && due(mSong->meters[mMeterCursor].at)) { ++mMeterCursor; refreshMeter(true); }
+    for (int i = 0; i < mNumHeld;) {  // ends before starts, so repeated notes retrigger
+        if (due(mHeld[i].end)) { noteOff(mHeld[i].track, mHeld[i].note, mHeld[i].string); mHeld[i] = mHeld[--mNumHeld]; }
+        else ++i;
+    }
+    for (; mCursor < mSong->notes.size(); ++mCursor) {
+        const auto& n = mSong->notes[mCursor];
+        if (!due(n.start)) break;
+        noteOn(n.track, n.note, n.velocity, n.articulation, n.technique);
+        if (mNumHeld < static_cast<int>(mHeld.size())) {
+            mHeld[mNumHeld++] = {n.end, n.track, n.note, n.technique.string};
+            due(n.end);
+        }
+    }
+    for (auto& p : mPlayers) {
+        if (!p.sample || p.clip < 0 || p.slope < 0.f) continue;
+        for (const auto& c : mSong->clips) if (c.id == p.clip && due(c.end)) p.fade(mSampleRate * 0.004f);
+    }
+    if (mResume && due(mResumeAt)) {
+        mResume = false;
+        for (size_t i = 0; i < mClipCursor; ++i) {
+            const auto& c = mSong->clips[i];
+            const bool playing = std::any_of(mPlayers.begin(), mPlayers.end(), [&](const Player& p) { return p.sample && p.clip == c.id && p.slope >= 0.f; });
+            if (c.end > mResumeAt + 1e-9 && !playing) { startClip(c, mResumeAt); due(c.end); }
+        }
+    }
+    for (; mClipCursor < mSong->clips.size() && due(mSong->clips[mClipCursor].start); ++mClipCursor) {
+        startClip(mSong->clips[mClipCursor], mSong->clips[mClipCursor].start);
+        due(mSong->clips[mClipCursor].end);
+    }
+    while (due(mMeterStart + static_cast<double>(mNextClick) * mClickBeat)) {
+        const bool counting = mMeterStart + static_cast<double>(mNextClick) * mClickBeat < mCountInEnd - 1e-6;
+        if (counting || mMetronome.load(kRelaxed)) {
+            const bool down = mNextClick % mClicksPerBar == 0;
+            mClickPhase = 0.25f;  // start at the crest for a crisp onset
+            mClickInc = (down ? 1760.f : 1175.f) / mSampleRate;
+            mClickEnv = down ? 0.5f : 0.3f;
+        }
+        ++mNextClick;
+    }
+    return std::max(1, static_cast<int>(next));
+}
+
+// --- Audio ------------------------------------------------------------------------
+
+void EngineCore::render(float* out, int frames, int channels, const float* input) noexcept {
+    adoptArrangement();
+    adoptNeural();
+    mTransport.setBpm(tempo());
+    refreshMeter();
+    Event e;
+    while (mEvents.pop(e)) handle(e);
+
+    while (frames > 0) {
+        const int n = std::min(frames, kMaxBlock);
+        renderBlock(out, n, channels, input);
+        out += n * channels;
+        if (input) input += n;
+        frames -= n;
+    }
+    mPlayingOut.store(mTransport.playing(), kRelaxed);
+    mPositionOut.store(mTransport.position(), kRelaxed);
+    mRecordingOut.store(mRecording, std::memory_order_release);
+}
+
+void EngineCore::renderClick(int from, int to) noexcept {
+    for (int i = from; i < to; ++i) {
+        mClick[i] = std::sin(dsp::kTwoPi * mClickPhase) * mClickEnv;
+        mClickPhase += mClickInc;
+        if (mClickPhase >= 1.f) mClickPhase -= 1.f;
+        mClickEnv *= mClickDecay;
+    }
+}
+
+// Works out every control for this block: what the user set, then automation over it.
+void EngineCore::loadControls(double position) noexcept {
+    mAnySolo = false;
+    for (int t = 0; t < kMaxTracks; ++t) mAnySolo |= mParams[t].solo.load(kRelaxed);
+    for (int c = 0; c < kChannels; ++c) {
+        const auto& p = mParams[c];
+        mGain[c] = c == kMasterChannel ? mMasterGain.load(kRelaxed) : p.gain.load(kRelaxed);
+        mPan[c] = p.pan.load(kRelaxed);
+        for (int f = 0; f < kNumFx; ++f)
+            for (int k = 0; k < kFxParams; ++k) mChannels[c].values[f][k] = p.fx[f][k].load(kRelaxed);
+    }
+    for (const auto& lane : mSong->lanes) {
+        const float v = lane.value(position);
+        if (lane.fx != Lane::Mix) {
+            const auto& range = kFxRanges[lane.fx][lane.param];
+            mChannels[lane.channel].values[lane.fx][lane.param] = std::clamp(v, range.min, range.max);
+        } else if (lane.param == Lane::Volume) mGain[lane.channel] = std::clamp(v, 0.f, 2.f);
+        else mPan[lane.channel] = std::clamp(v, -1.f, 1.f);
+    }
+}
+
+// Runs a track's or bus's effects and adds it to wherever it is routed.
+void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noexcept {
+    auto& ch = mChannels[c];
+    const auto& p = mParams[c];
+    const bool track = c < kMaxTracks;
+    // Once voices and effect tails have died away, an idle channel costs nothing.
+    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) return;
+
+    const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
+    ch.fx.process(p.chain.load(kRelaxed), ch.values, mTransport.increment() * 60.0 * mSampleRate,
+                  validTrack(source) ? mKeys[source].data() : nullptr, ch.left.data(), ch.right.data(), frames);
+
+    const bool audible = !p.mute.load(kRelaxed) && (!track || !mAnySolo || p.solo.load(kRelaxed));
+    const float gain = audible ? mGain[c] : 0.f;
+    const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
+    float peak = 0.f, raw = 0.f;
+    for (int i = 0; i < frames; ++i) {
+        ch.gainL += (goalL - ch.gainL) * mGainSmooth;
+        ch.gainR += (goalR - ch.gainR) * mGainSmooth;
+        raw = std::max(raw, std::max(std::fabs(ch.left[i]), std::fabs(ch.right[i])));
+        ch.left[i] *= ch.gainL; ch.right[i] *= ch.gainR;
+        peak = std::max(peak, std::max(std::fabs(ch.left[i]), std::fabs(ch.right[i])));
+    }
+    raisePeak(mPeaks[c], peak);
+    const bool sounding = raw > 1e-5f || (track && std::any_of(mVoices[c].begin(), mVoices[c].end(), [](const Voice& v) { return v.active(); }));
+    ch.idleFrames = sounding ? 0 : ch.idleFrames + frames;
+
+    const int bus = track ? p.bus.load(kRelaxed) : -1;
+    if (bus >= 0) {
+        mixL = mChannels[kFirstBus + bus].left.data();
+        mixR = mChannels[kFirstBus + bus].right.data();
+        if (sounding) mChannels[kFirstBus + bus].idleFrames = 0;
+    }
+    for (int i = 0; i < frames; ++i) { mixL[i] += ch.left[i]; mixR[i] += ch.right[i]; }
+    if (!track) return;
+    for (int b = 0; b < kBuses; ++b) {
+        const float from = ch.send[b], to = p.sends[b].load(kRelaxed);
+        ch.send[b] = to;
+        if (from == 0.f && to == 0.f) continue;
+        auto& dest = mChannels[kFirstBus + b];
+        if (sounding) dest.idleFrames = 0;
+        for (int i = 0; i < frames; ++i) {  // ramp across the block, so moving a send cannot click
+            const float g = from + (to - from) * static_cast<float>(i + 1) / static_cast<float>(frames);
+            dest.left[i] += g * ch.left[i]; dest.right[i] += g * ch.right[i];
+        }
+    }
+}
+
+void EngineCore::renderBlock(float* out, int frames, int channels, const float* input) noexcept {
+    for (auto& c : mChannels) {
+        std::fill_n(c.left.begin(), frames, 0.f);
+        std::fill_n(c.right.begin(), frames, 0.f);
+    }
+    for (int pos = 0; pos < frames;) {
+        const int n = mTransport.playing() ? runDueEvents(frames - pos) : frames - pos;
+        for (int t = 0; t < kMaxTracks; ++t)
+            for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
+        renderPlayers(pos, n);
+        renderClick(pos, pos + n);
+        if (input && mRecording && mTransport.playing() && mTransport.framesUntil(mRecordFrom) <= 0.0) mRecorded.push(input + pos, static_cast<size_t>(n));
+        mTransport.advance(n);
+        pos += n;
+    }
+    const int monitor = mMonitor.load(kRelaxed);
+    if (input && validTrack(monitor)) {
+        auto& ch = mChannels[monitor];
+        ch.idleFrames = 0;
+        for (int i = 0; i < frames; ++i) { ch.left[i] += input[i]; ch.right[i] += input[i]; }
+    }
+
+    loadControls(mTransport.position());
+    uint32_t keyed = 0;
+    for (const auto& c : mChannels) keyed |= 1u << static_cast<int>(c.values[static_cast<size_t>(FxType::Compressor)][6]);
+    for (int t = 0; t < kMaxTracks; ++t)
+        if (keyed & (2u << t)) for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
+
+    auto& master = mChannels[kMasterChannel];
+    for (int c = 0; c < kMasterChannel; ++c) processChannel(c, frames, master.left.data(), master.right.data());
+    const int key = static_cast<int>(master.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
+    master.fx.process(mParams[kMasterChannel].chain.load(kRelaxed), master.values, mTransport.increment() * 60.0 * mSampleRate,
+                      validTrack(key) ? mKeys[key].data() : nullptr, master.left.data(), master.right.data(), frames);
+
+    float peakL = 0.f, peakR = 0.f;
+    for (int i = 0; i < frames; ++i) {
+        mMaster += (mGain[kMasterChannel] - mMaster) * mGainSmooth;
+        const float l = softClip(master.left[i] * mMaster + mClick[i]), r = softClip(master.right[i] * mMaster + mClick[i]);
+        peakL = std::max(peakL, std::fabs(l)); peakR = std::max(peakR, std::fabs(r));
+        if (channels == 1) out[i] = 0.5f * (l + r);
+        else {
+            out[i * channels] = l; out[i * channels + 1] = r;
+            for (int c = 2; c < channels; ++c) out[i * channels + c] = 0.f;
+        }
+    }
+    raisePeak(mPeaks[kMasterChannel], peakL);
+    raisePeak(mPeaks[kMasterChannel + 1], peakR);
+}
+
+}  // namespace riff

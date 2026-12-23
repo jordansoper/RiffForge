@@ -1,0 +1,907 @@
+// Host tests: cmake -S app/src/main/cpp/tests -B build-host && cmake --build build-host && ctest --test-dir build-host
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <thread>
+#include <vector>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
+#include "../core/EngineCore.h"
+#include "../core/Offline.h"
+#include "../core/Recorder.h"
+
+using namespace riff;
+
+static thread_local bool gForbidAlloc = false;
+static std::atomic<int> gAllocs{0};
+void* operator new(size_t n) {
+    if (gForbidAlloc) ++gAllocs;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new(size_t n, const std::nothrow_t&) noexcept { if (gForbidAlloc) ++gAllocs; return std::malloc(n ? n : 1); }
+void operator delete(void* p) noexcept { if (gForbidAlloc) ++gAllocs; std::free(p); }
+void operator delete(void* p, size_t) noexcept { operator delete(p); }
+
+static int gFailures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); ++gFailures; } } while (0)
+
+static std::vector<float> run(EngineCore& e, int frames, int burst = 96) {
+    std::vector<float> buf(static_cast<size_t>(frames) * 2);
+    gForbidAlloc = true;
+    for (int i = 0; i < frames; i += burst) e.render(&buf[i * 2], std::min(burst, frames - i), 2);
+    gForbidAlloc = false;
+    return buf;
+}
+static double rms(const std::vector<float>& b, size_t from, size_t to) {
+    double s = 0;
+    for (size_t i = from * 2; i < to * 2; ++i) s += double(b[i]) * b[i];
+    return std::sqrt(s / double((to - from) * 2));
+}
+static Event note(int track, int n, Articulation a = Articulation::Open, float v = 0.9f) {
+    return {Event::Type::NoteOn, uint8_t(track), uint8_t(n), a, v};
+}
+static bool sane(const std::vector<float>& b) {
+    for (float x : b) if (!std::isfinite(x) || std::fabs(x) > 1.f) return false;
+    return true;
+}
+static size_t firstSound(const std::vector<float>& b) {
+    for (size_t i = 0; i < b.size(); ++i) if (std::fabs(b[i]) > 1e-4f) return i / 2;
+    return SIZE_MAX;
+}
+static std::unique_ptr<EngineCore> engine(Instrument i = Instrument::Guitar) {
+    auto e = std::make_unique<EngineCore>();
+    e->setMetronome(false);
+    e->setInstrument(0, int(i));
+    run(*e, 4800);  // let gains settle
+    return e;
+}
+static uint64_t chain(std::initializer_list<FxType> fx) {
+    uint64_t c = 0; int s = 0;
+    for (auto f : fx) c |= uint64_t(int(f) + 1) << (8 * s++);
+    return c;
+}
+static uint64_t allFx() {
+    return chain({FxType::Gate, FxType::Compressor, FxType::Overdrive, FxType::Amp, FxType::Eq, FxType::Chorus, FxType::Delay, FxType::Reverb});
+}
+// Fundamental frequency by autocorrelation with parabolic interpolation.
+static double pitch(const std::vector<float>& b, double guess) {
+    const int from = 12000, len = 16000, lo = int(48000 / guess * 0.9), hi = int(48000 / guess * 1.1) + 2;
+    std::vector<double> r(size_t(hi + 1));
+    for (int lag = lo; lag <= hi; ++lag) for (int i = 0; i < len; ++i) r[lag] += double(b[(from + i) * 2]) * b[(from + i + lag) * 2];
+    int k = lo + 1;
+    for (int i = lo + 1; i < hi; ++i) if (r[i] > r[k]) k = i;
+    return 48000 / (k + 0.5 * (r[k - 1] - r[k + 1]) / (r[k - 1] - 2 * r[k] + r[k + 1]));
+}
+
+static void clickHasNoDrift() {
+    Transport t; t.setSampleRate(44100); t.setBpm(173.3); t.play(0);
+    const double perBeat = 60.0 * 44100 / 173.3;
+    int64_t frame = 0; int bad = 0;
+    for (int k = 0; k < 5000; ++k) {  // half an hour
+        const int n = int(t.framesUntil(k)); t.advance(n); frame += n;
+        if (std::fabs(double(frame) - perBeat * k) > 1.001) ++bad;
+    }
+    CHECK(bad == 0);
+}
+
+static void tempoChangeKeepsPosition() {
+    Transport t; t.setSampleRate(48000); t.setBpm(120); t.play(0);
+    t.advance(12000); t.setBpm(240);
+    CHECK(std::fabs(t.position() - 0.5) < 1e-9);
+    CHECK(t.framesUntil(1.0) == 6000);
+}
+
+static void sequencedNotesStartOnTheirExactFrame() {
+    for (int burst : {96, 257, 1000}) {
+        auto e = engine(Instrument::Drums);
+        e->setBpm(120); e->setSequence({{0.5, 0.6, 0, 36, Articulation::Open, 1.f}});
+        run(*e, 96); e->post({Event::Type::Play});
+        const auto at = firstSound(run(*e, 48000, burst));
+        CHECK(at >= 12000 && at <= 12004);  // a drum's first sample is near zero
+    }
+}
+
+static void loopRepeatsAndEditsApplyLive() {
+    auto e = engine(Instrument::Drums);
+    e->setBpm(120); e->setLoop(true, 0, 1);
+    e->setSequence({{0, 0.1, 0, 37, Articulation::Open, 1.f}});
+    e->post({Event::Type::Play});
+    auto b = run(*e, 24000 * 4);
+    for (size_t k = 0; k < 4; ++k) { CHECK(rms(b, k * 24000, k * 24000 + 500) > 0.02); CHECK(rms(b, k * 24000 + 20000, k * 24000 + 23900) < 1e-3); }
+    CHECK(e->position() <= 1.0 + 1e-6);
+    e->setSequence({});
+    run(*e, 24000);
+    CHECK(rms(run(*e, 24000), 0, 24000) < 1e-4);
+}
+
+static void sequencedNotesEndAndSurviveDeletion() {
+    auto e = engine(Instrument::Lead);  // sustains forever unless released
+    e->setBpm(120); e->setSequence({{0, 1, 0, 60, Articulation::Open, 1.f}});
+    e->post({Event::Type::Play});
+    CHECK(rms(run(*e, 12000), 6000, 12000) > 0.02);
+    e->setSequence({});  // deleting a sounding note must not leave it stuck
+    run(*e, 48000);
+    CHECK(rms(run(*e, 4800), 0, 4800) < 1e-4);
+}
+
+static void countInClicksButHoldsNotes() {
+    auto e = engine(Instrument::Drums);
+    e->setBpm(120); e->setSequence({{3, 3.1, 0, 49, Articulation::Open, 1.f}, {4, 4.1, 0, 38, Articulation::Open, 1.f}});
+    run(*e, 96);
+    Event play{Event::Type::Play}; play.position = 4; play.countIn = 4;
+    e->post(play);
+    auto b = run(*e, 24000 * 5);
+    for (size_t k = 0; k < 4; ++k) CHECK(rms(b, k * 24000, k * 24000 + 500) > 0.05);
+    CHECK(rms(b, 3 * 24000 + 8000, 4 * 24000 - 10) < 1e-4);  // the crash at beat 3 stayed silent
+    CHECK(rms(b, 4 * 24000, 4 * 24000 + 2000) > 0.05);
+}
+
+static void everyInstrumentSounds() {
+    for (int i = 0; i < int(Instrument::Sampler); ++i) {
+        auto e = engine(Instrument(i)); e->post(note(0, 38));
+        auto b = run(*e, 24000);
+        CHECK(rms(b, 0, 24000) > 0.01); CHECK(sane(b));
+    }
+}
+
+static void pitchedInstrumentsAreInTune() {
+    const auto check = [](Instrument i, int n) {
+        auto e = engine(i); e->post(note(0, n, Articulation::Open, 0.7f));
+        const double want = 440 * std::exp2((n - 69) / 12.0), cents = 1200 * std::log2(pitch(run(*e, 48000), want) / want);
+        if (std::fabs(cents) > 6) { std::printf("instrument %d note %d is %.1f cents off\n", int(i), n, cents); ++gFailures; }
+    };
+    for (int n : {28, 33, 36, 40, 52, 64, 76}) check(Instrument::Guitar, n);  // 8-string low E upwards
+    for (int n : {23, 28, 40, 52}) check(Instrument::Bass, n);
+    for (int n : {36, 48, 60, 72}) { check(Instrument::Piano, n); check(Instrument::ElectricPiano, n); }
+}
+
+static void articulationsDiffer() {
+    const auto level = [](Articulation a, size_t from, size_t to) {
+        auto e = engine(); e->post(note(0, 36, a));
+        return rms(run(*e, 48000), from, to);
+    };
+    CHECK(level(Articulation::PalmMute, 0, 2400) > 0.05);
+    CHECK(level(Articulation::PalmMute, 24000, 36000) < 0.1 * level(Articulation::Open, 24000, 36000));
+    CHECK(level(Articulation::Dead, 9600, 24000) < 0.1 * level(Articulation::PalmMute, 4800, 9600));
+    auto e = engine(); e->post(note(0, 40, Articulation::Harmonic));
+    const double want = 3 * 440 * std::exp2((40 - 69) / 12.0);
+    CHECK(std::fabs(pitch(run(*e, 48000), want) / want - 1) < 0.01);
+}
+
+static void noteOffAndPanicSilence() {
+    for (auto type : {Event::Type::NoteOff, Event::Type::AllNotesOff}) {
+        auto e = engine(); e->post(note(0, 40)); run(*e, 4800);
+        e->post({type, 0, 40}); run(*e, 24000);
+        CHECK(rms(run(*e, 4800), 0, 4800) < 1e-3);
+    }
+}
+
+static void muteSoloAndPan() {
+    auto e = engine();
+    e->setTrackMix(5, 0.7f, 0, false, true); run(*e, 9600);
+    e->post(note(0, 40));
+    CHECK(rms(run(*e, 4800), 0, 4800) < 1e-3);
+    e->setTrackMix(5, 0.7f, 0, false, false); run(*e, 4800);
+    CHECK(rms(run(*e, 4800), 0, 4800) > 0.01);
+    e->setTrackMix(0, 0.7f, 1.f, false, false); run(*e, 9600);
+    auto b = run(*e, 4800); double l = 0, r = 0;
+    for (size_t i = 0; i < 4800; ++i) { l += std::fabs(b[2 * i]); r += std::fabs(b[2 * i + 1]); }
+    CHECK(l < 0.01 * r);
+}
+
+static void effectsSurviveExtremes() {
+    for (int fx = 0; fx < kNumFx; ++fx) for (int extreme = 0; extreme < 2; ++extreme) {
+        auto e = engine(); e->setFxChain(0, uint64_t(fx + 1));
+        for (int p = 0; p < kFxParams; ++p) e->setFxParam(0, fx, p, extreme ? 1e9f : -1e9f);  // clamped
+        e->post(note(0, 36, Articulation::Open, 1.f));
+        CHECK(sane(run(*e, 24000)));
+    }
+}
+
+static void silenceStaysSilentThroughEveryEffect() {
+    auto e = engine(); e->setFxChain(0, allFx());
+    e->post(note(0, 40, Articulation::Dead, 0.f));  // wakes the track without exciting it
+    CHECK(rms(run(*e, 9600), 0, 9600) < 1e-5);
+}
+
+static void delayRepeatsInTimeAndTailsDie() {
+    auto e = engine(Instrument::Drums); e->setBpm(120);
+    e->setFxChain(0, chain({FxType::Delay}));
+    e->setFxParam(0, int(FxType::Delay), 0, 4);   // quarter notes = 24000 frames
+    e->setFxParam(0, int(FxType::Delay), 3, 100);
+    e->post(note(0, 37));
+    auto b = run(*e, 60000);
+    CHECK(rms(b, 24000, 25000) > 0.02); CHECK(rms(b, 20000, 23900) < 1e-3); CHECK(rms(b, 48000, 49000) > 0.005);
+    e->setFxChain(0, 0); run(*e, 4800); e->setFxChain(0, chain({FxType::Delay}));
+    CHECK(rms(run(*e, 48000), 0, 48000) < 1e-3);  // no stale echo after re-enabling
+}
+
+static void ampAliasingIsLow() {
+    FxRack rack; rack.prepare(48000);
+    std::array<FxValues, kNumFx> v{};
+    for (int f = 0; f < kNumFx; ++f) for (int p = 0; p < kFxParams; ++p) v[f][p] = kFxRanges[f][p].def;
+    v[int(FxType::Amp)][7] = 0;  // no cabinet, worst case
+    const int n = 48000; const double f0 = 3000 + 7;
+    std::vector<float> l(n), r(n);
+    for (int i = 0; i < n; ++i) l[i] = r[i] = 0.5f * float(std::sin(2 * M_PI * f0 * i / 48000));
+    for (int i = 0; i < n; i += 240) rack.process(uint64_t(int(FxType::Amp) + 1), v, 120, nullptr, &l[i], &r[i], 240);
+    double total = 0, harmonic = 0;  // project out the true harmonics; what remains is aliasing
+    std::vector<double> res(l.begin() + n / 2, l.end());
+    for (double x : res) total += x * x;
+    for (int h = 1; h * f0 < 24000; ++h) {
+        double c = 0, s = 0; const double w = 2 * M_PI * f0 * h / 48000;
+        for (size_t i = 0; i < res.size(); ++i) { c += res[i] * std::cos(w * double(i)); s += res[i] * std::sin(w * double(i)); }
+        harmonic += 2 * (c * c + s * s) / double(res.size());
+    }
+    const double db = 10 * std::log10(std::max(1e-12, (total - harmonic) / total));
+    std::printf("amp aliasing %.1f dB\n", db);
+    CHECK(db < -30);  // 1/n harmonics folding around 192 kHz limit this to about -36
+}
+
+static void denseLoadStaysBoundedWithoutAllocating() {
+    auto e = std::make_unique<EngineCore>();
+    std::vector<SeqNote> song;
+    for (int i = 0; i < 2000; ++i) song.push_back({i * 0.05, i * 0.05 + 0.3, uint8_t(i % 8), uint8_t(24 + i * 7 % 60), Articulation(i & 3), 1.f});
+    for (int t = 0; t < 8; ++t) { e->setInstrument(t, t % 7); e->setFxChain(t, allFx()); }
+    e->setSequence(song); e->setLoop(true, 0, 16); e->post({Event::Type::Play});
+    gAllocs = 0;
+    for (int i = 0; i < 60; ++i) {
+        CHECK(sane(run(*e, 4000, 333)));
+        e->setSequence(song);
+    }
+    CHECK(gAllocs == 0);
+}
+
+static void invalidInputIsIgnored() {
+    auto e = engine();
+    e->setTrackMix(99, 1, 0, false, false); e->setTrackMix(0, NAN, 0, false, false); e->setBpm(NAN); e->setTimeSignature(4, 3);
+    e->setInstrument(0, 77); e->setFxParam(0, 50, 0, 1); e->setFxChain(0, ~0ull); e->setLoop(true, 3, 3);
+    e->setSequence({{NAN, 1, 0, 60}, {0, 1, 99, 60}, {2, 1, 0, 60}});
+    e->post({Event::Type::NoteOn, 200, 40, Articulation::Open, 1.f}); e->post({Event::Type::Play});
+    CHECK(sane(run(*e, 960)));
+}
+
+static void prepareDropsStaleNotesButKeepsTransport() {
+    auto e = engine();
+    e->post(note(0, 40)); e->post({Event::Type::Play});
+    e->prepare(44100);
+    CHECK(rms(run(*e, 4800), 0, 4800) < 1e-6);
+    CHECK(e->playing());
+}
+
+static void queueIsOrderedAcrossThreads() {
+    static SpscQueue<int, 64> q;
+    constexpr int kN = 200000;
+    std::thread producer([] { for (int i = 0; i < kN;) if (q.push(i)) ++i; else std::this_thread::yield(); });
+    bool ok = true;
+    for (int i = 0, v; i < kN;) if (q.pop(v)) ok &= v == i++; else std::this_thread::yield();
+    producer.join();
+    CHECK(ok);
+    SpscQueue<int, 4> small;
+    for (int i = 0; i < 4; ++i) CHECK(small.push(i));
+    CHECK(!small.push(4));
+}
+
+static const std::string kA1 = CAPTURES "Example High Gain A1.nam", kA2 = CAPTURES "Example High Gain A2.nam";
+
+static std::filesystem::path writeWav(const char* name, const std::vector<float>& x, uint32_t rate) {
+    const auto path = std::filesystem::temp_directory_path() / (std::to_string(uintptr_t(&gFailures)) + name);
+    std::ofstream f(path, std::ios::binary);
+    const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+    const uint32_t bytes = uint32_t(x.size() * 4);
+    f << "RIFF"; u32(36 + bytes); f << "WAVEfmt "; u32(16); u32(3 | 1u << 16); u32(rate); u32(rate * 4); u32(4 | 32u << 16); f << "data"; u32(bytes);
+    f.write(reinterpret_cast<const char*>(x.data()), bytes);
+    return path;
+}
+
+static void capturesAreLoudnessMatchedAndDistort() {
+    double level[2];
+    for (int k = 0; k < 2; ++k) {
+        auto e = engine();
+        e->setNeural(0, NeuralUnit::Capture, NeuralUnit::loadCapture(k ? kA2 : kA1, 48000));
+        e->setFxChain(0, chain({FxType::Neural}));
+        e->post(note(0, 36)); e->post(note(0, 43)); e->post(note(0, 48));
+        const auto b = run(*e, 48000);
+        CHECK(sane(b));
+        level[k] = rms(b, 4800, 48000);
+        // Compression is what a cranked amp does: a second later the chord has barely decayed.
+        CHECK(rms(b, 40000, 48000) > 0.35 * rms(b, 4800, 12800));
+        double side = 0; for (size_t i = 9600; i < b.size(); i += 2) side = std::max(side, double(std::fabs(b[i] - b[i + 1])));
+        CHECK(side > 0.02);  // double tracking survives
+        e->setFxParam(0, int(FxType::Neural), 6, 0.f);
+        run(*e, 48000);  // the old right-channel filter state has to die away
+        const auto m = run(*e, 4800);
+        side = 0; for (size_t i = 0; i < m.size(); i += 2) side = std::max(side, double(std::fabs(m[i] - m[i + 1])));
+        CHECK(side < 1e-4);
+        std::printf("capture %d rms %.3f\n", k + 1, level[k]);
+    }
+    CHECK(level[0] > 0.04 && level[0] < 0.6 && level[1] > 0.04 && level[1] < 0.6);
+}
+
+static void capturesSleepOnSilenceAndUnload() {
+    auto e = engine();
+    e->setNeural(0, NeuralUnit::Capture, NeuralUnit::loadCapture(kA1, 48000));
+    e->setFxChain(0, chain({FxType::Neural}));
+    e->post(note(0, 40)); run(*e, 9600);
+    e->post({Event::Type::AllNotesOff});
+    CHECK(rms(run(*e, 48000), 47000, 48000) == 0.0);
+    e->post(note(0, 40));
+    CHECK(rms(run(*e, 9600), 4800, 9600) > 0.03);
+    e->setNeural(0, NeuralUnit::Capture, std::make_unique<NeuralUnit>());
+    CHECK(sane(run(*e, 4800)));
+}
+
+static void impulsesKeepTheirGainAcrossSampleRates() {
+    double level[2];
+    for (int k = 0; k < 2; ++k) {
+        const double rate = k ? 48000 : 44100;
+        std::vector<float> ir(size_t(rate * 0.1));
+        for (size_t i = 0; i < ir.size(); ++i) ir[i] = float(0.3 * std::exp(-double(i) / rate * 400) * std::sin(6.2831853 * 900 * double(i) / rate));
+        const auto path = writeWav(k ? "a.wav" : "b.wav", ir, uint32_t(rate));
+        auto e = engine();
+        e->setNeural(0, NeuralUnit::Impulse, NeuralUnit::loadImpulse(path, 48000));
+        std::filesystem::remove(path);
+        e->setFxParam(0, int(FxType::Neural), 7, 2.f);
+        e->setFxChain(0, chain({FxType::Neural}));
+        e->post(note(0, 48));
+        level[k] = rms(run(*e, 24000), 2400, 24000);
+    }
+    CHECK(level[1] > 1e-3); CHECK(std::fabs(level[0] / level[1] - 1) < 0.03);
+    std::printf("impulse rms %.4f / %.4f\n", level[0], level[1]);
+}
+
+static void unusableFilesAreRefused() {
+    const auto refused = [](auto&& f) { try { f(); return false; } catch (const std::exception&) { return true; } };
+    const auto path = std::filesystem::temp_directory_path() / (std::to_string(uintptr_t(&gFailures)) + "bad.nam");
+    for (const char* text : {"", "not json", "{}", R"({"version":"0.5.0","architecture":"Nope","config":{},"weights":[]})", R"({"version":"99.0.0","architecture":"LSTM","config":{},"weights":[]})"}) {
+        std::ofstream(path) << text;
+        CHECK(refused([&] { NeuralUnit::loadCapture(path, 48000); }));
+    }
+    CHECK(refused([&] { NeuralUnit::loadImpulse(path, 48000); }));
+    std::filesystem::remove(path);
+    CHECK(refused([&] { NeuralUnit::loadCapture("/no/such/file.nam", 48000); }));
+    const auto silent = writeWav("silent.wav", std::vector<float>(100), 48000);
+    CHECK(refused([&] { NeuralUnit::loadImpulse(silent, 48000); }));
+    std::filesystem::remove(silent);
+}
+
+static void controlThreadRacesRender() {  // meaningful under ThreadSanitizer
+    auto e = std::make_unique<EngineCore>();
+    const auto ir = writeWav("race.wav", {1.f, 0.5f, 0.25f}, 48000);
+    std::atomic<bool> done{false};
+    std::thread ui([&] {
+        for (int i = 0; i < 3000; ++i) {
+            const int t = i & 3;
+            e->post(note(t, 30 + i % 40)); e->setBpm(60 + i % 200); e->setTrackMix(t, 0.5f, 0.1f, i & 4, false);
+            e->setTimeSignature(5 + i % 3, 8); e->takePeak(t); (void)e->position(); e->setInstrument(t, i % 7);
+            e->setFxChain(t, i & 8 ? allFx() : 0); e->setFxParam(t, i % kNumFx, i % kFxParams, float(i % 10));
+            e->setSequence({{0, 1, 0, 60, Articulation::Open, 1.f}, {i % 5 * 0.1, 2, 1, 40, Articulation::Open, 1.f}});
+            e->setLoop(i & 1, 0, 1);
+            if (i % 10 == 0) {
+                e->setNeural(t, NeuralUnit::Impulse, i % 20 ? NeuralUnit::loadImpulse(ir, 48000) : std::make_unique<NeuralUnit>());
+                e->setFxParam(t, int(FxType::Neural), 7, 2.f); e->setFxChain(t, chain({FxType::Neural}));
+            }
+            if (i % 50 == 0) e->post({i % 100 ? Event::Type::Stop : Event::Type::Play});
+            std::this_thread::yield();
+        }
+        done = true;
+    });
+    bool ok = true;
+    while (!done) ok &= sane(run(*e, 240));
+    ui.join();
+    std::filesystem::remove(ir);
+    CHECK(ok);
+}
+
+// --- Guitar techniques -------------------------------------------------------------------
+
+static Technique curve(std::initializer_list<std::pair<float, float>> points, uint8_t string = 0) {
+    Technique t; t.string = string;
+    for (auto [at, semis] : points) { t.time[t.points] = at; t.pitch[t.points++] = semis; }
+    return t;
+}
+// Frequency around `at` seconds from the left channel, searched within a tone of `guess`.
+static double pitchAt(const std::vector<float>& b, double at, double guess) {
+    const size_t from = size_t(at * 48000); const int len = 6000;
+    const int lo = int(48000 / guess * 0.88), hi = int(48000 / guess * 1.13) + 2;
+    std::vector<double> r(size_t(hi + 1));
+    for (int lag = lo; lag <= hi; ++lag) {
+        double x = 0, a = 0, c = 0;
+        for (int i = 0; i < len; ++i) { const double p = b[(from + i) * 2], q = b[(from + i + lag) * 2]; x += p * q; a += p * p; c += q * q; }
+        r[lag] = x / std::sqrt(a * c + 1e-20);
+    }
+    int k = lo + 1;
+    for (int i = lo + 1; i < hi; ++i) if (r[i] > r[k]) k = i;
+    const double d = (r[k - 1] - r[k + 1]) / (2 * (r[k - 1] - 2 * r[k] + r[k + 1]));
+    return 48000.0 / (k + d);
+}
+static double cents(double hz, double midi) { return 1200 * std::log2(hz / (440 * std::exp2((midi - 69) / 12))); }
+static double hzOf(double midi) { return 440 * std::exp2((midi - 69) / 12); }
+static float biggestStep(const std::vector<float>& b, size_t from, size_t to) {
+    float m = 0; for (size_t i = from + 1; i < to; ++i) m = std::max(m, std::fabs(b[i * 2] - b[i * 2 - 2])); return m;
+}
+
+static void bendsAndDivesLandInTune() {
+    for (int base : {40, 52, 64}) {
+        auto e = engine();
+        Event n = note(0, base); n.technique = curve({{0.f, 0.f}, {0.2f, 2.f}, {0.7f, 2.f}, {0.9f, 0.f}});
+        e->post(n);
+        auto b = run(*e, 72000);
+        CHECK(sane(b));
+        CHECK(std::fabs(cents(pitchAt(b, 0.40, hzOf(base + 2)), base + 2)) < 6);
+        CHECK(std::fabs(cents(pitchAt(b, 1.10, hzOf(base)), base)) < 6);
+        CHECK(biggestStep(b, 9600, 60000) < 0.35f);  // no clicks while moving
+    }
+    auto e = engine(Instrument::Bass);
+    Event dive = note(0, 24); dive.technique = curve({{0.f, 0.f}, {0.6f, -12.f}});  // 32 Hz down to 16 Hz: needs more line than there is
+    e->post(dive);
+    CHECK(sane(run(*e, 96000)));
+}
+
+static void vibratoSwingsAboveTheNote() {
+    auto e = engine();
+    Event n = note(0, 57); n.technique.vibratoDepth = 0.8f; n.technique.vibratoHz = 1.f;  // slow, so each extreme can be measured
+    e->post(n);
+    auto b = run(*e, 110000);
+    CHECK(std::fabs(cents(pitchAt(b, 0.44, hzOf(57.8)), 57.8)) < 12);
+    CHECK(std::fabs(cents(pitchAt(b, 0.94, hzOf(57)), 57)) < 12);
+}
+
+static void legatoContinuesTheString() {
+    for (auto art : {Articulation::Legato, Articulation::Slide, Articulation::Tap}) {
+        auto e = engine();
+        Event a = note(0, 45), c = note(0, 48, art);
+        a.technique.string = c.technique.string = 1;
+        e->post(a); run(*e, 24000);
+        e->post({Event::Type::NoteOff, 0, 45}); e->post(c);  // as the sequencer orders them
+        auto b = run(*e, 48000);
+        CHECK(std::fabs(cents(pitchAt(b, 0.3, hzOf(48)), 48)) < 6);
+        CHECK(rms(b, 24000, 40000) > 0.02);
+        CHECK(biggestStep(b, 0, 2000) < 0.45f);
+        e->post({Event::Type::NoteOff, 0, 48});  // the slurred note answers to its new pitch
+        run(*e, 48000);
+        CHECK(rms(run(*e, 4800), 0, 4800) < 1e-4);
+        e->post(c);  // with nothing ringing it still sounds
+        CHECK(rms(run(*e, 9600), 0, 9600) > 0.01);
+    }
+    // Pull-offs are softer than picking the same note.
+    const auto level = [](Articulation art) {
+        auto e = engine(); Event a = note(0, 48), c = note(0, 45, art);
+        a.technique.string = c.technique.string = 1;
+        e->post(a); run(*e, 24000); e->post(c);
+        const auto b = run(*e, 2400); return biggestStep(b, 0, 2400);
+    };
+    CHECK(level(Articulation::Legato) < 0.8f * level(Articulation::Open));
+}
+
+static void oneNotePerString() {
+    const auto together = [](uint8_t second) {
+        auto e = engine(); Event a = note(0, 45), c = note(0, 48, Articulation::PalmMute);
+        a.technique.string = 1; c.technique.string = second;
+        e->post(a); run(*e, 4800); e->post(c); run(*e, 48000);
+        return rms(run(*e, 4800), 0, 4800);
+    };
+    CHECK(together(1) < 0.1 * together(2));  // the mute has died; only another string still rings
+}
+
+static void pinchSquealsMuteDeepensStrokesDiffer() {
+    const auto play = [](Articulation art, float depth, uint8_t stroke) {
+        auto e = engine(); Event n = note(0, 45, art); n.technique.muteDepth = depth; n.technique.stroke = stroke;
+        e->post(n); return run(*e, 24000);
+    };
+    const auto partial = [](const std::vector<float>& b, double hz) {  // Hann-windowed DFT at one frequency
+        double re = 0, im = 0;
+        for (int i = 0; i < 19200; ++i) {
+            const double w = 0.5 - 0.5 * std::cos(6.283185307 * i / 19200), ph = 6.283185307 * hz * i / 48000;
+            re += b[size_t(2400 + i) * 2] * w * std::cos(ph); im += b[size_t(2400 + i) * 2] * w * std::sin(ph);
+        }
+        return std::sqrt(re * re + im * im);
+    };
+    const auto squeal = play(Articulation::Pinch, 0.5f, 0), plain = play(Articulation::Open, 0.5f, 0);
+    CHECK(partial(squeal, 8 * hzOf(45)) > 3 * partial(squeal, hzOf(45)));   // squeals over the note,
+    CHECK(partial(squeal, 8 * hzOf(45)) < 20 * partial(squeal, hzOf(45)));  // without losing it
+    CHECK(partial(plain, 8 * hzOf(45)) < 0.5 * partial(plain, hzOf(45)));
+    const auto light = play(Articulation::PalmMute, 0.f, 0), mid = play(Articulation::PalmMute, 0.5f, 0), tight = play(Articulation::PalmMute, 1.f, 0);
+    CHECK(rms(light, 7200, 14400) > 1.5 * rms(mid, 7200, 14400) && rms(mid, 7200, 14400) > 1.5 * rms(tight, 7200, 14400));
+    const double down = rms(play(Articulation::Open, 0.5f, Technique::Down), 0, 9600), up = rms(play(Articulation::Open, 0.5f, Technique::Up), 0, 9600);
+    CHECK(up < down && up > 0.5 * down);
+    auto e = engine(); Event s = note(0, 40, Articulation::Scrape); s.technique = curve({{0.f, 0.f}, {0.8f, -24.f}});
+    e->post(s); auto b = run(*e, 38400);
+    CHECK(sane(b) && rms(b, 4800, 33600) > 0.01);
+    e->post({Event::Type::NoteOff, 0, 40}); run(*e, 24000);
+    CHECK(rms(run(*e, 4800), 0, 4800) < 1e-4);
+}
+
+static void sequencedSlideIsContinuous() {
+    auto e = engine();
+    SeqNote a{0.0, 1.0, 0, 45, Articulation::Open, 0.9f, curve({{0.f, 0.f}, {0.4f, 0.f}, {0.5f, 5.f}}, 1)};
+    SeqNote c{1.0, 3.0, 0, 50, Articulation::Slide, 0.9f, curve({}, 1)};
+    e->setSequence({a, c});
+    e->post({Event::Type::Play});
+    auto b = run(*e, 72000);
+    CHECK(std::fabs(cents(pitchAt(b, 0.2, hzOf(45)), 45)) < 6);
+    CHECK(std::fabs(cents(pitchAt(b, 0.52, hzOf(50)), 50)) < 10);  // there at once: no second glide
+    CHECK(std::fabs(cents(pitchAt(b, 1.0, hzOf(50)), 50)) < 6);
+    CHECK(biggestStep(b, 23000, 26000) < 0.35f);
+}
+
+static void malformedTechniquesAreRefused() {
+    Technique t;
+    const float ok[] = {0.2f, 2.f, 3.f, 0.5f, 5.f, 2.f, 0.f, 0.f, 0.1f, 2.f};
+    CHECK(Technique::decode(ok, 10, t) == 10 && t.string == 3 && t.points == 2 && t.pitch[1] == 2.f);
+    CHECK(Technique::decode(ok, 9, t) == 0 && Technique::decode(ok, 5, t) == 0);
+    float many[] = {0, 0, 0, 0, 0, 13.f}; CHECK(Technique::decode(many, 6, t) == 0);
+    float back[] = {0, 0, 0, 0, 0, 2.f, 0.5f, 0.f, 0.1f, 0.f}; CHECK(Technique::decode(back, 10, t) == 0);
+    float nan[] = {0, 0, NAN, 0, 0, 0}; CHECK(Technique::decode(nan, 6, t) == 0);
+}
+
+// --- Song map, samples, mixer, input, export ---------------------------------------------------
+
+static std::shared_ptr<const Sample> sine(double hz, double seconds, float level = 0.5f, double rate = 48000) {
+    auto s = std::make_shared<Sample>();
+    s->rate = rate;
+    for (int i = 0; i < int(seconds * rate); ++i) s->left.push_back(level * float(std::sin(2 * M_PI * hz * i / rate)));
+    return s;
+}
+static double level(const std::vector<float>& b, double from, double to) { return rms(b, size_t(from * 48000), size_t(to * 48000)); }
+static std::unique_ptr<EngineCore> audioEngine() { auto e = engine(Instrument::Audio); e->setTrackMix(0, 1, 0, false, false); run(*e, 4800); return e; }
+
+static void tempoAndMeterFollowTheMap() {
+    auto e = engine();
+    e->setBpm(120);
+    e->setMetronome(true);
+    Arrangement a;
+    a.tempos = {{4, 60}, {6, 240}};  // 2 s, then 2 s, then fast
+    a.meters = {{4, 3, 8}};
+    a.notes = {{6, 6.5, 0, 40, Articulation::Open, 0.9f}};
+    CHECK(std::fabs(a.seconds(0, 8, 120) - 4.5) < 1e-9);
+    CHECK(std::fabs(a.seconds(5, 7, 120) - 1.25) < 1e-9);
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    run(*e, 48000 * 3);
+    CHECK(std::fabs(e->position() - 5) < 1e-6);
+    run(*e, 48000 + 24000);
+    CHECK(std::fabs(e->position() - 8) < 1e-6);
+
+    // Clicks: quarters to beat 4, then eighths at half the tempo, so both land every half second.
+    e->setMetronome(true);
+    e->setSequence({});
+    a.notes.clear();
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const auto b = run(*e, 48000 * 4 - 100);
+    std::vector<int> at;
+    double last = -1e9;
+    for (int i = 0; i < int(b.size() / 2); ++i) { if (std::fabs(b[i * 2]) > 0.1f && i - last > 9000) at.push_back(i); if (std::fabs(b[i * 2]) > 0.01f) last = i; }
+    CHECK(at.size() == 8);
+    for (size_t i = 0; i < at.size(); ++i) CHECK(std::abs(at[i] - int(i) * 24000) <= 1);
+    // Bar lines of 3/8 from beat 4: the first, then every third click, is the loud one.
+    const auto loud = [&](int i) { return level(b, at[i] / 48000.0, at[i] / 48000.0 + 0.01); };
+    CHECK(loud(4) > loud(5) * 1.3 && loud(7) > loud(6) * 1.3 && loud(4) > loud(6) * 1.3);
+
+    // Jumping lands on the tempo in force there.
+    Event seek{Event::Type::Play}; seek.position = 6.5; e->post(seek);
+    run(*e, 12000);
+    CHECK(std::fabs(e->position() - 7.5) < 1e-6);
+}
+
+static void loopsCrossTempoChanges() {
+    auto e = engine();
+    e->setBpm(120);
+    Arrangement a; a.tempos = {{2, 240}};
+    e->setArrangement(a);
+    e->setLoop(true, 0, 4);  // 1 s + 0.5 s
+    e->post({Event::Type::Play});
+    for (int i = 1; i <= 6; ++i) { run(*e, 72000); CHECK(std::fabs(std::remainder(e->position(), 4.0)) < 1e-4); }
+}
+
+static void clipsPlayInPlaceAndSurviveEdits() {
+    auto e = audioEngine();
+    e->setBpm(120);
+    Arrangement a;
+    auto tone = sine(1000, 3);
+    a.clips = {{1, 3, 7, 0, 0.0, 1.f, tone}};  // 0.5 s to 1.5 s
+    a.tempos = {{2, 60}};                      // so really to 2.0 s
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    auto b = run(*e, 48000);
+    CHECK(level(b, 0, 0.499) < 1e-6);
+    CHECK(std::fabs(level(b, 0.55, 0.95) - 0.5 / std::sqrt(2)) < 0.01);
+    // An edit elsewhere must not disturb it: the wave carries on exactly.
+    a.notes = {{100, 101, 0, 40}};
+    e->setArrangement(a);
+    b = run(*e, 48000 + 4800);
+    float worst = 0;
+    for (int i = 0; i < 47000; ++i) worst = std::max(worst, std::fabs(b[i * 2] - 0.5f * float(std::sin(2 * M_PI * 1000 * (24000 + i) / 48000.0))));
+    CHECK(worst < 0.001f);
+    CHECK(level(b, 1.02, 1.09) < 1e-6);
+    CHECK(biggestStep(b, 0, 52000) < 0.08f);  // ends without a click
+
+    // Starting inside the clip picks up at the right sample, tempo change included.
+    Event play{Event::Type::Play}; play.position = 2.5; e->post(play);
+    b = run(*e, 9600);
+    worst = 0;
+    for (int i = 480; i < 9600; ++i) worst = std::max(worst, std::fabs(b[i * 2] - 0.5f * float(std::sin(2 * M_PI * 1000 * (48000 + i) / 48000.0))));
+    CHECK(worst < 0.001f);
+    e->setSequence({});  // deleting a sounding clip frees its audio
+    a = {}; tone.reset();
+    CHECK(sane(run(*e, 4800)));
+}
+
+static void loopedAndOffsetClips() {
+    auto e = audioEngine();
+    e->setBpm(120);
+    Arrangement a; a.clips = {{0, 8, 1, 0, 0.25, 0.5f, sine(500, 5, 0.5f, 24000)}};
+    e->setArrangement(a);
+    e->setLoop(true, 1, 2);
+    e->post({Event::Type::Play});
+    const auto b = run(*e, 48000 * 3);
+    CHECK(std::fabs(level(b, 0.1, 2.9) - 0.25 / std::sqrt(2)) < 0.01);
+    CHECK(biggestStep(b, 100, 140000) < 0.06f);
+}
+
+static void samplesPlayFromNotes() {
+    auto e = engine(Instrument::Sampler);
+    Arrangement a; a.zones = {{0, 60, sine(440, 2)}, {0, 84, sine(100, 2)}};
+    e->setArrangement(a);
+    e->post(note(0, 67));
+    auto b = run(*e, 48000);
+    CHECK(std::fabs(pitch(b, 660) - 440 * std::exp2(7 / 12.0)) < 1.0);
+    e->post({Event::Type::NoteOff, 0, 67});
+    b = run(*e, 9600);
+    CHECK(level(b, 0.1, 0.2) < 1e-5);
+
+    e->setInstrument(0, int(Instrument::Drums));  // one drum replaced, the rest as before
+    a.zones = {{0, 38, sine(440, 0.5)}};
+    e->setArrangement(a);
+    e->post(note(0, 38));
+    e->post({Event::Type::NoteOff, 0, 38});
+    b = run(*e, 48000);
+    CHECK(level(b, 0.2, 0.4) > 0.05);  // one-shot: ignores the note-off
+    CHECK(level(b, 0.55, 0.9) < 1e-5);
+    e->post(note(0, 36));
+    CHECK(level(run(*e, 9600), 0, 0.1) > 0.01);
+}
+
+static void automationTakesOver() {
+    auto e = audioEngine();
+    e->setBpm(60);
+    Arrangement a;
+    a.clips = {{0, 4, 1, 0, 0, 1.f, sine(1000, 5)}};
+    a.lanes = {{0, Lane::Mix, Lane::Volume, {{1, 0.f}, {3, 1.f}}}, {0, Lane::Mix, Lane::Pan, {{0, -1.f}}}};
+    CHECK(a.lanes[0].value(0) == 0.f && a.lanes[0].value(2) == 0.5f && a.lanes[0].value(9) == 1.f);
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const auto b = run(*e, 48000 * 4);
+    CHECK(level(b, 0.2, 0.9) < 1e-4);
+    const auto left = [&](double t) { double s = 0; for (int i = int(t * 48000); i < int(t * 48000) + 480; ++i) s += double(b[i * 2]) * b[i * 2]; return std::sqrt(s / 480); };
+    CHECK(std::fabs(left(2) - 0.177) < 0.01 && std::fabs(left(3.5) - 0.354) < 0.01);
+    double right = 0; for (size_t i = 1; i < b.size(); i += 2) right = std::max(right, double(std::fabs(b[i])));
+    CHECK(right < 1e-4);
+
+    // The master volume and an effect knob.
+    a.lanes = {{kMasterChannel, Lane::Mix, Lane::Volume, {{0, 0.5f}}}, {0, int(FxType::Overdrive), 2, {{0, -24.f}, {4, -24.f}}}};
+    e->setFxChain(0, chain({FxType::Overdrive}));
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const double quiet = level(run(*e, 48000), 0.5, 1);
+    a.lanes.clear();
+    e->setArrangement(a);
+    CHECK(quiet < level(run(*e, 48000), 0.5, 1) * 0.1);
+}
+
+static void busesSendsAndMasterEffects() {
+    auto e = audioEngine();
+    Arrangement a; a.clips = {{0, 40, 1, 0, 0, 1.f, sine(1000, 10, 0.2f)}};
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const double plain = level(run(*e, 24000), 0.2, 0.5);
+    e->setTrackMix(kFirstBus + 1, 0.5f, 0, false, false);
+    e->setRouting(0, 1, {});
+    CHECK(std::fabs(level(run(*e, 24000), 0.2, 0.5) / plain - 0.5) < 0.01);
+    e->takePeak(kFirstBus + 1); run(*e, 4800);
+    CHECK(std::fabs(e->takePeak(kFirstBus + 1) - 0.1f) < 0.005f);
+    e->setTrackMix(kFirstBus, 1, 0, false, false);
+    e->setRouting(0, -1, {0.5f, 0, 0, 0});
+    CHECK(std::fabs(level(run(*e, 24000), 0.2, 0.5) / plain - 1.5) < 0.02);
+    e->setTrackMix(0, 1, 0, false, true);  // soloing a track keeps its buses
+    CHECK(std::fabs(level(run(*e, 24000), 0.2, 0.5) / plain - 1.5) < 0.02);
+    e->setRouting(0, -1, {});
+    e->setFxChain(kMasterChannel, chain({FxType::Eq}));
+    e->setFxParam(kMasterChannel, int(FxType::Eq), 5, -18);
+    e->setFxParam(kMasterChannel, int(FxType::Eq), 4, 1000);
+    CHECK(level(run(*e, 24000), 0.2, 0.5) < plain * 0.3);
+
+    // A reverb on a bus rings on after the track stops.
+    e->setFxChain(kMasterChannel, 0);
+    e->setFxChain(kFirstBus, chain({FxType::Reverb}));
+    e->setRouting(0, -1, {1.f, 0, 0, 0});
+    run(*e, 48000);
+    e->post({Event::Type::Stop});
+    CHECK(level(run(*e, 24000), 0.1, 0.3) > 1e-4);
+}
+
+static void sidechainDucks() {
+    auto e = audioEngine();
+    e->setInstrument(1, int(Instrument::Audio));
+    e->setTrackMix(1, 0, 0, false, false);  // the key works even with its fader down
+    Arrangement a;
+    a.clips = {{0, 8, 1, 0, 0, 1.f, sine(1000, 5, 0.2f)}, {2, 4, 2, 1, 0, 1.f, sine(60, 5, 0.9f)}};
+    e->setBpm(120);
+    e->setFxChain(0, chain({FxType::Compressor}));
+    const int comp = int(FxType::Compressor);
+    e->setFxParam(0, comp, 0, -30); e->setFxParam(0, comp, 1, 20); e->setFxParam(0, comp, 2, 1); e->setFxParam(0, comp, 4, 0);
+    e->setFxParam(0, comp, 6, 2);  // listen to track 1 (counted from 0)
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const auto b = run(*e, 48000 * 3);
+    CHECK(std::fabs(level(b, 0.3, 0.9) - 0.2 / std::sqrt(2)) < 0.01);
+    CHECK(level(b, 1.2, 1.9) < 0.03);
+    CHECK(level(b, 2.7, 3.0) > 0.12);
+}
+
+static void inputIsMonitoredAndRecorded() {
+    auto e = audioEngine();
+    const auto path = std::filesystem::temp_directory_path() / "riff-take.wav";
+    // The input is a ramp of frame numbers, so what is recorded says exactly when it was heard.
+    int64_t clock = 0;
+    const auto play = [&](int frames) {
+        std::vector<float> in(96), out(192);
+        double sum = 0;
+        for (int i = 0; i < frames; i += 96) {
+            for (auto& x : in) x = float(clock++) / 1e6f;
+            gForbidAlloc = true; e->render(out.data(), 96, 2, in.data()); gForbidAlloc = false;
+            for (float x : out) sum += std::fabs(x);
+        }
+        return sum;
+    };
+    CHECK(play(960) == 0);  // not monitored: silent
+    e->setMonitor(0);
+    CHECK(play(960) > 0);
+    e->setMonitor(-1);
+    play(48000 * 4);
+    Recorder r(*e);
+    r.start(path, 48000);
+    e->setBpm(120);
+    e->setLoop(true, 0, 1);  // a take ignores the cycle
+    Event go{Event::Type::Play}; go.position = 0.3; go.countIn = 2; go.record = true;
+    e->post(go);
+    const int64_t begun = clock;
+    play(48000);
+    CHECK(e->recording());
+    play(48000);
+    e->post({Event::Type::Stop});
+    play(96);
+    CHECK(!e->recording());
+    const int64_t frames = r.finish();
+    CHECK(frames == 48000);
+    const auto s = Sample::load(path);
+    CHECK(s->frames() == frames && s->right.empty() && s->rate == 48000);
+    bool exact = true;
+    for (int64_t i = 0; i < frames; ++i) exact &= s->left[size_t(i)] == float(begun + 48000 + i) / 1e6f;
+    CHECK(exact);
+    std::filesystem::remove(path);
+    CHECK(r.finish() == 0);
+}
+
+static void wavFilesRoundTrip() {
+    const auto path = std::filesystem::temp_directory_path() / "riff-wav.wav";
+    std::vector<float> x;
+    for (int i = 0; i < 20000; ++i) x.push_back(std::sin(float(i) * 0.05f) * (i % 2 ? 0.9f : -0.4f));
+    for (auto [format, error] : {std::pair{WavWriter::Pcm16, 6e-5f}, {WavWriter::Pcm24, 3e-7f}, {WavWriter::Float32, 0.f}}) {
+        { WavWriter w(path, 2, 44100, format); w.write(x.data(), 4000); w.write(x.data() + 8000, 6000); w.finish(); }
+        const auto s = Sample::load(path);
+        CHECK(s->frames() == 10000 && s->rate == 44100);
+        float worst = 0;
+        for (size_t i = 0; i < 10000; ++i) worst = std::max({worst, std::fabs(s->left[i] - x[i * 2]), std::fabs(s->right[i] - x[i * 2 + 1])});
+        CHECK(worst <= error);
+    }
+    const auto refused = [&] { try { Sample::load(path); return false; } catch (const std::exception&) { return true; } };
+    std::ofstream(path, std::ios::binary) << "RIFF1234WAVEfmt "; CHECK(refused());
+    std::ofstream(path, std::ios::binary) << "hello"; CHECK(refused());
+    std::filesystem::remove(path); CHECK(refused());
+}
+
+static void songsDecodeAndRefuseNonsense() {
+    const auto s = sine(100, 0.1);
+    const auto find = [&](int f) { return f == 0 ? s : nullptr; };
+    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 4, 12, 2, 0, 1, 9, 1, 3, 36, 0, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
+    Arrangement a;
+    CHECK(a.decodeSong(ok.data(), ok.size(), find));
+    a.tidy();
+    CHECK(a.tempos.size() == 1 && a.meters.size() == 1 && a.clips.size() == 1 && a.clips[0].id == 11 && a.zones.size() == 1 && a.lanes.size() == 1 && a.lanes[0].points.size() == 2);
+    for (size_t n = 0; n < ok.size(); ++n) { std::vector<double> part(ok.begin(), ok.begin() + long(n)); Arrangement x; CHECK(!x.decodeSong(part.data(), n, find)); }
+    uint32_t seed = 1;
+    auto e = engine();
+    for (int k = 0; k < 400; ++k) {
+        auto bad = ok;
+        for (int j = 0; j < 3; ++j) {
+            seed = seed * 1664525u + 1013904223u;
+            static constexpr double kOdd[] = {-1, 1e18, NAN, 255, 0.5, -1e9, INFINITY, 21};
+            bad[(seed >> 8) % bad.size()] = kOdd[(seed >> 20) % 8];
+        }
+        Arrangement x; x.decodeSong(bad.data(), bad.size(), find);
+        e->setArrangement(x);
+        e->post({Event::Type::Play});
+        CHECK(sane(run(*e, 192)));
+    }
+}
+
+static void exportMatchesPlayback() {
+    const auto path = std::filesystem::temp_directory_path() / "riff-export.wav";
+    const auto song = [](EngineCore& e) {
+        e.setInstrument(0, int(Instrument::Piano));
+        e.setBpm(120);
+        e.setSequence({{0, 1, 0, 60, Articulation::Open, 0.9f}, {1, 2, 0, 64, Articulation::Open, 0.9f}});
+    };
+    auto o = std::make_unique<Offline>();
+    song(o->core);
+    o->render(path, 0, 1.0, false, WavWriter::Float32);
+    const auto fixed = Sample::load(path);
+    CHECK(fixed->frames() == 48000 && o->progress == 1.f);
+    auto e = std::make_unique<EngineCore>();
+    song(*e); e->setMetronome(false); run(*e, 4864);
+    e->post({Event::Type::Play});
+    const auto live = run(*e, 48000);
+    float worst = 0;
+    for (size_t i = 0; i < 48000; ++i) worst = std::max(worst, std::fabs(live[i * 2] - fixed->left[i]));
+    CHECK(worst < 1e-4f);
+
+    auto t = std::make_unique<Offline>();
+    song(t->core);
+    t->render(path, 0, 1.0, true, WavWriter::Pcm24);
+    const auto tail = Sample::load(path);
+    CHECK(tail->frames() > 48000 + 24000 && tail->frames() <= 48000 * 16);
+    CHECK(std::fabs(tail->left.back()) < 1e-3f);
+    auto x = std::make_unique<Offline>();
+    x->cancelled = true;
+    bool stopped = false;
+    try { x->render(path, 0, 1, false, WavWriter::Pcm16); } catch (const std::exception&) { stopped = true; }
+    CHECK(stopped);
+    std::filesystem::remove(path);
+}
+
+int main() {
+    tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
+    samplesPlayFromNotes(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
+    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    clickHasNoDrift();
+    tempoChangeKeepsPosition();
+    sequencedNotesStartOnTheirExactFrame();
+    loopRepeatsAndEditsApplyLive();
+    sequencedNotesEndAndSurviveDeletion();
+    countInClicksButHoldsNotes();
+    everyInstrumentSounds();
+    pitchedInstrumentsAreInTune();
+    articulationsDiffer();
+    noteOffAndPanicSilence();
+    muteSoloAndPan();
+    effectsSurviveExtremes();
+    silenceStaysSilentThroughEveryEffect();
+    delayRepeatsInTimeAndTailsDie();
+    ampAliasingIsLow();
+    denseLoadStaysBoundedWithoutAllocating();
+    invalidInputIsIgnored();
+    prepareDropsStaleNotesButKeepsTransport();
+    queueIsOrderedAcrossThreads();
+    capturesAreLoudnessMatchedAndDistort();
+    capturesSleepOnSilenceAndUnload();
+    impulsesKeepTheirGainAcrossSampleRates();
+    unusableFilesAreRefused();
+    bendsAndDivesLandInTune();
+    vibratoSwingsAboveTheNote();
+    legatoContinuesTheString();
+    oneNotePerString();
+    pinchSquealsMuteDeepensStrokesDiffer();
+    sequencedSlideIsContinuous();
+    malformedTechniquesAreRefused();
+    controlThreadRacesRender();
+    std::printf(gFailures ? "%d check(s) failed\n" : "all engine tests passed\n", gFailures);
+    return gFailures != 0;
+}

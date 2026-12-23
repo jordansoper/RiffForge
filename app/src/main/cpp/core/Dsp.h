@@ -1,0 +1,92 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+// Small building blocks shared by voices and effects.
+namespace riff::dsp {
+
+constexpr float kPi = 3.14159265359f;
+constexpr float kTwoPi = 2.f * kPi;
+
+inline float dbToGain(float db) { return std::pow(10.f, db * 0.05f); }
+inline float onePole(float hz, float sr) { return 1.f - std::exp(-kTwoPi * hz / sr); }
+inline float decayCoef(float t60Seconds, float sr) { return std::exp(-6.9078f / (t60Seconds * sr)); }
+
+// Rational tanh approximation; exact +/-1 at |x| >= 3.
+inline float softSat(float x) {
+    x = std::clamp(x, -3.f, 3.f);
+    const float x2 = x * x;
+    return x * (27.f + x2) / (27.f + 9.f * x2);
+}
+
+struct Rng {
+    uint32_t s = 0x9E3779B9u;
+    float bipolar() {
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        return static_cast<float>(static_cast<int32_t>(s)) * (1.f / 2147483648.f);
+    }
+    float unipolar() { return 0.5f + 0.5f * bipolar(); }
+};
+
+// RBJ cookbook biquad with separate stereo state.
+struct Biquad {
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    float z1[2]{}, z2[2]{};
+
+    float tick(float x, int ch) {
+        const float y = b0 * x + z1[ch];
+        z1[ch] = b1 * x - a1 * y + z2[ch];
+        z2[ch] = b2 * x - a2 * y;
+        return y;
+    }
+    void clear() { z1[0] = z1[1] = z2[0] = z2[1] = 0.f; }
+    void set(float B0, float B1, float B2, float A0, float A1, float A2) {
+        b0 = B0 / A0; b1 = B1 / A0; b2 = B2 / A0; a1 = A1 / A0; a2 = A2 / A0;
+    }
+    static float omega(float hz, float sr) { return kTwoPi * std::min(hz, sr * 0.45f) / sr; }
+
+    void lowPass(float hz, float q, float sr) {
+        const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q);
+        set((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al);
+    }
+    void highPass(float hz, float q, float sr) {
+        const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q);
+        set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
+    }
+    void peak(float hz, float q, float db, float sr) {
+        const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q), A = std::pow(10.f, db / 40);
+        set(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
+    }
+    void shelf(bool high, float hz, float db, float sr) {
+        const float w = omega(hz, sr), A = std::pow(10.f, db / 40), k = 2 * std::sqrt(A) * std::sin(w) * 0.70710678f;
+        const float c = high ? -std::cos(w) : std::cos(w), s = high ? -1.f : 1.f;
+        set(A * ((A + 1) - (A - 1) * c + k), s * 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - k),
+            (A + 1) + (A - 1) * c + k, s * -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - k);
+    }
+};
+
+// Polyphase IIR half-band filter (about 69 dB rejection) for 2x up/down-sampling.
+struct HalfBand {
+    float xa[4]{}, ya[4]{}, xb[4]{}, yb[4]{};
+
+    static float chain(float v, const float* c, float* x, float* y) {
+        for (int i = 0; i < 4; ++i) {
+            const float o = c[i] * (v - y[i]) + x[i];
+            x[i] = v; y[i] = o; v = o;
+        }
+        return v;
+    }
+    float a(float v) {
+        static constexpr float c[4] = {0.07711507983f, 0.48207062506f, 0.79682047133f, 0.94125142777f};
+        return chain(v, c, xa, ya);
+    }
+    float b(float v) {
+        static constexpr float c[4] = {0.26596852652f, 0.66510415326f, 0.88410150855f, 0.98200541419f};
+        return chain(v, c, xb, yb);
+    }
+    void up(float in, float& o0, float& o1) { o0 = a(in); o1 = b(in); }
+    float down(float i0, float i1) { return 0.5f * (a(i1) + b(i0)); }
+};
+
+}  // namespace riff::dsp

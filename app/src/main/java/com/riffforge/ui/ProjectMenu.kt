@@ -1,0 +1,83 @@
+package com.riffforge.ui
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.riffforge.R
+import com.riffforge.ui.theme.Studio
+
+@Composable
+fun ProjectMenu(vm: DawViewModel) {
+    var open by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var projects by remember { mutableStateOf(false) }
+    var audio by remember { mutableStateOf(false) }
+    var licences by remember { mutableStateOf(false) }
+    Box {
+        StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Projects") }, { open = false; projects = true })
+            DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
+            DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
+            DropdownMenuItem({ Text("Open-source licences") }, { open = false; licences = true })
+        }
+    }
+    // Always composed: the save dialog's result must have somewhere to return to.
+    ExportDialog(vm, exporting) { exporting = false }
+    ExportAudioDialog(vm, audio) { audio = false }
+    if (projects) ProjectsDialog(vm) { projects = false }
+    if (licences) LicencesDialog { licences = false }
+}
+
+@Composable
+private fun ExportDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var split by rememberSaveable { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/midi")) { uri ->
+        if (uri != null) vm.exportMidi(uri, split) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
+    if (!visible) return
+    AlertDialog(
+        onClose, title = { Text("Export MIDI") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Saves every track with its notes, tempo, time signature, volume and pan. Bends, slides and vibrato become pitch bend with a range of 24 semitones, so set your synth to match.")
+                Row(Modifier.fillMaxWidth().toggleable(split, role = Role.Switch) { split = it }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Separate techniques")
+                        Text(
+                            "Puts palm mutes, harmonics, scrapes and dead notes on their own MIDI tracks. When off, they export as normal notes.",
+                            style = MaterialTheme.typography.bodySmall, color = Studio.Dim,
+                        )
+                    }
+                    Switch(split, null)
+                }
+            }
+        },
+        confirmButton = { TextButton({ onClose(); save.launch("${vm.project.name.replace(Regex("[^\\w -]"), "_")}.mid") }) { Text("Save") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun LicencesDialog(onClose: () -> Unit) {
+    val assets = LocalContext.current.assets
+    val lines = remember { assets.open("licences.txt").bufferedReader().use { it.readText() }.split("\n\n") }
+    AlertDialog(
+        onClose, title = { Text("Open-source licences") },
+        text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(lines) { Text(it, style = MaterialTheme.typography.bodySmall) } } },
+        confirmButton = { TextButton(onClose) { Text("Close") } },
+    )
+}

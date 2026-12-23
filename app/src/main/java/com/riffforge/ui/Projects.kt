@@ -1,0 +1,113 @@
+package com.riffforge.ui
+
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.riffforge.R
+import com.riffforge.storage.ProjectEntry
+import com.riffforge.ui.theme.Studio
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
+    var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
+    var renaming by remember { mutableStateOf(false) }
+    val pickMidi = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { onClose(); vm.importMidiFile(uri) } }
+    LaunchedEffect(Unit) { vm.listProjects() }
+    AlertDialog(
+        onClose, title = { Text("Projects") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp)
+                    TextToggle("New from demo", "New project from the demo", false, { onClose(); vm.newDemo() }, height = 36.dp)
+                    TextToggle("Import MIDI", "Import a MIDI file as a new project", false, { pickMidi.launch(arrayOf("audio/midi", "audio/x-midi", "audio/mid", "application/x-midi", "application/octet-stream")) }, height = 36.dp)
+                    TextToggle("Duplicate", "Duplicate this project", false, { onClose(); vm.duplicateProject() }, height = 36.dp)
+                    TextToggle("Rename", "Rename this project", false, { renaming = true }, height = 36.dp)
+                }
+                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(vm.projects, { it.id }) { p ->
+                        val open = p.id == vm.currentProjectId
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (open) Studio.Accent.copy(alpha = 0.25f) else Studio.Panel)
+                                .clickable { onClose(); vm.openProject(p.id) }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (open) "Open now" else "${DateUtils.getRelativeTimeSpanString(p.modified)}", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+                            }
+                            StudioButton(R.drawable.ic_delete, "Delete ${p.name}", { deleting = p }, size = 36.dp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Close") } },
+    )
+    if (renaming) NameDialog("Rename project", vm.project.name, { renaming = false }, vm::renameProject)
+    deleting?.let { p ->
+        AlertDialog(
+            { deleting = null }, title = { Text("Delete “${p.name}”?") },
+            text = { Text("The project goes for good, along with recordings and imported audio that no other project uses.") },
+            confirmButton = { TextButton({ deleting = null; vm.deleteProject(p.id) }) { Text("Delete", color = Studio.Record) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+fun NameDialog(title: String, name: String, onClose: () -> Unit, onDone: (String) -> Unit) {
+    var text by remember { mutableStateOf(name) }
+    AlertDialog(
+        onClose, title = { Text(title) }, text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
+        confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = text.isNotBlank()) { Text("Rename") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+/** Exporting audio: what to save, then progress until it is done. */
+@Composable
+fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
+    var cycle by remember { mutableStateOf(false) }
+    var bits by remember { mutableIntStateOf(24) }
+    // The save dialog may outlive this screen, but what was asked for must not change under it.
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-wav")) { uri -> if (uri != null) vm.exportAudio(uri, cycle, bits) }
+    vm.export?.let { job ->
+        val progress by produceState(0f, job) { while (true) { value = job.progress; kotlinx.coroutines.delay(100) } }
+        AlertDialog(
+            {}, title = { Text("Exporting") }, text = { LinearProgressIndicator({ progress }, Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(job::cancel) { Text("Cancel") } },
+        )
+    }
+    if (!visible) return
+    AlertDialog(
+        onClose, title = { Text("Export audio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Saves the mix as you hear it, without the metronome, as a 48 kHz stereo WAV file.")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextToggle("Whole song", "Whole song", !cycle, { cycle = false }, height = 36.dp)
+                    TextToggle("Cycle range", "Cycle range", cycle, { cycle = true }, height = 36.dp)
+                }
+                Text(if (cycle) "Exactly as long as the cycle, so it loops cleanly." else "Rings out after the last note.", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf(24, 16).forEach { b -> TextToggle("$b-bit", "$b-bit", bits == b, { bits = b }, height = 36.dp) } }
+            }
+        },
+        confirmButton = { TextButton({ onClose(); save.launch("${vm.project.name.replace(Regex("[^\\w -]"), "_")}.wav") }) { Text("Save") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
