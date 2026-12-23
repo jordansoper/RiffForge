@@ -20,7 +20,12 @@ import java.io.File
 @Implements(className = "com.riffforge.audio.NativeEngine", isInAndroidSdk = false)
 class SilentEngine {
     @Implementation fun fxRanges(out: FloatArray) { for (i in out.indices) out[i] = listOf(0.01f, 1f, 0.5f)[i % 3] }
+    @Implementation fun isPlaying() = playing
+    @Implementation fun position() = position
     companion object {
+        /** Where the song is, for a test that plays or records. */
+        @Volatile var playing = false
+        @Volatile var position = 0.0
         /** Creates the object without loading the library. */
         @JvmStatic @Implementation fun __staticInitializer__() {
             val type = Class.forName("com.riffforge.audio.NativeEngine", false, Thread.currentThread().contextClassLoader)
@@ -40,7 +45,7 @@ abstract class AppTest {
     // The playhead is polled on every frame, so the app is never idle: time moves only when told to.
     @Before fun start() { app.mainClock.autoAdvance = false; settle() }
     /** AndroidX keeps the first application it sees, which would open the last test's files. */
-    @After fun forget() = ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null)
+    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }

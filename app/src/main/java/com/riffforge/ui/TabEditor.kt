@@ -294,7 +294,7 @@ private fun FretPad(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxWidth
 @Composable
 fun TuningMenu(vm: DawViewModel, track: Track) {
     var chosen by remember { mutableStateOf<Tuning?>(null) }
-    TuningChoice(vm, track.instrument == Instrument.Bass, track.currentTuning) { t ->
+    TuningChoice(vm, track.instrument.isBass, track.currentTuning) { t ->
         if (t.strings == track.strings || track.regions.all { it.notes.isEmpty() || it.generated }) vm.edit { it.retune(track.id, t, false) } else chosen = t
     }
     chosen?.let { t ->

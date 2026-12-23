@@ -24,13 +24,9 @@ import com.riffforge.R
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 
-private val Families = listOf(
-    "Guitar and bass" to listOf(Instrument.Guitar, Instrument.Bass),
-    "Drums" to listOf(Instrument.Drums),
-    "Keyboards" to listOf(Instrument.Piano, Instrument.ElectricPiano),
-    "Synths" to listOf(Instrument.Lead, Instrument.Pad),
-    "Your own sounds" to listOf(Instrument.Sampler),
-)
+/** Instruments by family. The last is for the player's own sounds. */
+private val Families: List<Pair<String, List<Instrument>>> =
+    SoundGroup.entries.map { g -> g.label to SoundLibrary.filter { it.group == g }.map { it.instrument }.distinct() } + ("Sampler" to listOf(Instrument.Sampler))
 
 /** What to plug in, for an audio track. It only names the track and suits the presets offered. */
 private enum class Source(val label: String, val track: String) { Line("Mic or line", "Audio"), Guitar("Guitar or bass", "Guitar In") }
@@ -43,8 +39,8 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var midi by remember { mutableStateOf(Instrument.Guitar) }
     var source by remember { mutableStateOf(Source.Line) }
     var chain by remember { mutableStateOf(emptyList<EffectSlot>()) }
-    val standard = { i: Instrument -> (if (i == Instrument.Bass) BassTunings else GuitarTunings).first { it.name == StandardTuning } }
-    var tuning by remember { mutableStateOf(standard(Instrument.Guitar)) }
+    var family by remember { mutableIntStateOf(0) }
+    var tuning by remember { mutableStateOf(Instrument.Guitar.standardTuning) }
     var kind by remember { mutableStateOf(RegionKind.Midi) }
     var progression by remember { mutableStateOf(Progressions[0]) }
     var key by remember { mutableIntStateOf(0) }
@@ -53,7 +49,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     val room = MaxTracks - vm.project.tracks.size
     val instrument = if (audio) Instrument.Audio else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
-    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = standard(midi); if (midi.player == null && kind == RegionKind.Player) kind = RegionKind.Midi }
+    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if (midi.player == null && kind == RegionKind.Player) kind = RegionKind.Midi }
     AlertDialog(
         onClose, title = { Text("New track") },
         text = {
@@ -64,12 +60,15 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 }
                 if (audio) Section("Input") {
                     Source.entries.forEach { s -> TextToggle(s.label, s.label, source == s, { choose { source = s } }, height = 40.dp, padding = 12.dp) }
-                } else Families.forEach { (family, members) ->
-                    Section(family) { members.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
+                } else {
+                    Section("Instrument") {
+                        Families.forEachIndexed { i, (name, members) -> TextToggle(name, "Family $name", family == i, { family = i; choose { midi = members[0] } }, height = 36.dp, padding = 10.dp, active = Studio.Text) }
+                    }
+                    Section(Families[family].first) { Families[family].second.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
                 }
 
-                if (instrument.isStringed) Section("Tuning") { TuningChoice(vm, instrument == Instrument.Bass, tuning) { tuning = it } }
-                val chords = !audio && kind == RegionKind.Player && instrument != Instrument.Drums && vm.project.chords.isEmpty()
+                if (instrument.isStringed) Section("Tuning") { TuningChoice(vm, instrument.isBass, tuning) { tuning = it } }
+                val chords = !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty()
                 if (!audio) Section("Start with") {
                     RegionKind.entries.filter { it != RegionKind.Player || instrument.player != null }.forEach { k ->
                         TextToggle(if (k == RegionKind.Player) instrument.player!!.label else if (k == RegionKind.Midi) "Empty MIDI track" else "Step pattern", "Start with ${k.label}", kind == k, { kind = k }, height = 40.dp, padding = 12.dp)
@@ -97,7 +96,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument != Instrument.Drums && vm.project.chords.isEmpty() }) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

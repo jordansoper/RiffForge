@@ -12,7 +12,19 @@ constexpr int kVoicesPerTrack = 16;
 constexpr int kMaxBlock = 256;  // internal processing block, callbacks are split to fit
 
 // Ordinals are shared with Kotlin (model/Project.kt). Append only.
-enum class Instrument : uint8_t { Guitar, Bass, Drums, Piano, ElectricPiano, Lead, Pad, Sampler, Audio, Bus, Master, Count };
+enum class Instrument : uint8_t {
+    Guitar, Bass, Drums, Piano, ElectricPiano, Lead, Pad, Sampler, Audio, Bus, Master,
+    NylonGuitar, UprightBass, UprightPiano, PipeOrgan, Harp, Marimba, Glockenspiel, Strings, Pizzicato, Violin,
+    Trumpet, Trombone, FrenchHorn, Tuba, Flute, Clarinet, Oboe, Bassoon, JazzKit, DrumMachine,
+    SynthBass, Pluck, DrawbarOrgan, Count
+};
+constexpr bool isBass(Instrument i) { return i == Instrument::Bass || i == Instrument::UprightBass; }
+constexpr bool isStringed(Instrument i) { return i == Instrument::Guitar || i == Instrument::NylonGuitar || isBass(i); }
+constexpr bool isKit(Instrument i) { return i == Instrument::Drums || i == Instrument::JazzKit || i == Instrument::DrumMachine; }
+constexpr bool isPiano(Instrument i) { return i == Instrument::Piano || i == Instrument::UprightPiano; }
+// Sounds only for as long as a bow, breath or key keeps it going.
+constexpr bool isHeld(Instrument i) { return i == Instrument::Strings || i == Instrument::Violin || (i >= Instrument::Trumpet && i <= Instrument::Bassoon) || i == Instrument::PipeOrgan || i == Instrument::DrawbarOrgan; }
+constexpr bool hasVoices(Instrument i) { return i < Instrument::Sampler || i > Instrument::Master; }
 enum class Articulation : uint8_t { Open, PalmMute, Harmonic, Dead, Pinch, Legato, Slide, Tap, Scrape, Count };
 
 constexpr uint8_t kAnyString = 255;

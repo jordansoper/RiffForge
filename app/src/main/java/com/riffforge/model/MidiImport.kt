@@ -17,12 +17,33 @@ private class RawNote(val on: Long, val off: Long, val pitch: Int, val velocity:
 private class RawTrack(val name: String?, val channel: Int, val program: Int, val notes: List<RawNote>)
 
 private fun instrumentFor(channel: Int, program: Int) = when {
-    channel == 9 -> Instrument.Drums
-    program in 24..31 -> Instrument.Guitar
-    program in 32..39 -> Instrument.Bass
-    program in 4..7 || program in 16..23 -> Instrument.ElectricPiano
-    program in 40..55 || program in 88..103 -> Instrument.Pad
-    program in 56..87 -> Instrument.Lead
+    channel == 9 -> when (program) { 24, 25 -> Instrument.DrumMachine; 32, 40 -> Instrument.JazzKit; else -> Instrument.Drums }
+    program == 1 || program == 3 -> Instrument.UprightPiano
+    program in 4..7 -> Instrument.ElectricPiano
+    program in 8..11 || program == 14 -> Instrument.Glockenspiel
+    program in 12..13 -> Instrument.Marimba
+    program == 19 -> Instrument.PipeOrgan
+    program in 16..23 -> Instrument.DrawbarOrgan
+    program in 24..25 -> Instrument.NylonGuitar
+    program in 26..31 -> Instrument.Guitar
+    program == 32 -> Instrument.UprightBass
+    program in 33..37 -> Instrument.Bass
+    program in 38..39 -> Instrument.SynthBass
+    program == 40 || program == 110 -> Instrument.Violin
+    program == 45 -> Instrument.Pizzicato
+    program == 46 -> Instrument.Harp
+    program in 41..51 -> Instrument.Strings
+    program in 52..54 || program in 88..103 -> Instrument.Pad
+    program == 56 || program == 59 -> Instrument.Trumpet
+    program == 57 || program == 61 -> Instrument.Trombone
+    program == 58 -> Instrument.Tuba
+    program == 60 -> Instrument.FrenchHorn
+    program == 68 || program == 69 -> Instrument.Oboe
+    program == 70 -> Instrument.Bassoon
+    program in 64..67 || program == 71 -> Instrument.Clarinet
+    program in 72..79 -> Instrument.Flute
+    program == 84 || program in 104..108 -> Instrument.Pluck
+    program in 55..87 -> Instrument.Lead
     else -> Instrument.Piano
 }
 
@@ -112,7 +133,7 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
         val from = bars.down(beat(raw.notes.minOf { it.on })); val to = bars.up(beat(raw.notes.maxOf { it.off }))
         val notes = raw.notes.sortedBy { it.on }.map { Note(id++, beat(it.on) - from, max(MinNoteLength, beat(it.off - it.on)), it.pitch, (it.velocity / 127f).coerceAtLeast(0.05f)) }
         // Written below standard tuning? Take the first one that reaches.
-        val tunings = if (instrument == Instrument.Bass) BassTunings else GuitarTunings
+        val tunings = instrument.tunings
         val low = notes.minOf { it.pitch }
         val tuning = if (instrument.isStringed) tunings.sortedBy { if (it.name == StandardTuning) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
         Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, regions = listOf(Region(id++, from, to - from, notes)), tuning = tuning)

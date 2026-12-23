@@ -53,6 +53,7 @@ private class PitchViewport(initialRow: Float) {
 fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     val track = vm.track
     if (track == null) { EmptyHint("Add a track to start writing."); return }
+    vm.region?.let { r -> if (r.isFolder && (r.isAudio || !vm.takeNotes)) { TakeEditor(vm, track, r, modifier); return } }
     if (!track.instrument.hasNotes) { NoNotes(vm, track, modifier); return }
     vm.region?.let { r ->
         r.session?.let { SessionEditor(vm, track, r, it, modifier); return }
@@ -71,9 +72,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
         pitches.height = gridSize.height
         val r = vm.region
         val used = r?.notes?.map { it.pitch }.orEmpty()
-        pitches.center(if (used.isNotEmpty()) (used.min() + used.max()) / 2f else when (track.instrument) {
-            Instrument.Guitar, Instrument.Drums -> 44f; Instrument.Bass -> 32f; else -> 62f
-        })
+        pitches.center(if (used.isNotEmpty()) (used.min() + used.max()) / 2f else track.instrument.let { if (it.isBass) 36f else if (it.isKit || it.isStringed) 44f else it.middle.toFloat() })
     }
 
     Column(modifier.background(Studio.Window)) {
@@ -103,6 +102,7 @@ fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.()
         Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (vm.region?.isFolder == true && vm.pane == Pane.Roll) TextToggle("‹ Takes", "Show takes", false, { vm.takeNotes = false }, height = 36.dp)
         StudioButton(R.drawable.ic_pencil, "Draw tool", { vm.tool = Tool.Draw }, on = vm.tool == Tool.Draw, size = 36.dp)
         StudioButton(R.drawable.ic_pointer, "Select tool", { vm.tool = Tool.Select }, on = vm.tool == Tool.Select, size = 36.dp)
         StudioButton(R.drawable.ic_eraser, "Erase tool", { vm.tool = Tool.Erase }, on = vm.tool == Tool.Erase, size = 36.dp)
@@ -166,7 +166,7 @@ private fun Keys(vm: DawViewModel, track: Track, pitches: PitchViewport) {
     val m = rememberTextMeasurer(64)
     val style = MaterialTheme.typography.labelSmall
     var down by remember { mutableStateOf<Int?>(null) }
-    val drums = track.instrument == Instrument.Drums
+    val drums = track.instrument.isKit
     Column(Modifier.width(KeysWidth)) {
         Box(Modifier.fillMaxWidth().height(EditorRulerHeight).background(Studio.Panel))
         Canvas(
@@ -367,7 +367,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
     ) {
         onSize(size)
         val row = pitches.row
-        val drums = track.instrument == Instrument.Drums
+        val drums = track.instrument.isKit
         drawRect(Studio.Lane)
         for (p in pitches.pitch(size.height)..pitches.pitch(0f)) {
             val y = pitches.y(p)

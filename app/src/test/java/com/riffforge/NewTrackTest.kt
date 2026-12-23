@@ -18,7 +18,7 @@ class NewTrackTest : AppTest() {
         assertEquals(listOf("Electric Guitar" to 0), vm.project.tracks.map { it.name to it.effects.size })
 
         app.onNodeWithContentDescription("Add track").performClick(); settle()
-        tap("Drum Kit"); tap("Plug-in Compressor"); tap("Plug-in Reverb"); tap("More tracks")
+        tap("Family Drums"); tap("Drum Kit"); tap("Plug-in Compressor"); tap("Plug-in Reverb"); tap("More tracks")
         app.onNodeWithText("Plug-ins: Compressor → Reverb").assertExists()
         press("Create")
         assertEquals(listOf("Electric Guitar", "Drum Kit", "Drum Kit 2"), vm.project.tracks.map { it.name })
@@ -41,7 +41,8 @@ class NewTrackTest : AppTest() {
     }
 
     @Test fun `changing the instrument empties the strip, and cancel adds nothing`() {
-        tap("Plug-in Amp"); tap("Grand Piano")
+        tap("Plug-in Amp"); tap("Family Keys")
+        app.onNodeWithContentDescription("Grand Piano").assertIsSelected()
         app.onNodeWithText("Plug-ins: empty channel strip").assertExists()
         press("Cancel")
         assertTrue(vm.project.tracks.isEmpty())

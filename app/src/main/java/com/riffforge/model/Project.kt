@@ -8,15 +8,36 @@ enum class Instrument(val label: String) {
     Guitar("Electric Guitar"), Bass("Bass Guitar"), Drums("Drum Kit"), Piano("Grand Piano"),
     ElectricPiano("Electric Piano"), Lead("Synth Lead"), Pad("Synth Pad"), Sampler("Sampler"), Audio("Audio"),
     /** Mixer channels rather than instruments. They hold no regions. */
-    Bus("Bus"), Master("Stereo Out");
+    Bus("Bus"), Master("Stereo Out"),
+    NylonGuitar("Classical Guitar"), UprightBass("Upright Bass"), UprightPiano("Upright Piano"), PipeOrgan("Pipe Organ"),
+    Harp("Harp"), Marimba("Marimba"), Glockenspiel("Glockenspiel"), Strings("String Section"), Pizzicato("Pizzicato Strings"),
+    Violin("Solo Violin"), Trumpet("Trumpet"), Trombone("Trombone"), FrenchHorn("French Horn"), Tuba("Tuba"),
+    Flute("Flute"), Clarinet("Clarinet"), Oboe("Oboe"), Bassoon("Bassoon"), JazzKit("Jazz Kit"), DrumMachine("Drum Machine"),
+    SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ");
 
-    val isStringed get() = this == Guitar || this == Bass
-    val hasNotes get() = this < Audio
-    val isTrack get() = this < Bus
+    /** Fretted by the player: these have tunings, tab and playing techniques. */
+    val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == UprightBass
+    val isBass get() = this == Bass || this == UprightBass || this == SynthBass
+    /** Keys are pieces of a kit rather than pitches. */
+    val isKit get() = this == Drums || this == JazzKit || this == DrumMachine
+    val isTrack get() = this != Bus && this != Master
+    val hasNotes get() = isTrack && this != Audio
+
+    /** The middle of its natural range: where keyboards and editors open, and what a demonstration is played around. */
+    val middle get() = when (this) {
+        Glockenspiel -> 84; Flute -> 76; Violin, Oboe -> 74; Trumpet -> 67; Marimba, Clarinet -> 65; FrenchHorn -> 57; Trombone -> 55
+        Guitar, NylonGuitar -> 52; Bassoon -> 48; Tuba -> 43; Bass, UprightBass, SynthBass -> 36
+        else -> 62
+    }
 
     /** The bundled recordings it plays, in assets/instruments. The rest are synthesised. */
     val pack get() = when (this) {
         Guitar -> "guitar"; Bass -> "bass"; Drums -> "drums"; Piano -> "piano"; ElectricPiano -> "rhodes"
+        NylonGuitar -> "nylon"; UprightBass -> "uprightbass"; UprightPiano -> "upright"; PipeOrgan -> "organ"; Harp -> "harp"
+        Marimba -> "marimba"; Glockenspiel -> "glockenspiel"; Strings -> "strings"; Pizzicato -> "pizzicato"; Violin -> "violin"
+        Trumpet -> "trumpet"; Trombone -> "trombone"; FrenchHorn -> "horn"; Tuba -> "tuba"
+        Flute -> "flute"; Clarinet -> "clarinet"; Oboe -> "oboe"; Bassoon -> "bassoon"
+        JazzKit -> "jazzkit"; DrumMachine -> "drummachine"
         else -> null
     }
 }
@@ -60,11 +81,13 @@ data class Note(
 @Serializable
 data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f)
 
-/** Holds notes, or on an audio track a [clip]. A [session] or [pattern] is what the notes are made from; see [refreshed]. */
+/** Holds notes, or on an audio track a [clip], or several [takes] of either. A [session] or [pattern] is what the notes are made from; see [refreshed]. */
 @Serializable
 data class Region(
     val id: Long, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null,
     val session: Session? = null, val pattern: StepPattern? = null,
+    /** Several performances of this passage, and which of them is heard when; see Takes.kt. */
+    val takes: List<Take> = emptyList(), val comp: List<CompPart> = emptyList(),
 ) {
     val end get() = start + length
 }
@@ -111,7 +134,7 @@ data class Track(
     /** What new regions are. */
     val regionKind: RegionKind = RegionKind.Midi,
 ) {
-    val tunings get() = if (instrument == Instrument.Bass) BassTunings else GuitarTunings
+    val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()
     val strings get() = currentTuning.strings
 }
@@ -156,9 +179,9 @@ fun isBlackKey(note: Int) = note % 12 in setOf(1, 3, 6, 8, 10)
 
 /** General MIDI names for the pieces the built-in kit plays. */
 val DrumNames = mapOf(
-    35 to "Kick 2", 36 to "Kick", 37 to "Rim", 38 to "Snare", 40 to "Snare 2", 41 to "Floor tom", 42 to "Hat closed",
+    35 to "Kick 2", 36 to "Kick", 37 to "Rim", 38 to "Snare", 39 to "Clap", 40 to "Snare 2", 41 to "Floor tom", 42 to "Hat closed",
     43 to "Floor tom 2", 44 to "Hat pedal", 45 to "Low tom", 46 to "Hat open", 47 to "Mid tom", 48 to "Hi-mid tom",
-    49 to "Crash L", 50 to "High tom", 51 to "Ride", 52 to "China", 53 to "Ride bell", 55 to "Splash", 57 to "Crash R",
+    49 to "Crash L", 50 to "High tom", 51 to "Ride", 52 to "China", 53 to "Ride bell", 55 to "Splash", 56 to "Cowbell", 57 to "Crash R",
 )
 
 /** Open-string pitches, lowest string first. */
@@ -188,3 +211,6 @@ val BassTunings = listOf(
     Tuning("Drop D", listOf(26, 33, 38, 43)),
     Tuning("5-string B", listOf(23, 28, 33, 38, 43)),
 )
+
+val Instrument.tunings get() = if (isBass) BassTunings else GuitarTunings
+val Instrument.standardTuning get() = tunings.first { it.name == StandardTuning }

@@ -48,6 +48,7 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (track.instrument.hasNotes) TextToggle("Sounds", "Change sound", false, { vm.browsing = true }, height = 40.dp)
             PresetMenu(vm, track)
             track.effects.forEach { e ->
                 key(e.type) {

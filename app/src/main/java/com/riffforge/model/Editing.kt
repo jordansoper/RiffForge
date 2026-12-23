@@ -54,7 +54,7 @@ fun Project.duplicateTrack(id: Long): Project {
     val source = track(id) ?: return this
     val slot = (0 until MaxTracks).firstOrNull { s -> tracks.none { it.slot == s } } ?: return this
     var next = nextId
-    val regions = source.regions.map { r -> r.copy(id = next++, notes = r.notes.map { it.copy(id = next++) }) }
+    val regions = source.regions.map { r -> r.reissued { next++ } }
     val copy = source.copy(id = next++, slot = slot, name = "${source.name} copy", regions = regions, soloed = false)
     return copy(tracks = tracks.flatMap { if (it.id == id) listOf(it, copy) else listOf(it) }, nextId = next)
 }
@@ -74,7 +74,7 @@ fun Project.duplicateRegion(id: Long): Project {
     val t = tracks.find { tr -> tr.regions.any { it.id == id } } ?: return this
     val r = t.regions.first { it.id == id }
     var next = nextId
-    val copy = r.copy(id = next++, start = r.end, notes = r.notes.map { it.copy(id = next++) })
+    val copy = r.reissued { next++ }.copy(start = r.end)
     return updateTrack(t.id) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
 }
 
@@ -167,6 +167,11 @@ fun Project.splitRegion(id: Long, at: Double): Project {
     val r = t.regions.first { it.id == id }
     val cut = at - r.start
     if (cut < MinNoteLength || cut > r.length - MinNoteLength) return this
+    if (r.isFolder) {
+        var next = nextId
+        val (a, b) = r.splitFolder(cut) { next++ }
+        return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(a, b) else listOf(x) }) }.copy(nextId = next)
+    }
     if (r.generated) {
         // Two players carry on where one was. A pattern can only be cut where it repeats.
         val whole = r.pattern?.let { p -> (cut / (p.length * p.rate)).let { kotlin.math.abs(it - round(it)) < Eps } } ?: true
@@ -187,7 +192,7 @@ fun Project.joinable(id: Long): Region? {
     val regions = tracks.find { t -> t.regions.any { it.id == id } }?.regions ?: return null
     val r = regions.first { it.id == id }
     val next = regions.filter { it.start >= r.end - Eps }.minByOrNull { it.start } ?: return null
-    if (r.clip == null && next.clip == null) return next
+    if (!r.isAudio && !next.isAudio) return next
     if (r.clip == null || next.clip == null || next.start > r.end + Eps) return null
     val expected = r.clip.offset + tempo.seconds(r.end) - tempo.seconds(r.start)
     return next.takeIf { r.clip.copy(offset = 0.0) == next.clip.copy(offset = 0.0) && kotlin.math.abs(expected - next.clip.offset) < 1e-3 }

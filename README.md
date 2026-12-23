@@ -2,7 +2,7 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 4.** Multiple projects, regions, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 5.** Multiple projects, regions, take folders with swipe comping, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -53,12 +53,24 @@ app/src/main/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── storage/              Projects, audio library, capture library
-    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
+    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
 ```
 
 ## New tracks
 
 New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+
+## Take folders
+
+Recording round the cycle, or over a region, makes a take folder: a region that holds each pass whole, and a comp that says which is heard when. Swipe across a take in the editor to use that part, drag a join to move it, or tap a name for the whole take.
+
+- One audio recording runs on through every pass, and takes are stretches of that file. They play as separate clips with a 4 ms fade at each join.
+- MIDI recordings make takes too, unless "Record MIDI as takes" is off in the project menu. Then passes are added together, which suits building up a drum beat.
+- A track's regions are silent while it is being recorded over.
+- Editing the notes of a comp edits the takes they came from.
+- "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.
+
+A folder keeps one comp. The logic is in `model/Takes.kt`.
 
 ## Session players and patterns
 
@@ -82,7 +94,13 @@ Besides the presets, guitars and basses can have 3 to 10 strings at any pitch fr
 | Bass Guitar | [Karoryfer Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | CC0 |
 | Drum Kit | [Karoryfer Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | CC0 |
 | Grand Piano | [Salamander](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm | CC BY 3.0 |
+| Classical Guitar | [FreePats Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | CC0 |
+| Jazz Kit | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | CC0 |
+| Upright Bass, Upright Piano, Pipe Organ, Harp, Marimba, Glockenspiel, String Section, Pizzicato Strings, Solo Violin, Trumpet, Trombone, French Horn, Tuba, Flute, Clarinet, Oboe, Bassoon | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| Drum Machine | Made by `tools/build_instruments.py`, not recorded | MIT |
 | Electric Piano | [jRhodes3](https://github.com/sfzinstruments/jlearman.jRhodes3c) by Jeffrey Learman | CC BY 4.0 |
+
+Held instruments (strings, winds, brass, organ) loop a stretch of the recording found by the build script, so notes last as long as they are held. They have one way of playing each: no legato, tremolo or mutes. `model/Sounds.kt` lists the sounds in the browser, each an instrument and a plug-in chain.
 
 Muted strings come from Karoryfer Emilyguitar and pick scrapes from Growlybass. Palm mutes, harmonics and pinch harmonics are made from open notes, because no openly licensed set of them was found.
 

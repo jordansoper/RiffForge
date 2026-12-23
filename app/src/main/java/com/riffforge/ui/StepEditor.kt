@@ -56,7 +56,7 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
     var mode by remember { mutableStateOf(StepMode.OnOff) }
     var page by remember(region.id) { mutableIntStateOf(0) }
     val set = { key: String?, f: (StepPattern) -> StepPattern -> vm.edit(key) { p -> p.updateRegion(region.id) { r -> r.copy(pattern = r.pattern?.let(f)) } } }
-    val name = { pitch: Int -> if (track.instrument == Instrument.Drums) DrumNames[pitch] ?: noteName(pitch) else noteName(pitch) }
+    val name = { pitch: Int -> if (track.instrument.isKit) DrumNames[pitch] ?: noteName(pitch) else noteName(pitch) }
     Column(modifier.fillMaxSize().background(Studio.Window)) {
         Row(Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             StepMode.entries.forEach { m -> TextToggle(m.label, "Edit ${m.label.lowercase()}", mode == m, { mode = m }, height = 36.dp) }
@@ -64,7 +64,7 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
             Choice("Pattern length", "${pattern.length} steps", listOf(8, 12, 14, 16, 20, 24, 32, 48, 64, 128).map { "$it steps" to it }) { n -> page = 0; set(null) { it.copy(length = n) } }
             Choice("Step rate", Snap.entries.find { abs(it.beats - pattern.rate) < 1e-6 }?.label ?: "Step", Snap.entries.filter { it != Snap.Off }.map { it.label to it.beats }) { r -> set(null) { it.copy(rate = r) } }
             Choice("Pattern swing", "Swing ${(pattern.swing * 100).roundToInt()}%", listOf(50, 54, 58, 62, 67, 72).map { "$it%" to it / 100.0 }) { s -> set(null) { it.copy(swing = s) } }
-            Choice("Add row", "Add row", (if (track.instrument == Instrument.Drums) DrumNames.keys.sorted() else (24..96).toList().reversed()).filter { k -> pattern.rows.none { it.pitch == k } }.map { name(it) to it }) { k ->
+            Choice("Add row", "Add row", (if (track.instrument.isKit) DrumNames.keys.sorted() else (24..96).toList().reversed()).filter { k -> pattern.rows.none { it.pitch == k } }.map { name(it) to it }) { k ->
                 set(null) { it.copy(rows = (it.rows + StepRow(k)).sortedByDescending { r -> r.pitch }) }
             }
             TextToggle("To MIDI", "Convert to MIDI region", false, { vm.edit { it.toMidiRegion(region.id) } }, height = 36.dp)

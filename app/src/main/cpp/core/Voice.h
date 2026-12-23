@@ -81,7 +81,7 @@ public:
     bool releasing() const { return mReleasing; }
     int string() const { return mTechnique.string; }
     bool canSlur() const {
-        return mActive && !mChoked && !mScrape && mGate > 0.05f && (mType == Instrument::Guitar || mType == Instrument::Bass);
+        return mActive && !mChoked && !mScrape && mGate > 0.05f && isStringed(mType);
     }
     int note() const { return mNote; }
     uint32_t age() const { return mAge; }

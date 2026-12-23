@@ -15,7 +15,7 @@ class EditorsTest : AppTest() {
     private fun openEditor(folded: Boolean) { if (folded) press("Editor") }
 
     private fun drummer(folded: Boolean) {
-        tap("Drum Kit"); tap("Start with Session Player"); press("Create"); openEditor(folded)
+        tap("Family Drums"); tap("Drum Kit"); tap("Start with Session Player"); press("Create"); openEditor(folded)
         app.onNodeWithText("Drummer").assertExists()
         val before = region().notes
         assertTrue(before.isNotEmpty())
@@ -34,7 +34,7 @@ class EditorsTest : AppTest() {
     @Test @Config(qualifiers = Folded) fun `folded, a drummer does as told`() = drummer(true)
 
     private fun steps(folded: Boolean) {
-        tap("Drum Kit"); tap("Start with Pattern"); press("Create"); openEditor(folded)
+        tap("Family Drums"); tap("Drum Kit"); tap("Start with Pattern"); press("Create"); openEditor(folded)
         assertTrue(region().notes.isEmpty())
         val shown = if (folded) 8 else 16; val kick = vm.project.tracks[0].regions[0].pattern!!.rows.indexOfFirst { it.pitch == 36 }
         val grid = app.onNodeWithContentDescription("Steps 1 to $shown")
@@ -55,7 +55,7 @@ class EditorsTest : AppTest() {
     @Test @Config(qualifiers = Folded) fun `folded, steps are drawn and shaped`() = steps(true)
 
     @Test fun `a bass player brings a chord track`() {
-        tap("Bass Guitar"); tap("Start with Session Player"); tap("Key"); tap("G"); press("Create")
+        tap("Family Bass"); tap("Bass Guitar"); tap("Start with Session Player"); tap("Key"); tap("G"); press("Create")
         assertEquals("G", vm.project.chordAt(0.0).name); assertEquals(7, region().notes[0].pitch % 12)
         app.onNode(hasContentDescription("Chord track", substring = true)).performTouchInput { click(Offset(10f, height / 2f)) }; settle()
         picture("chord-dialog", app.onNode(isDialog()))
@@ -64,7 +64,7 @@ class EditorsTest : AppTest() {
         picture("unfolded-bass")
         // The next player joins in on the same chords.
         app.onNodeWithContentDescription("Add track").performClick(); settle()
-        tap("Grand Piano"); tap("Start with Session Player")
+        tap("Family Keys"); tap("Grand Piano"); tap("Start with Session Player")
         app.onNodeWithText("Chords to play").assertDoesNotExist()
         press("Create")
         assertEquals("Am", vm.project.chordAt(0.0).name); assertTrue(region().notes.isNotEmpty())

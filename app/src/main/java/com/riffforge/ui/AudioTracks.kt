@@ -88,7 +88,7 @@ fun AudioPicker(vm: DawViewModel, title: String, current: String?, onClose: () -
 /** Which file each key or drum plays. */
 @Composable
 fun SamplesDialog(vm: DawViewModel, track: Track, onClose: () -> Unit) {
-    val drums = track.instrument == Instrument.Drums
+    val drums = track.instrument.isKit
     val errors by AudioController.audioErrors.collectAsState()
     var note by remember { mutableStateOf<Int?>(null) }
     var newKey by remember { mutableIntStateOf(60) }

@@ -69,7 +69,13 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             Box(Modifier.weight(1f).height(RowHeight * vm.lanes.size)) {
                 Lanes(vm, view, onOpenRegion) { width = it }
                 if (vm.automating) AutomationLanes(vm, view, RowHeight)
-                Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
+                Canvas(Modifier.fillMaxSize().clipToBounds()) {
+                    vm.takeFrom?.let { (id, from) ->
+                        val i = vm.lanes.indexOfFirst { it.id == id }; val x = view.x(from); val h = RowHeight.toPx()
+                        if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(vm.live.beat) - x, h - 5f), CornerRadius(6.dp.toPx()))
+                    }
+                    playhead(view, vm.live, vm.recording)
+                }
             }
         }
     }
@@ -102,20 +108,17 @@ private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
                     }
                     DropdownMenu(menu, { menu = false }) {
                         val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
+                        if (t.instrument.hasNotes) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
                         item("Rename") { renaming = true }
                         item("Duplicate") { vm.duplicateTrack(t.id) }
                         item("Show plug-ins") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
                         item("Delete") { vm.deleteTrack(t.id) }
-                        if (t.instrument == Instrument.Drums || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
+                        if (t.instrument.isKit || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
                         if (t.instrument.hasNotes) {
                             HorizontalDivider()
                             RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k ->
                                 item("${if (k == t.regionKind) "✓ " else ""}New regions: ${k.label}") { vm.setTrack(null, t.id) { it.copy(regionKind = k) } }
                             }
-                        }
-                        if (t.instrument != Instrument.Audio) HorizontalDivider()
-                        if (t.instrument != Instrument.Audio) Instrument.entries.filter { it != t.instrument && it.hasNotes }.forEach { i ->
-                            item("Change to ${i.label}") { vm.setTrack(null, t.id) { it.copy(instrument = i, tuning = if (i.isStringed) StandardTuning else null, customTuning = null) } }
                         }
                     }
                 }
@@ -264,15 +267,48 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
         vm.project.tracks.forEachIndexed { i, t ->
             t.regions.forEach { r ->
                 val shown = draft?.takeIf { it.id == r.id } ?: r
-                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, r.clip?.let { waves[it.file] }) { at, w -> label(m, if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else t.name, at, w, style, Color.Black) }
+                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, if (r.isFolder) "${t.name} · ${r.compName}" else if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else t.name, at, w, style, Color.Black) }
             }
+        }
+    }
+}
+
+/** What is heard of a folder: a take by name, or a mixture. */
+val Region.compName get() = compParts().mapNotNull { it.third }.distinctBy { it.id }.let { l -> if (l.size == 1) "${l[0].name} (of ${takes.size})" else "Comp of ${takes.size} takes" }
+
+fun DrawScope.wave(view: TimeViewport, tempo: TempoMap, wave: FloatArray, p: Piece, top: Float, bottom: Float, color: Color) {
+    val mid = (top + bottom) / 2; val tall = (bottom - top) / 2 - 2.dp.toPx()
+    val last = min(size.width, view.x(p.end) - 1f)
+    val from = tempo.seconds(p.start) - p.clip.offset
+    var px = max(0f, view.x(p.start) + 1f)
+    while (px < last) {
+        val a = ((tempo.seconds(view.beat(px)) - from) * 100).toInt() + 1; val b = ((tempo.seconds(view.beat(px + 2f)) - from) * 100).toInt() + 1
+        var peak = 0f
+        for (i in max(1, a)..min(wave.lastIndex, max(a, b))) peak = max(peak, wave[i])
+        val tallness = max(1f, min(1f, peak * p.clip.gain) * tall)
+        drawLine(color, Offset(px, mid - tallness), Offset(px, mid + tallness), 2f)
+        px += 2f
+    }
+}
+
+/** Notes in miniature, from [start] in song time for [length]. */
+fun DrawScope.noteStrip(view: TimeViewport, notes: List<Note>, start: Double, length: Double, top: Float, bottom: Float, color: Color) {
+    if (notes.isEmpty()) return
+    val lo = notes.minOf { it.pitch }; val span = max(8, notes.maxOf { it.pitch } - lo + 1); val row = (bottom - top) / span
+    val left = max(0f, view.x(start) + 1f); val right = view.x(start + length) - 1f
+    if (right > left) clipRect(left, top, right, bottom) {
+        notes.forEach { n ->
+            if (n.start < length) drawRect(
+                color, Offset(view.x(start + n.start), top + (span - 1 - (n.pitch - lo)) * row),
+                Size(max(2f, (n.length * view.pxPerBeat).toFloat() - 1f), max(2f, row * 0.85f)),
+            )
         }
     }
 }
 
 private fun DrawScope.region(
     view: TimeViewport, r: Region, t: Track, top: Float, height: Float, selected: Boolean, muted: Boolean,
-    tempo: TempoMap, wave: FloatArray?, title: (Offset, Float) -> Unit,
+    tempo: TempoMap, waves: Map<String, FloatArray>, title: (Offset, Float) -> Unit,
 ) {
     val x = view.x(r.start); val w = (r.length * view.pxPerBeat).toFloat()
     if (x > size.width || x + w < 0) return
@@ -284,31 +320,10 @@ private fun DrawScope.region(
     drawRoundRect(base, at, Size(box.width, bar), radius)
     drawRect(base, at + Offset(0f, bar / 2), Size(box.width, bar / 2))
     title(Offset(max(at.x, 0f) + 6.dp.toPx(), at.y + 1.dp.toPx()), w - 12.dp.toPx())
-    if (r.clip != null && wave != null) {
-        val y0 = at.y + bar; val mid = (y0 + at.y + box.height) / 2; val tall = (at.y + box.height - y0) / 2 - 2.dp.toPx()
-        val first = max(0f, at.x); val last = min(size.width, at.x + box.width)
-        val from = tempo.seconds(r.start) - r.clip.offset
-        var px = first
-        while (px < last) {
-            val a = ((tempo.seconds(view.beat(px)) - from) * 100).toInt() + 1; val b = ((tempo.seconds(view.beat(px + 2f)) - from) * 100).toInt() + 1
-            var peak = 0f
-            for (i in max(1, a)..min(wave.lastIndex, max(a, b))) peak = max(peak, wave[i])
-            val tallness = max(1f, min(1f, peak * r.clip.gain) * tall)
-            drawLine(lerp(base, Color.White, 0.55f), Offset(px, mid - tallness), Offset(px, mid + tallness), 2f)
-            px += 2f
-        }
-    }
-    if (r.notes.isNotEmpty()) {
-        val lo = r.notes.minOf { it.pitch }; val span = max(8, r.notes.maxOf { it.pitch } - lo + 1)
-        val y0 = at.y + bar + 3.dp.toPx(); val row = (top + height - 6.dp.toPx() - y0) / span
-        clipRect(max(0f, at.x), top, at.x + box.width, top + height) {
-            r.notes.forEach { n ->
-                if (n.start < r.length) drawRect(
-                    lerp(base, Color.White, 0.55f), Offset(view.x(r.start + n.start), y0 + (span - 1 - (n.pitch - lo)) * row),
-                    Size(max(2f, (n.length * view.pxPerBeat).toFloat() - 1f), max(2f, row * 0.85f)),
-                )
-            }
-        }
-    }
+    val light = lerp(base, Color.White, 0.55f)
+    r.pieces(tempo).forEach { p -> waves[p.clip.file]?.let { wave(view, tempo, it, p, at.y + bar, at.y + box.height, light) } }
+    noteStrip(view, r.notes, r.start, r.length, at.y + bar + 3.dp.toPx(), top + height - 6.dp.toPx(), light)
+    // Where the comp goes from one take to another.
+    if (r.isFolder) r.compParts().drop(1).forEach { (from) -> view.x(r.start + from).let { drawLine(Color.Black, Offset(it, at.y + bar), Offset(it, at.y + box.height), 1.5.dp.toPx()) } }
     if (selected) drawRoundRect(Color.White, at, box, radius, style = Stroke(2.dp.toPx()))
 }

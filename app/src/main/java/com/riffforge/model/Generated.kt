@@ -19,9 +19,16 @@ val Region.generated get() = session != null || pattern != null
 fun Project.refreshed(old: Project? = null): Project {
     if (old != null && old.chords === chords && old.bars.parts.sameAs(bars.parts) && old.markers === markers && old.tracks.size == tracks.size &&
         old.tracks.indices.all { i -> val a = old.tracks[i]; val b = tracks[i]; a.id == b.id && a.regions === b.regions && a.instrument == b.instrument && (a.strings === b.strings || a.strings == b.strings) }) return this
-    if (tracks.none { t -> t.regions.any { it.generated } }) return this
-    val before = old?.tracks?.flatMap { it.regions }?.filter { it.generated }?.associateBy { it.id }.orEmpty()
-    var p = copy(tracks = tracks.map { t ->
+    if (tracks.none { t -> t.regions.any { it.generated || it.isFolder } }) return this
+    val before = old?.tracks?.flatMap { it.regions }?.filter { it.generated || it.isFolder }?.associateBy { it.id }.orEmpty()
+    val settled = if (tracks.none { t -> t.regions.any { it.isFolder } }) this else copy(tracks = tracks.map { t ->
+        t.copy(regions = t.regions.map { r ->
+            val was = before[r.id]
+            val byHand = was != null && was.isFolder && was.takes === r.takes && was.comp === r.comp && was.notes !== r.notes && was.notes != r.notes
+            (if (byHand) r.writtenBack(was) else r).settled()
+        })
+    })
+    var p = settled.copy(tracks = settled.tracks.map { t ->
         t.copy(regions = t.regions.map { r ->
             val was = before[r.id]
             val byHand = was != null && was.notes !== r.notes && was.notes != r.notes
@@ -53,7 +60,7 @@ private fun List<Note>.tidy(length: Double): List<Note> = filter { it.start < le
     l.mapIndexed { i, n -> n.copy(length = max(MinNoteLength, minOf(n.length, (l.getOrNull(i + 1)?.start ?: length) - n.start))) }
 }.sortedWith(compareBy({ it.start }, { it.pitch }))
 
-fun Project.toMidiRegion(id: Long) = updateRegion(id) { it.copy(session = null, pattern = null) }
+fun Project.toMidiRegion(id: Long) = updateRegion(id) { it.copy(session = null, pattern = null, takes = emptyList(), comp = emptyList()) }
 
 /** Up to eight bars, or as far as the next region. */
 fun Project.addRegion(trackId: Long, bar: Int, kind: RegionKind): Project {

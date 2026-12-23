@@ -95,9 +95,19 @@ object AudioController {
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         if (old != null && live.sameArrangement(old, new)) return
         current = new
-        live.sendArrangement(new, audioDir)
+        live.sendArrangement(played(new), audioDir)
         val files = new.audioFiles()
         if (files != wantedFiles) { wantedFiles = files; loadAudio() }
+    }
+
+    private var hushed: Int? = null
+    private fun played(p: Project) = if (hushed == null) p else p.copy(tracks = p.tracks.map { if (it.slot == hushed) it.copy(regions = emptyList()) else it })
+
+    /** Leaves out the regions of one channel, which can still be played live: it is being recorded over. */
+    fun hush(slot: Int?) {
+        if (slot == hushed) return
+        hushed = slot
+        current?.let { live.sendArrangement(played(it), audioDir) }
     }
 
     // --- Instruments ---------------------------------------------------------------------
@@ -108,15 +118,17 @@ object AudioController {
     val instrumentError: StateFlow<String?> get() = packError
     private val packError = MutableStateFlow<String?>(null)
     private val requested = HashSet<Instrument>()  // main thread only
-    private val loadedInstruments = HashSet<Instrument>()
+    /** Instruments whose recordings are in memory. */
+    val ready: StateFlow<Set<Instrument>> get() = loadedInstruments
+    private val loadedInstruments = MutableStateFlow(emptySet<Instrument>())
 
     /** Slow the first time an instrument is used; it then stays in memory. Returns an error message or null. */
     @Synchronized private fun loadInstruments(wanted: Collection<Instrument>): String? {
-        for (i in wanted.toSet() - loadedInstruments) {
+        for (i in wanted.toSet() - loadedInstruments.value) {
             val pack = i.pack ?: continue
             val error = try { NativeEngine.loadInstrument(i.ordinal, openPack(pack)) } catch (e: IOException) { e.message.orEmpty() }
             if (error != null) return "The ${i.label} recordings could not be loaded. $error"
-            loadedInstruments += i
+            loadedInstruments.update { it + i }
         }
         return null
     }
@@ -148,7 +160,7 @@ object AudioController {
         }
         waves.update { w -> w.filterKeys { it in loadedFiles } }
         // The arrangement skipped what had not loaded when it was sent.
-        if (added) scope.launch(Dispatchers.Main) { current?.let { live.sendArrangement(it, audioDir) } }
+        if (added) scope.launch(Dispatchers.Main) { current?.let { live.sendArrangement(played(it), audioDir) } }
     }
 
     // --- Input and recording --------------------------------------------------------------

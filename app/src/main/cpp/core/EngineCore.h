@@ -155,7 +155,7 @@ private:
     Arrangement* mSong;
     size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;
     double mResumeAt = 0.0;   // where clips already under way pick up after a jump
-    bool mResume = false, mRecording = false;
+    bool mResume = false, mRecording = false, mCapturing = false;
     double mRecordFrom = 0.0;
     std::array<Held, kMaxTracks * kVoicesPerTrack> mHeld{};
     int mNumHeld = 0;

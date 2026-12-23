@@ -37,7 +37,7 @@ fun PlaySurface(vm: DawViewModel, modifier: Modifier = Modifier) {
     when {
         !track.instrument.hasNotes -> NoNotes(vm, track, modifier)
         track.instrument == Instrument.Sampler && track.samples.isEmpty() -> SamplerHint(vm, track, modifier)
-        track.instrument == Instrument.Drums -> DrumPads(vm, track, modifier)
+        track.instrument.isKit -> DrumPads(vm, track, modifier)
         track.instrument.isStringed -> {
             var keys by rememberSaveable { mutableStateOf(false) }
             val switch = @Composable { TextToggle(if (keys) "Fretboard" else "Keyboard", "Switch to ${if (keys) "fretboard" else "keyboard"}", false, { keys = !keys }, height = 36.dp) }
@@ -107,7 +107,7 @@ private val WhiteSteps = intArrayOf(0, 2, 4, 5, 7, 9, 11)
 @Composable
 private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: @Composable () -> Unit) {
     var octave by rememberSaveable(track.instrument) {
-        mutableIntStateOf(when (track.instrument) { Instrument.Guitar -> 2; Instrument.Bass -> 1; else -> 3 })
+        mutableIntStateOf(track.instrument.let { if (it.isBass) 1 else if (it.isStringed) 2 else it.middle / 12 - 2 })
     }
     val m = rememberTextMeasurer(32)
     val style = MaterialTheme.typography.labelSmall
@@ -170,7 +170,7 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
 
 @Composable
 private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: @Composable () -> Unit) {
-    val bass = track.instrument == Instrument.Bass
+    val bass = track.instrument.isBass
     val chord = vm.powerChord && !bass
     val strings = track.strings
     val m = rememberTextMeasurer(64)
@@ -226,20 +226,22 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
 
 // --- Drum pads ---------------------------------------------------------------------------------------
 
-private val Pads = listOf(49, 57, 52, 51, 42, 46, 48, 45, 36, 38, 41, 37)
+private val KitPads = listOf(49, 57, 52, 51, 42, 46, 48, 45, 36, 38, 41, 37)
+private val MachinePads = listOf(49, 51, 56, 37, 42, 46, 50, 45, 36, 38, 39, 41)
 
 @Composable
 private fun DrumPads(vm: DawViewModel, track: Track, modifier: Modifier) {
     val m = rememberTextMeasurer(32)
     val style = MaterialTheme.typography.labelLarge
     val sounding = remember(track.id) { mutableStateMapOf<PointerId, Touch>() }
+    val pads = if (track.instrument == Instrument.DrumMachine) MachinePads else KitPads
     BoxWithConstraints(modifier.background(Studio.Window).padding(6.dp)) {
         val cols = if (maxWidth > maxHeight * 1.6f) 6 else if (maxWidth > maxHeight * 0.7f) 4 else 3
-        val rows = Pads.size / cols
-        val locate = remember(cols) {
+        val rows = pads.size / cols
+        val locate = remember(cols, pads) {
             { at: Offset, size: IntSize ->
                 if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height) null
-                else ((at.y / size.height * rows).toInt() * cols + (at.x / size.width * cols).toInt()).let { Touch(listOf(Pads[it.coerceIn(Pads.indices)]), it) }
+                else ((at.y / size.height * rows).toInt() * cols + (at.x / size.width * cols).toInt()).let { Touch(listOf(pads[it.coerceIn(pads.indices)]), it) }
             }
         }
         Canvas(
@@ -248,7 +250,7 @@ private fun DrumPads(vm: DawViewModel, track: Track, modifier: Modifier) {
             }, locate = locate),
         ) {
             val w = size.width / cols; val h = size.height / rows; val gap = 4.dp.toPx(); val r = CornerRadius(10.dp.toPx())
-            Pads.forEachIndexed { i, p ->
+            pads.forEachIndexed { i, p ->
                 val at = Offset(i % cols * w + gap, i / cols * h + gap); val box = Size(w - 2 * gap, h - 2 * gap)
                 val on = sounding.values.any { it.lane == i }
                 drawRoundRect(if (on) Studio.track(track.slot) else Studio.Raised, at, box, r)

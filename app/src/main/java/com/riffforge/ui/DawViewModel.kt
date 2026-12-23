@@ -27,9 +27,12 @@ import com.riffforge.storage.displayName
 import com.riffforge.storage.readUpTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -54,12 +57,16 @@ class LiveState {
     var beat by mutableDoubleStateOf(0.0); private set
     var playing by mutableStateOf(false); private set
     var meterTick by mutableIntStateOf(0); private set
+    /** How often playback has gone back to the start of the cycle. */
+    var laps = 0; private set
     val levels = FloatArray(AudioController.MeterCount)
     private val raw = FloatArray(AudioController.MeterCount)
 
     fun poll() {
         playing = AudioController.isPlaying
-        beat = AudioController.position
+        val now = AudioController.position
+        if (playing && now < beat - 0.01) laps++
+        beat = now
         AudioController.takePeaks(raw)
         var moved = false
         for (i in raw.indices) {
@@ -232,6 +239,8 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         listProjects()
     }
 
+    /** Shows the sound browser for the selected track. */
+    var browsing by mutableStateOf(false)
     /** Shows the New Track dialog. An empty project has nothing else to offer, so it opens there. */
     var addingTrack by mutableStateOf(project.tracks.isEmpty())
 
@@ -330,6 +339,34 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** Sounds one note, on the selected track unless told otherwise. */
     fun preview(pitch: Int, on: Track? = track) { on?.takeIf { it.instrument.hasNotes }?.let { audition(it, listOf(Note(0, 0.0, 1.0, pitch))) } }
 
+    /** Puts a sound on the selected track and plays a little of it. */
+    fun useSound(s: Sound) {
+        val t = track ?: return
+        edit { it.useSound(t.id, s) }
+        effect = null
+        demonstrate()
+    }
+
+    private var demo: Job? = null
+    /** Plays a few notes on the selected track once its recordings are in memory, unless the song is running. */
+    private fun demonstrate() {
+        demo?.cancel()
+        val t = track ?: return
+        if (live.playing) return
+        demo = viewModelScope.launch {
+            withTimeoutOrNull(8000) { AudioController.ready.first { t.instrument.pack == null || t.instrument in it } } ?: return@launch
+            coroutineScope {
+                t.instrument.demonstration().forEach { n ->
+                    launch {
+                        delay((n.start * 1000).toLong())
+                        AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation)
+                        try { delay((n.length * 1000).toLong()) } finally { AudioController.noteOff(t.slot, n.pitch) }
+                    }
+                }
+            }
+        }
+    }
+
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
     fun deleteTrack(id: Long) = edit { it.deleteTrack(id) }
 
@@ -339,13 +376,24 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** At the playhead, on the snap grid unless that would miss the region. */
     fun splitRegion() {
         val r = region ?: return
-        val on = snap(live.beat, if (r.clip != null) 0.0 else snap.beats)
+        val on = snap(live.beat, if (r.isAudio) 0.0 else snap.beats)
         val at = if (on > r.start + MinNoteLength && on < r.end - MinNoteLength) on else live.beat
         edit { it.splitRegion(r.id, at) }
     }
     fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
     fun duplicateRegion() { regionId?.let { id -> edit { it.duplicateRegion(id) } } }
     fun deleteRegion() { regionId?.let { id -> edit { it.deleteRegion(id) } } }
+
+    // --- Takes ---------------------------------------------------------------------------------
+
+    /** Shows the notes of a take folder in the piano roll instead of its takes. */
+    var takeNotes by mutableStateOf(false)
+    fun packRegion() { regionId?.let { id -> val on = trackId; edit { it.packRegions(id) }; on?.let(::showNewest) } }
+    fun flattenTakes() { regionId?.let { id -> edit { it.flattenTakes(id) } } }
+    fun unpackTakes() {
+        val id = regionId ?: return
+        if (project.unpackTakes(id) == null) message = "There is not enough room: a project holds up to $MaxTracks tracks." else edit { it.unpackTakes(id) ?: it }
+    }
 
     // --- Audio files -------------------------------------------------------------------------
 
@@ -573,12 +621,20 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Transport and recording --------------------------------------------------------------------
 
-    private class LiveNote(val start: Double, val velocity: Float, val articulation: Articulation, val string: Int?, val expression: Expression)
+    private class LiveNote(val start: Double, val velocity: Float, val articulation: Articulation, val string: Int?, val expression: Expression, val lap: Int)
     private val held = HashMap<Pair<Long, Int>, LiveNote>()
     private var recordFrom = 0.0
     @Volatile private var latencyMs = 0.0  // last known: devices stop reporting it for a moment after an underrun
     private var recordKey = ""
     private var recordRegion: Long? = null
+    private val settings = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    /** Whether MIDI recorded over a region, or round the cycle, makes takes. Otherwise it is added to the region. Audio always makes takes. */
+    var midiTakes by mutableStateOf(settings.getBoolean("midiTakes", true)); private set
+    fun toggleMidiTakes() { midiTakes = !midiTakes; settings.edit().putBoolean("midiTakes", midiTakes).apply() }
+    /** Notes recorded as takes, in song time, by pass of the cycle. Null while they go straight into a region. */
+    private var passes: java.util.TreeMap<Int, MutableList<Note>>? = null
+    /** Where recording into takes began, and on which track, for showing it as it goes on. */
+    var takeFrom by mutableStateOf<Pair<Long, Double>?>(null); private set
 
     fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
 
@@ -590,8 +646,11 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         val take = take
         if (take != null) { finishTake(take); return }
         finishHeldNotes()
-        recording = false
+        val recorded = passes; val on = takeFrom?.first; val at = heardBeat()
+        recording = false; passes = null; takeFrom = null
         AudioController.stopTransport()
+        AudioController.hush(null)
+        if (recorded != null && on != null) keepPasses(on, recorded, at)
     }
 
     fun toStart() {
@@ -611,19 +670,42 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         val t = track ?: return
         if (busy) return
         if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
-        recordFrom = project.bars.down(max(0.0, live.beat))
+        recordFrom = if (project.loopOn) project.loopStart else project.bars.down(max(0.0, live.beat))
         val countIn = if (countIn) project.bars.barLength(recordFrom) else 0.0
         if (t.instrument == Instrument.Audio) { startTake(t, countIn); return }
         recordKey = "record${System.nanoTime()}"
         recordRegion = null
+        if (midiTakes && (project.loopOn || t.regions.any { it.end > recordFrom + 0.01 })) {
+            passes = java.util.TreeMap()
+            takeFrom = t.id to recordFrom
+            // What was played before would only be in the way of playing it better.
+            AudioController.hush(t.slot)
+        }
         recording = true
         AudioController.play(recordFrom, countIn)
     }
 
+    /** Makes takes of what was played. Passes without notes are not worth keeping. */
+    private fun keepPasses(trackId: Long, passes: java.util.TreeMap<Int, MutableList<Note>>, stopped: Double) {
+        if (passes.isEmpty()) return
+        val cycle = project.loopOn
+        val whole = if (cycle) project.loopEnd - project.loopStart else 0.0
+        val last = live.laps
+        val takes = passes.map { (lap, notes) ->
+            val length = if (!cycle) project.bars.up(notes.maxOf { it.end }) - recordFrom
+                else if (lap == last) min(whole, max(stopped - recordFrom, notes.maxOf { it.end } - recordFrom)) else whole
+            Performance(recordFrom, length, notes.map { it.copy(start = it.start - recordFrom) })
+        }
+        edit { it.addPerformances(trackId, takes) }
+        showNewest(trackId)
+    }
+
+    private fun showNewest(trackId: Long) { project.track(trackId)?.regions?.lastOrNull()?.let { regionId = it.id; notes = emptySet() } }
+
     // --- Audio input ----------------------------------------------------------------------------
 
-    private class Take(val track: Long, val file: File, val from: Double)
-    private var take: Take? = null
+    private class AudioTake(val track: Long, val file: File, val from: Double)
+    private var take: AudioTake? = null
 
     /** Plays the input through a track's effects. Needs the microphone permission. */
     fun monitor(id: Long?) {
@@ -637,32 +719,36 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startTake(t: Track, countIn: Double) {
-        val new = Take(t.id, audio.newRecording(), recordFrom)
+        val new = AudioTake(t.id, audio.newRecording(), recordFrom)
         busy = true
+        AudioController.hush(t.slot)
         viewModelScope.launch {
             val error = AudioController.startRecording(new.file, new.from, countIn)
             busy = false
-            if (error != null) { message = error; new.file.delete(); if (monitored == null) AudioController.setInput(false, null); return@launch }
+            if (error != null) { AudioController.hush(null); message = error; new.file.delete(); if (monitored == null) AudioController.setInput(false, null); return@launch }
             take = new
+            takeFrom = t.id to new.from
             recording = true
         }
     }
 
-    private fun finishTake(done: Take) {
+    private fun finishTake(done: AudioTake) {
         take = null
+        takeFrom = null
         recording = false
         busy = true
         // What is played arrives late by the way out and the way in; the clip skips that much.
         val late = (latencyMs + (stats?.inputLatencyMs ?: latencyMs)) / 1000
         viewModelScope.launch {
             val error = AudioController.finishRecording()
+            AudioController.hush(null)
             if (monitored == null) AudioController.setInput(false, null)
             busy = false
             if (error != null) message = error
             val seconds = (done.file.length() - 44) / 4.0 / (stats?.sampleRate ?: com.riffforge.storage.LibraryRate) - late
             if (seconds < 0.1 || project.track(done.track) == null) { done.file.delete(); return@launch }
-            edit { it.addClip(done.track, AudioClip(done.file.name, late), done.from, seconds) }
-            regionId = project.track(done.track)?.regions?.lastOrNull()?.id
+            edit { it.addPerformances(done.track, it.passesOf(done.file.name, late, seconds, done.from)) }
+            showNewest(done.track)
             saveNow()
         }
     }
@@ -703,7 +789,13 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     private fun sound(t: Track, n: Note) =
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
     private fun remember(t: Track, n: Note, at: Double, withString: Boolean) {
-        if (recording) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression)
+        if (recording) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression, lapAt(at))
+    }
+
+    /** Which pass of the cycle a moment just gone belongs to: the count changes once a frame, and notes come at any time. */
+    private fun lapAt(beat: Double): Int {
+        val half = (project.loopEnd - project.loopStart) / 2
+        return live.laps + if (!project.loopOn || !live.playing) 0 else if (beat < live.beat - half) 1 else if (beat > live.beat + half) -1 else 0
     }
 
     fun noteOff(t: Track, pitch: Int) {
@@ -721,6 +813,11 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         if (n.start < recordFrom - 0.25) return  // played during the count-in
         val start = max(recordFrom, n.start)
         val end = if (now < start) project.loopEnd else now  // the cycle wrapped while the note was held
+        passes?.let { all ->
+            if (track != takeFrom?.first) return@let
+            all.getOrPut(n.lap) { mutableListOf() } += Note(0, start, max(MinNoteLength, end - start), pitch, n.velocity, n.articulation, n.string, n.expression)
+            return
+        }
         val firstNew = project.nextId
         edit(recordKey) {
             it.addNote(track, Note(0, start, max(MinNoteLength, end - start), pitch, n.velocity, n.articulation, n.string, n.expression), recordRegion, Double.MAX_VALUE)

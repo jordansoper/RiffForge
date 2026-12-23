@@ -67,8 +67,15 @@ data class EffectSlot(
 
 data class ChainPreset(val name: String, val instruments: Set<Instrument>, val effects: List<EffectSlot>)
 
-private fun fx(type: EffectType, vararg v: Pair<Int, Number>) = EffectSlot(type, values = v.associate { it.first to it.second.toFloat() })
-private val Synths = setOf(Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad)
+internal fun fx(type: EffectType, vararg v: Pair<Int, Number>) = EffectSlot(type, values = v.associate { it.first to it.second.toFloat() })
+private val Synths = setOf(Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad, Instrument.Pluck, Instrument.DrawbarOrgan)
+private val Pianos = setOf(Instrument.Piano, Instrument.UprightPiano)
+private val Orchestra = setOf(
+    Instrument.Strings, Instrument.Pizzicato, Instrument.Violin, Instrument.Trumpet, Instrument.Trombone, Instrument.FrenchHorn, Instrument.Tuba,
+    Instrument.Flute, Instrument.Clarinet, Instrument.Oboe, Instrument.Bassoon, Instrument.Harp, Instrument.Marimba, Instrument.Glockenspiel,
+)
+private val Kits = Instrument.entries.filter { it.isKit }.toSet()
+private val Basses = Instrument.entries.filter { it.isBass }.toSet()
 private val Mixing = setOf(Instrument.Bus, Instrument.Master)
 
 val ChainPresets = listOf(
@@ -92,26 +99,40 @@ val ChainPresets = listOf(
         fx(EffectType.Compressor, 0 to -26, 1 to 3, 4 to 5), fx(EffectType.Amp, 0 to 3, 2 to 4, 3 to 6.5, 6 to 0, 5 to 0),
         fx(EffectType.Chorus, 0 to 0.6, 2 to 45), fx(EffectType.Reverb, 0 to 65, 3 to 30),
     )),
-    ChainPreset("Growl Bass", setOf(Instrument.Bass), listOf(
+    ChainPreset("Growl Bass", setOf(Instrument.Bass, Instrument.SynthBass), listOf(
         fx(EffectType.Compressor, 0 to -22, 1 to 5, 4 to 4), fx(EffectType.Overdrive, 0 to 30, 1 to 45, 2 to 0),
         fx(EffectType.Eq, 1 to 3, 2 to 500, 3 to -3, 7 to 6000),
     )),
-    ChainPreset("Clean Bass", setOf(Instrument.Bass), listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
-    ChainPreset("Natural Kit", setOf(Instrument.Drums), listOf(
+    ChainPreset("Clean Bass", Basses, listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
+    ChainPreset("Natural Kit", Kits, listOf(
         fx(EffectType.Compressor, 0 to -12, 1 to 2, 2 to 20, 3 to 120, 4 to 1), fx(EffectType.Reverb, 0 to 35, 1 to 50, 3 to 8),
     )),
-    ChainPreset("Punchy Metal Kit", setOf(Instrument.Drums), listOf(
+    ChainPreset("Punchy Metal Kit", Kits, listOf(
         fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -2, 4 to 3500, 5 to 1.5, 6 to 1),
         fx(EffectType.Reverb, 0 to 30, 1 to 45, 3 to 10),
     )),
-    ChainPreset("Huge Room Kit", setOf(Instrument.Drums), listOf(
+    ChainPreset("Huge Room Kit", Kits, listOf(
         fx(EffectType.Reverb, 0 to 58, 1 to 25, 3 to 28), fx(EffectType.Compressor, 0 to -22, 1 to 6, 2 to 20, 4 to 5),
     )),
-    ChainPreset("Concert Grand", setOf(Instrument.Piano), listOf(fx(EffectType.Eq, 0 to 40, 6 to 2), fx(EffectType.Reverb, 0 to 55, 3 to 18))),
+    ChainPreset("Concert Grand", Pianos, listOf(fx(EffectType.Eq, 0 to 40, 6 to 2), fx(EffectType.Reverb, 0 to 55, 3 to 18))),
+    ChainPreset("Chamber", Orchestra + Pianos + Instrument.NylonGuitar + Instrument.UprightBass, listOf(fx(EffectType.Reverb, 0 to 35, 1 to 55, 3 to 14))),
+    ChainPreset("Concert Hall", Orchestra + Pianos + Instrument.NylonGuitar + Instrument.PipeOrgan, listOf(fx(EffectType.Reverb, 0 to 72, 1 to 45, 2 to 25, 3 to 26))),
+    ChainPreset("Close and Warm", Orchestra + Pianos + Instrument.NylonGuitar + Instrument.UprightBass, listOf(
+        fx(EffectType.Compressor, 0 to -20, 1 to 2.5, 4 to 2), fx(EffectType.Eq, 0 to 40, 1 to 1.5, 6 to -2),
+    )),
+    ChainPreset("Dusty Tape", Kits + Pianos + Synths, listOf(
+        fx(EffectType.Eq, 0 to 90, 6 to -4, 7 to 6500), fx(EffectType.Overdrive, 0 to 12, 1 to 35, 2 to 0), fx(EffectType.Compressor, 0 to -22, 1 to 4, 4 to 2),
+    )),
+    ChainPreset("Overdriven Organ", setOf(Instrument.DrawbarOrgan), listOf(
+        fx(EffectType.Overdrive, 0 to 35, 1 to 45, 2 to -3), fx(EffectType.Chorus, 0 to 5.5, 1 to 25, 2 to 40), fx(EffectType.Reverb, 0 to 40, 3 to 14),
+    )),
+    ChainPreset("Echo Pluck", setOf(Instrument.Pluck, Instrument.Lead, Instrument.Marimba, Instrument.Glockenspiel), listOf(
+        fx(EffectType.Delay, 0 to 3, 1 to 45, 3 to 30), fx(EffectType.Reverb, 0 to 60, 3 to 20),
+    )),
     ChainPreset("Shared Reverb", Mixing, listOf(fx(EffectType.Eq, 0 to 200, 7 to 9000), fx(EffectType.Reverb, 0 to 60, 3 to 100))),
     ChainPreset("Parallel Crush", Mixing, listOf(fx(EffectType.Compressor, 0 to -34, 1 to 10, 2 to 2, 3 to 80, 4 to 10))),
     ChainPreset("Mix Glue", Mixing, listOf(fx(EffectType.Compressor, 0 to -14, 1 to 2, 2 to 30, 3 to 150, 4 to 1.5), fx(EffectType.Eq, 0 to 28, 6 to 1))),
-    ChainPreset("Dark Cinematic", setOf(Instrument.Piano) + Synths, listOf(
+    ChainPreset("Dark Cinematic", Pianos + Synths + Orchestra, listOf(
         fx(EffectType.Eq, 6 to -8, 7 to 5000), fx(EffectType.Delay, 0 to 4, 3 to 20), fx(EffectType.Reverb, 0 to 80, 3 to 40),
     )),
     ChainPreset("Wide Space", Synths, listOf(fx(EffectType.Chorus, 2 to 45), fx(EffectType.Delay, 3 to 18), fx(EffectType.Reverb, 0 to 65, 3 to 28))),

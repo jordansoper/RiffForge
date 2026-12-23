@@ -23,6 +23,14 @@ private val Instrument.program get() = when (this) {
     Instrument.ElectricPiano -> 4
     Instrument.Lead -> 81    // saw lead
     Instrument.Pad -> 89     // warm pad
+    Instrument.NylonGuitar -> 24; Instrument.UprightBass -> 32; Instrument.UprightPiano -> 1
+    Instrument.PipeOrgan -> 19; Instrument.DrawbarOrgan -> 16; Instrument.Harp -> 46
+    Instrument.Marimba -> 12; Instrument.Glockenspiel -> 9
+    Instrument.Strings -> 48; Instrument.Pizzicato -> 45; Instrument.Violin -> 40
+    Instrument.Trumpet -> 56; Instrument.Trombone -> 57; Instrument.Tuba -> 58; Instrument.FrenchHorn -> 60
+    Instrument.Oboe -> 68; Instrument.Bassoon -> 70; Instrument.Clarinet -> 71; Instrument.Flute -> 73
+    Instrument.JazzKit -> 32; Instrument.DrumMachine -> 25  // on the drum channel, these choose a kit
+    Instrument.SynthBass -> 38; Instrument.Pluck -> 84
     else -> 0
 }
 
@@ -101,7 +109,7 @@ fun Project.toMidi(splitTechniques: Boolean = false): ByteArray {
         val starts = notes.map { (it.start * TicksPerQuarter).roundToLong() }.sorted()
         val parts = if (splitTechniques && t.instrument.isStringed) notes.groupBy { if (it.articulation.isSlur) Articulation.Open else it.articulation }.toSortedMap() else mapOf(null to notes)
         // A track's parts share its channel: same instrument, volume and pan.
-        val channel = if (t.instrument == Instrument.Drums) DrumChannel else melodic[used++ % melodic.size]
+        val channel = if (t.instrument.isKit) DrumChannel else melodic[used++ % melodic.size]
         parts.forEach { (technique, part) ->
             chunks += TrackWriter().apply {
                 meta(0x03, (if (technique == null || technique == Articulation.Open) t.name else "${t.name} (${technique.label})").toByteArray())

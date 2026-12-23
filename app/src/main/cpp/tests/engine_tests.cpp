@@ -149,10 +149,40 @@ static void countInClicksButHoldsNotes() {
 }
 
 static void everyInstrumentSounds() {
-    for (int i = 0; i < int(Instrument::Sampler); ++i) {
-        auto e = engine(Instrument(i)); e->post(note(0, 38));
+    for (int i = 0; i < int(Instrument::Count); ++i) {
+        const auto type = Instrument(i);
+        auto e = engine(type); e->post(note(0, isKit(type) || isBass(type) ? 38 : 64));
         auto b = run(*e, 24000);
-        CHECK(rms(b, 0, 24000) > 0.01); CHECK(sane(b));
+        const double level = rms(b, 0, 24000);
+        if (!hasVoices(type)) { CHECK(level == 0); continue; }
+        // Changing a track's instrument should not make anyone reach for the volume.
+        if (level < 0.015 || level > 0.3 || !sane(b)) { std::printf("instrument %d sounds at %.3f\n", i, level); ++gFailures; }
+    }
+}
+
+// A held note goes on evenly: no fading, pumping or clicking where the recording loops.
+static void heldNotesHold() {
+    for (int i = 0; i < int(Instrument::Count); ++i) {
+        const auto type = Instrument(i);
+        if (!isHeld(type)) continue;
+        const bool low = type == Instrument::Tuba, high = type == Instrument::Violin || type == Instrument::Flute || type == Instrument::Oboe;
+        for (int n : low ? std::vector<int>{34, 46} : high ? std::vector<int>{67, 81} : std::vector<int>{50, 64}) {
+            auto e = engine(type); e->post(note(0, n));
+            const auto b = run(*e, 48000 * 8);
+            const double first = rms(b, 48000, 96000), last = rms(b, 48000 * 7, 48000 * 8);
+            double least = 9, most = 0, jump = 0, usual = 0;
+            for (size_t w = 48000; w + 9600 <= 48000 * 8; w += 4800) { const double v = rms(b, w, w + 9600); least = std::min(least, v); most = std::max(most, v); }
+            for (size_t k = 48000; k + 480 <= 48000 * 8; k += 480) {  // the sharpest bend in the wave, against how sharp it usually is
+                double bend = 0;
+                for (size_t j = k; j < k + 480; ++j) bend = std::max(bend, std::fabs(double(b[2 * j]) - 2 * b[2 * j - 2] + b[2 * j - 4]));
+                jump = std::max(jump, bend); usual += bend / 700;
+            }
+            if (std::fabs(20 * std::log10(last / first)) > 3 || most / least > 3 || jump > 5 * usual) {
+                std::printf("instrument %d note %d: %.1f dB later, swings %.1f, sharpest bend %.1f\n", i, n, 20 * std::log10(last / first), most / least, jump / usual); ++gFailures;
+            }
+            e->post({Event::Type::NoteOff, 0, uint8_t(n)}); run(*e, 48000);
+            CHECK(rms(run(*e, 4800), 0, 4800) < 1e-3);
+        }
     }
 }
 
@@ -160,12 +190,19 @@ static void pitchedInstrumentsAreInTune() {
     const auto check = [](Instrument i, int n) {
         auto e = engine(i); e->post(note(0, n, Articulation::Open, 0.7f));
         const double want = 440 * std::exp2((n - 69) / 12.0), cents = 1200 * std::log2(pitch(run(*e, 48000), want) / want);
-        const bool keys = InstrumentPack::get(i) && (i == Instrument::Piano || i == Instrument::ElectricPiano);  // real ones are tuned by ear
-        if (std::fabs(cents) > (keys ? 10 : 6)) { std::printf("instrument %d note %d is %.1f cents off\n", int(i), n, cents); ++gFailures; }
+        const bool keys = InstrumentPack::get(i) && (isPiano(i) || i == Instrument::ElectricPiano || i > Instrument::Master);  // real ones are tuned by ear
+        const bool blown = keys && isHeld(i);  // players settle into a note over its first moments, which this measures
+        if (std::fabs(cents) > (blown ? 15 : keys ? 10 : 6)) { std::printf("instrument %d note %d is %.1f cents off\n", int(i), n, cents); ++gFailures; }
     };
     for (int n : {28, 33, 36, 40, 52, 64, 76}) check(Instrument::Guitar, n);  // 8-string low E upwards
     for (int n : {23, 28, 40, 52}) check(Instrument::Bass, n);
     for (int n : {36, 48, 60, 72}) { check(Instrument::Piano, n); check(Instrument::ElectricPiano, n); }
+    for (int n : {45, 57, 69}) check(Instrument::NylonGuitar, n);
+    for (int n : {28, 38, 47}) { check(Instrument::UprightBass, n); check(Instrument::Tuba, n); }
+    for (auto i : {Instrument::UprightPiano, Instrument::PipeOrgan, Instrument::Harp, Instrument::Strings, Instrument::DrawbarOrgan, Instrument::Pluck})
+        for (int n : {48, 60, 72}) check(i, n);
+    for (auto i : {Instrument::Trombone, Instrument::FrenchHorn, Instrument::Bassoon}) for (int n : {48, 55, 62}) check(i, n);
+    for (auto i : {Instrument::Violin, Instrument::Trumpet, Instrument::Flute, Instrument::Clarinet, Instrument::Oboe, Instrument::Marimba}) for (int n : {64, 70, 79}) check(i, n);
 }
 
 static void articulationsDiffer() {
@@ -255,7 +292,7 @@ static void denseLoadStaysBoundedWithoutAllocating() {
     auto e = std::make_unique<EngineCore>();
     std::vector<SeqNote> song;
     for (int i = 0; i < 2000; ++i) song.push_back({i * 0.05, i * 0.05 + 0.3, uint8_t(i % 8), uint8_t(24 + i * 7 % 60), Articulation(i & 3), 1.f});
-    for (int t = 0; t < 8; ++t) { e->setInstrument(t, t % 7); e->setFxChain(t, allFx()); }
+    for (int t = 0; t < 8; ++t) { e->setInstrument(t, t * 5 % int(Instrument::Count)); e->setFxChain(t, allFx()); }
     e->setSequence(song); e->setLoop(true, 0, 16); e->post({Event::Type::Play});
     gAllocs = 0;
     for (int i = 0; i < 60; ++i) {
@@ -776,13 +813,14 @@ static void inputIsMonitoredAndRecorded() {
     Recorder r(*e);
     r.start(path, 48000);
     e->setBpm(120);
-    e->setLoop(true, 0, 1);  // a take ignores the cycle
+    e->setLoop(true, 0, 1);  // a take goes round with the cycle, and is written in one piece
     Event go{Event::Type::Play}; go.position = 0.3; go.countIn = 2; go.record = true;
     e->post(go);
     const int64_t begun = clock;
     play(48000);
     CHECK(e->recording());
     play(48000);
+    CHECK(e->position() < 1);
     e->post({Event::Type::Stop});
     play(96);
     CHECK(!e->recording());
@@ -882,7 +920,13 @@ static std::vector<uint8_t> packFile(const char* name) {
 }
 static void loadPacks() {
     const std::pair<Instrument, const char*> all[] = {{Instrument::Guitar, "guitar"}, {Instrument::Bass, "bass"},
-        {Instrument::Drums, "drums"}, {Instrument::Piano, "piano"}, {Instrument::ElectricPiano, "rhodes"}};
+        {Instrument::Drums, "drums"}, {Instrument::Piano, "piano"}, {Instrument::ElectricPiano, "rhodes"},
+        {Instrument::NylonGuitar, "nylon"}, {Instrument::UprightBass, "uprightbass"}, {Instrument::UprightPiano, "upright"},
+        {Instrument::PipeOrgan, "organ"}, {Instrument::Harp, "harp"}, {Instrument::Marimba, "marimba"}, {Instrument::Glockenspiel, "glockenspiel"},
+        {Instrument::Strings, "strings"}, {Instrument::Pizzicato, "pizzicato"}, {Instrument::Violin, "violin"}, {Instrument::Trumpet, "trumpet"},
+        {Instrument::Trombone, "trombone"}, {Instrument::FrenchHorn, "horn"}, {Instrument::Tuba, "tuba"}, {Instrument::Flute, "flute"},
+        {Instrument::Clarinet, "clarinet"}, {Instrument::Oboe, "oboe"}, {Instrument::Bassoon, "bassoon"}, {Instrument::JazzKit, "jazzkit"},
+        {Instrument::DrumMachine, "drummachine"}};
     for (const auto& [type, name] : all) {
         const auto bytes = packFile(name);
         InstrumentPack::publish(type, InstrumentPack::load(bytes.data(), bytes.size(), type));
@@ -913,7 +957,8 @@ static void everyKeyHasARecording() {
                 if (n >= low && n <= high) CHECK(std::fabs(p.pitch - float(n)) < 3.6f);
             }
     for (int n : {35, 36, 37, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59})
-        CHECK(InstrumentPack::get(Instrument::Drums)->pick(InstrumentPack::Note, n, 0.9f, 0).recording);
+        for (auto kit : {Instrument::Drums, Instrument::JazzKit, Instrument::DrumMachine})
+            CHECK(InstrumentPack::get(kit)->pick(InstrumentPack::Note, n, 0.9f, 0).recording);
     CHECK(!InstrumentPack::get(Instrument::Drums)->pick(InstrumentPack::Note, 90, 0.9f, 0).recording);
 }
 static void repeatsUseDifferentTakes() {
@@ -990,7 +1035,7 @@ int main() {
     // Everything about notes must hold for the recordings as well.
     damagedPacksAreRefused();
     loadPacks();
-    everyKeyHasARecording(); repeatsUseDifferentTakes(); harderIsLouder(); electricPianoLoopsAndDiesAway();
+    everyKeyHasARecording(); repeatsUseDifferentTakes(); harderIsLouder(); electricPianoLoopsAndDiesAway(); heldNotesHold();
     std::printf("with recordings\n");
     exportMatchesPlayback(); sequencedNotesStartOnTheirExactFrame(); loopRepeatsAndEditsApplyLive(); sequencedNotesEndAndSurviveDeletion();
     everyInstrumentSounds(); pitchedInstrumentsAreInTune(); articulationsDiffer(); noteOffAndPanicSilence(); muteSoloAndPan();

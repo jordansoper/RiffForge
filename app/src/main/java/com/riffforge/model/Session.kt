@@ -11,8 +11,10 @@ import kotlin.random.Random
 enum class Player(val label: String) { Drummer("Drummer"), Bassist("Bass Player"), Keyboardist("Keyboard Player") }
 
 val Instrument.player get() = when (this) {
-    Instrument.Drums -> Player.Drummer; Instrument.Bass -> Player.Bassist
-    Instrument.Piano, Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad -> Player.Keyboardist
+    Instrument.Drums, Instrument.JazzKit, Instrument.DrumMachine -> Player.Drummer
+    Instrument.Bass, Instrument.UprightBass, Instrument.SynthBass -> Player.Bassist
+    Instrument.Piano, Instrument.UprightPiano, Instrument.ElectricPiano, Instrument.PipeOrgan, Instrument.DrawbarOrgan, Instrument.Lead, Instrument.Pad,
+    Instrument.Pluck, Instrument.Harp, Instrument.Marimba, Instrument.Strings, Instrument.Pizzicato -> Player.Keyboardist
     else -> null
 }
 
@@ -91,7 +93,7 @@ private fun Project.barsIn(r: Region) = (bars.bar(r.start)..bars.bar(r.end - 1e-
 
 /** Song times at which a track plays. From drums, only the kick counts. */
 private fun Project.rhythmOf(id: Long): List<Double>? = track(id)?.let { t ->
-    t.regions.flatMap { r -> r.notes.filter { it.start < r.length && (t.instrument != Instrument.Drums || it.pitch in 35..36) }.map { r.start + it.start } }.sorted()
+    t.regions.flatMap { r -> r.notes.filter { it.start < r.length && (!t.instrument.isKit || it.pitch in 35..36) }.map { r.start + it.start } }.sorted()
         .fold(mutableListOf<Double>()) { l, b -> l.apply { if (isEmpty() || b - last() > 0.1) add(b) } }
 }
 
@@ -181,7 +183,7 @@ private fun Project.hits(r: Region, b: Bar, rhythm: String, follow: List<Double>
 }
 
 private fun Project.bass(t: Track, r: Region, s: Session, bars: List<Bar>): List<Played> = buildList {
-    val low = t.strings.min().coerceAtLeast(12)
+    val low = if (t.instrument.isStringed) t.strings.min().coerceAtLeast(12) else 28
     val follow = s.follow?.let(::rhythmOf)
     val short = when (s.style) { Style.Funk -> 0.55; Style.HipHop, Style.House -> 0.75; Style.Metal, Style.Rock -> 0.9; else -> 0.97 }
     fun root(c: Chord) = low + Math.floorMod(c.lowest - low, 12) + 12 * s.octave.coerceIn(0, 1)

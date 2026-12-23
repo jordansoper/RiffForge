@@ -19,6 +19,16 @@ Bass Guitar, Drum Kit, muted strings and pick scrapes: Growlybass, Big Rusty Dru
 https://github.com/sfzinstruments
 
 
+Classical Guitar: Spanish Classical Guitar by FreePats, CC0.
+https://github.com/freepats/spanish-classical-guitar
+
+Orchestra, Upright Bass, Upright Piano, Pipe Organ, Harp, Marimba and Glockenspiel: VSCO 2 Community Edition by Versilian Studios, CC0.
+https://github.com/sgossner/VSCO-2-CE
+
+Jazz Kit: Virtuosity Drums by Versilian Studios and Karoryfer Samples, CC0.
+https://github.com/sfzinstruments/virtuosity_drums
+
+
 DR_FLAC
 https://github.com/mackron/dr_libs
 By David Reid. Public domain.

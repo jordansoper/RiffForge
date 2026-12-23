@@ -8,7 +8,6 @@ namespace {
 constexpr auto kRelaxed = std::memory_order_relaxed;
 bool validTrack(int t) { return t >= 0 && t < kMaxTracks; }
 bool validChannel(int c) { return c >= 0 && c < kChannels; }
-bool stringed(Instrument i) { return i == Instrument::Guitar || i == Instrument::Bass; }
 
 // Transparent below 0.7, then bends smoothly into a hard ceiling of 1.0.
 float softClip(float x) {
@@ -132,12 +131,12 @@ void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sen
 void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const Technique& technique) noexcept {
     auto& voices = mVoices[t];
     const auto type = static_cast<Instrument>(mParams[t].instrument.load(kRelaxed));
-    if (playSample(type, t, note, velocity) || type >= Instrument::Sampler) return;
-    const bool closedHat = type == Instrument::Drums && (note == 42 || note == 44);
+    if (playSample(type, t, note, velocity) || !hasVoices(type)) return;
+    const bool closedHat = isKit(type) && (note == 42 || note == 44);
 
-    const int string = stringed(type) ? technique.string : kAnyString;
+    const int string = isStringed(type) ? technique.string : kAnyString;
 
-    if (stringed(type) && (art == Articulation::Legato || art == Articulation::Slide || art == Articulation::Tap)) {
+    if (isStringed(type) && (art == Articulation::Legato || art == Articulation::Slide || art == Articulation::Tap)) {
         Voice* ringing = nullptr;  // the latest note, on this string if we know which
         for (auto& v : voices)
             if (v.canSlur() && v.string() == string && (!ringing || v.age() > ringing->age())) ringing = &v;
@@ -218,7 +217,7 @@ EngineCore::Player& EngineCore::freePlayer() noexcept {
 }
 
 bool EngineCore::playSample(Instrument type, int t, int note, float velocity) noexcept {
-    const bool drums = type == Instrument::Drums;
+    const bool drums = isKit(type);
     if (!drums && type != Instrument::Sampler) return false;
     const Zone* zone = nullptr;
     for (const auto& z : mSong->zones)
@@ -276,13 +275,14 @@ void EngineCore::handle(const Event& e) noexcept {
             mTransport.play(e.position - e.countIn);
             mRecording = e.record;
             mRecordFrom = e.position;
+            mCapturing = false;
             break;
         case Event::Type::Seek:
             if (mTransport.playing()) chokeAll();
             locate(e.position, e.position);
             mCountInEnd = -1e18;
             break;
-        case Event::Type::Stop: mTransport.stop(); chokeAll(); mRecording = false; break;
+        case Event::Type::Stop: mTransport.stop(); chokeAll(); mRecording = mCapturing = false; break;
         case Event::Type::AllNotesOff: chokeAll(); break;
     }
 }
@@ -347,8 +347,8 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
         while (mTempoCursor < mSong->tempos.size() && due(mSong->tempos[mTempoCursor].at)) { ++mTempoCursor; mTransport.setBpm(tempo()); }
     };
     tempoChanges();
-    if (mRecording) due(mRecordFrom);  // so a take starts on its exact frame
-    else if (mLoop.load(kRelaxed)) {
+    if (mRecording && !mCapturing) due(mRecordFrom);  // so a take starts on its exact frame
+    if (mLoop.load(kRelaxed)) {
         const double end = mLoopEnd.load(kRelaxed);
         if (mTransport.framesUntil(end) > 0.0) mLoopArmed = true;  // starting past the end plays on
         if (mLoopArmed && due(end)) {
@@ -515,7 +515,9 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
             for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
         renderPlayers(pos, n);
         renderClick(pos, pos + n);
-        if (input && mRecording && mTransport.playing() && mTransport.framesUntil(mRecordFrom) <= 0.0) mRecorded.push(input + pos, static_cast<size_t>(n));
+        // Once begun a take runs on through the cycle, one pass after another.
+        if (mRecording && mTransport.playing() && mTransport.framesUntil(mRecordFrom) <= 0.0) mCapturing = true;
+        if (input && mCapturing) mRecorded.push(input + pos, static_cast<size_t>(n));
         mTransport.advance(n);
         pos += n;
     }

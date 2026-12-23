@@ -102,21 +102,25 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mPack = InstrumentPack::get(type);
     if (mPack) { startRecorded(art, take); return; }
     switch (type) {
-        case Instrument::Guitar: startString(false, art); break;
-        case Instrument::Bass: startString(true, art); break;
-        case Instrument::Drums: startDrum(); break;
-        case Instrument::Piano: startPiano(); break;
+        case Instrument::Guitar: case Instrument::NylonGuitar: startString(false, art); break;
+        case Instrument::Bass: case Instrument::UprightBass: startString(true, art); break;
+        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: startDrum(); break;
+        case Instrument::Piano: case Instrument::UprightPiano: startPiano(); break;
         default: startSynth(); break;
     }
 }
 
 void Voice::release() {
-    if (mType == Instrument::Drums || mReleasing) return;  // drums are one-shots
+    if (isKit(mType) || mReleasing) return;  // drums are one-shots
     mReleasing = true;
     float t = 0.25f;
-    if (mType == Instrument::Guitar || mType == Instrument::Bass) t = 0.08f;  // fretting hand lifts
+    if (isStringed(mType)) t = 0.08f;  // fretting hand lifts
     if (mType == Instrument::Pad) t = 1.4f;
-    if (mPack && mType == Instrument::Piano) t = 0.45f;  // felt meets a real string less abruptly
+    if (mType == Instrument::Strings) t = 0.5f;
+    if (mType == Instrument::DrawbarOrgan) t = 0.05f;
+    // Nobody damps these.
+    if (mType == Instrument::Harp || mType == Instrument::Marimba || mType == Instrument::Glockenspiel || mType == Instrument::Pizzicato) t = 3.f;
+    if (mPack && isPiano(mType)) t = 0.45f;  // felt meets a real string less abruptly
     mGateDecay = std::min(mGateDecay, decay(t));
 }
 
@@ -127,7 +131,7 @@ void Voice::choke() {
 }
 
 void Voice::damp() {
-    if (!mPack || mType != Instrument::Drums) { choke(); return; }
+    if (!mPack || !isKit(mType)) { choke(); return; }
     mReleasing = true;
     mGateDecay = std::min(mGateDecay, decay(0.12f));
 }
@@ -136,10 +140,10 @@ void Voice::render(float* l, float* r, int frames) {
     if (!mActive) return;
     if (mPack) renderRecorded(l, r, frames);
     else switch (mType) {
-        case Instrument::Guitar:
-        case Instrument::Bass: renderString(l, r, frames); break;
-        case Instrument::Drums: renderDrum(l, r, frames); break;
-        case Instrument::Piano: renderPiano(l, r, frames); break;
+        case Instrument::Guitar: case Instrument::NylonGuitar:
+        case Instrument::Bass: case Instrument::UprightBass: renderString(l, r, frames); break;
+        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: renderDrum(l, r, frames); break;
+        case Instrument::Piano: case Instrument::UprightPiano: renderPiano(l, r, frames); break;
         default: renderSynth(l, r, frames); break;
     }
     if (mGate < kSilence) mActive = false;
@@ -226,7 +230,7 @@ void Voice::slur(int note, float velocity, Articulation art, const Technique& te
     mVelocity = std::max(mVelocity, velocity);
     if (mPack) { slurRecorded(art, take, seconds); return; }
 
-    const bool bass = mType == Instrument::Bass;
+    const bool bass = isBass(mType);
     const float t60 = bass ? 9.f : 7.f, damping = bass ? 0.22f : 0.10f;
     const float energy = art == Articulation::Slide ? 0.06f : art == Articulation::Tap ? 0.55f : 0.32f;
     for (int i = 0; i < (mDouble ? 2 : 1); ++i) {
@@ -329,24 +333,24 @@ void Voice::setTake(int slot, const InstrumentPack::Pick& pick, float gain, floa
 
 void Voice::startRecorded(Articulation art, unsigned take) {
     using Pack = InstrumentPack;
-    const bool guitar = mType == Instrument::Guitar, strings = guitar || mType == Instrument::Bass;
+    const bool strings = isStringed(mType);
     mTakes.fill({});
-    mDouble = guitar;
+    mDouble = mType == Instrument::Guitar;  // played twice, as rock guitars are; the others are one player
     mDark = false;
     mTracks = true;
     mPower = 0.f;
     std::fill(std::begin(mShade), std::end(mShade), 0.f);
     mAttack = 1.f;
     if (!strings) {
-        const float level = mType == Instrument::Drums ? mVelocity : std::pow(mVelocity, 1.4f);
-        setTake(0, mPack->pick(Pack::Note, mNote, mVelocity, take), level * (mType == Instrument::Drums ? 1.f : mType == Instrument::Piano ? 2.6f : 2.f), 0.f);
+        const float level = isKit(mType) ? mVelocity : mType == Instrument::PipeOrgan ? 0.7f : std::pow(mVelocity, 1.4f);  // a pipe knows no velocity
+        setTake(0, mPack->pick(Pack::Note, mNote, mVelocity, take), level * (isKit(mType) ? 1.f : isPiano(mType) ? 2.6f : 2.f), 0.f);
         if (mType == Instrument::ElectricPiano) mGateDecay = decay(16.f);  // the recordings loop before they die away
         steer(0);
         return;
     }
     mMoving = mTechnique.moves();
     mPitch = mMoving ? bendAt(0.f) : 0.f;
-    float level = (guitar ? 1.25f : 2.f) * mVelocity, shift = 0.f, tone = mVelocity;
+    float level = (mDouble ? 1.25f : 2.f) * mVelocity, shift = 0.f, tone = mVelocity;
     auto kind = Pack::Note;
     switch (art) {
         case Articulation::PalmMute: {  // the palm soaks up highs fast and leaves a low thump
@@ -432,7 +436,7 @@ void Voice::steer(int frames) {
         if (!t.recording) continue;
         const float semitones = mTracks ? static_cast<float>(mNote) + mPitch + t.shift - t.root : mScrape ? mPitch : 0.f;
         const float step = std::exp2(semitones / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
-        if (mType == Instrument::Drums) t.step = std::exp2((static_cast<float>(mNote) - t.root) / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
+        if (isKit(mType)) t.step = std::exp2((static_cast<float>(mNote) - t.root) / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
         else if (frames == 0) t.step = step;
         t.stepInc = frames ? (step - t.step) / static_cast<float>(frames) : 0.f;
     }
@@ -637,7 +641,39 @@ void Voice::startSynth() {
         mAttackInc = 1.f / (0.002f * mSampleRate);
         return;
     }
+    if (mType == Instrument::DrawbarOrgan) {  // tone wheels: nine sines, and the click of the key
+        static constexpr float kFeet[kPartials] = {0.5f, 1.5f, 1.f, 2.f, 3.f, 4.f, 6.f, 8.f};
+        static constexpr float kDrawn[kPartials] = {0.8f, 0.55f, 1.f, 0.6f, 0.3f, 0.35f, 0.12f, 0.15f};
+        for (int i = 0; i < kPartials; ++i) {
+            const float w = kTwoPi * base * kFeet[i];
+            auto& p = mPartials[i];
+            p = {};
+            if (kFeet[i] == 0.f || w > 2.8f) continue;
+            const float at = kTwoPi * mRng.unipolar();
+            p.c = 2.f * std::cos(w); p.r2 = 1.f;
+            p.y1 = kDrawn[i] * std::sin(at); p.y2 = kDrawn[i] * std::sin(at - w);
+        }
+        mAmp = 0.8f;
+        mAttackInc = 1.f / (0.004f * mSampleRate);
+        mPhase[0] = mRng.unipolar(); mInc[0] = 6.4f / mSampleRate;
+        return;
+    }
     const bool pad = mType == Instrument::Pad;
+    if (mType == Instrument::SynthBass || mType == Instrument::Pluck) {
+        // Two saws, close enough to beat slowly, through a filter that snaps shut.
+        const bool low = mType == Instrument::SynthBass;
+        for (int i = 0; i < 4; ++i) {
+            mPhase[i] = low ? 0.f : mRng.unipolar();
+            mInc[i] = std::min(base * std::exp2((i % 2 ? 4.f : -4.f) / 1200.f) * (low && i >= 2 ? 0.5f : 1.f), 0.45f);
+        }
+        mAttackInc = 1.f / (0.002f * mSampleRate);
+        mCut = onePole(std::min((low ? 900.f : 2500.f) + (low ? 3500.f : 9000.f) * mVelocity, 0.4f * mSampleRate), mSampleRate);
+        mCutFloor = onePole(low ? 320.f : 500.f, mSampleRate);
+        mCutDecay = decay(low ? 0.45f : 0.35f);
+        if (!low) mGateDecay = decay(1.6f);
+        mAmp *= low ? 1.9f : 1.6f;
+        return;
+    }
     static constexpr float kCents[4] = {-7.f, 6.f, -13.f, 12.f};
     for (int i = 0; i < 4; ++i) {
         mPhase[i] = mRng.unipolar();
@@ -661,6 +697,23 @@ void Voice::renderSynth(float* l, float* r, int frames) {
             mIndex *= mIndexDecay; mTine *= mTineDecay; mAmp *= mAmpDecay; mGate *= mGateDecay;
         }
         if (mAmp < kSilence) mActive = false;
+        return;
+    }
+    if (mType == Instrument::DrawbarOrgan) {
+        for (int i = 0; i < frames; ++i) {
+            float s = 0.f;
+            for (int k = 0; k < 8; ++k) {
+                auto& p = mPartials[k];
+                const float y = p.c * p.y1 - p.r2 * p.y2;
+                p.y2 = p.y1; p.y1 = y; s += y;
+            }
+            mAttack = std::min(1.f, mAttack + mAttackInc);
+            s *= 0.055f * mAmp * mAttack * mGate;
+            const float turn = 0.25f * std::sin(kTwoPi * mPhase[0]);  // the rotor sweeping past
+            mPhase[0] += mInc[0]; wrap(mPhase[0]);
+            l[i] += s * (1.f + turn); r[i] += s * (1.f - turn);
+            mGate *= mGateDecay;
+        }
         return;
     }
     for (int i = 0; i < frames; ++i) {

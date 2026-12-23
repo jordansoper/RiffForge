@@ -1,7 +1,7 @@
 package com.riffforge.model
 
-/** Every audio library file the project plays. */
-fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.regions.mapNotNull { it.clip?.file } + t.samples.values }.toSet()
+/** Every audio library file the project plays, or could: takes that are not in use count. */
+fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.regions.flatMap { r -> r.takes.mapNotNull { it.clip?.file } + listOfNotNull(r.clip?.file) } + t.samples.values }.toSet()
 
 /**
  * Everything the engine plays except notes, as one flat list: tempos, time signatures, clips, samples and
@@ -14,8 +14,8 @@ fun Project.encodeSong(files: List<String>): DoubleArray {
     add(tempoChanges.size); tempoChanges.forEach { add(it.beat, it.bpm) }
     add(meterChanges.size); meterChanges.forEach { add(bars.barStart(it.bar), it.signature.numerator, it.signature.denominator) }
 
-    val clips = tracks.flatMap { t -> t.regions.mapNotNull { r -> r.clip?.let { Triple(t, r, it) } } }
-    add(clips.size); clips.forEach { (t, r, c) -> add(r.start, r.end, r.id, t.slot, c.offset, c.gain, files.indexOf(c.file)) }
+    val clips = tracks.flatMap { t -> t.regions.flatMap { it.pieces(tempo) }.map { t.slot to it } }
+    add(clips.size); clips.forEach { (slot, p) -> add(p.start, p.end, p.id, slot, p.clip.offset, p.clip.gain, files.indexOf(p.clip.file)) }
 
     val zones = tracks.flatMap { t -> t.samples.map { (note, file) -> Triple(t.slot, note, files.indexOf(file)) } }
     add(zones.size); zones.forEach { (slot, note, file) -> add(slot, note, file) }

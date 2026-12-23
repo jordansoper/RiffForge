@@ -73,7 +73,7 @@ std::unique_ptr<const InstrumentPack> InstrumentPack::load(const uint8_t* data, 
     if (!index.eof() || spans.empty()) throw std::runtime_error("The instrument index is damaged.");
 
     // Which takes serve each note, worked out here so the audio thread only looks them up.
-    const bool drums = type == Instrument::Drums;
+    const bool drums = isKit(type);
     for (int k = 0; k < KindCount; ++k) {
         auto& entries = pack->mEntries[k];
         std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.root != b.root ? a.root < b.root : a.top < b.top; });

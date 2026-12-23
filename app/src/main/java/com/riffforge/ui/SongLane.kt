@@ -120,6 +120,11 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
     item("Join with next region", vm.project.joinable(r.id) != null, vm::joinRegion)
     item("Duplicate region", true, vm::duplicateRegion)
     item("Delete region", true, vm::deleteRegion)
+    if (r.isFolder) {
+        HorizontalDivider()
+        item("Flatten take folder", true, vm::flattenTakes)
+        item("Unpack takes to new tracks", true, vm::unpackTakes)
+    } else if (vm.project.overlapping(r.id).isNotEmpty()) item("Pack overlapping regions as takes", true, vm::packRegion)
     if (r.generated) { HorizontalDivider(); ConvertItems(vm, r, close) }
     r.clip?.let { clip ->
         HorizontalDivider()

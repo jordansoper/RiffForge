@@ -122,14 +122,14 @@ private fun Track.play() = regions.flatMap { r ->
     }
 }
 
-private class Take(val note: Note, val string: Int?, var start: Double, var end: Double, val limit: Double) { var slideTo: Int? = null }
+private class Struck(val note: Note, val string: Int?, var start: Double, var end: Double, val limit: Double) { var slideTo: Int? = null }
 
 private fun Project.performStrings(t: Track): List<PlayNote> {
     val open = t.strings
     val beat = { at: Double -> 60f / tempo.bpm(at) }  // seconds: bends are timed by the tempo they start in
     val takes = t.regions.flatMap { r ->
         val at = fingering(r.notes, open)
-        r.notes.filter { it.start < r.length - Eps }.map { Take(it, at[it.id]?.string, r.start + it.start, r.start + min(it.end, r.length), r.end) }
+        r.notes.filter { it.start < r.length - Eps }.map { Struck(it, at[it.id]?.string, r.start + it.start, r.start + min(it.end, r.length), r.end) }
     }.sortedBy { it.start }
 
     // Strummed chords: spread across the strings, in the direction of the stroke.
@@ -156,7 +156,7 @@ private fun Project.performStrings(t: Track): List<PlayNote> {
     return takes.filter { it.end > it.start + Eps }.flatMap { it.perform(t.slot, open, beat(it.start)) }
 }
 
-private fun Take.perform(slot: Int, open: List<Int>, beat: Float): List<PlayNote> {
+private fun Struck.perform(slot: Int, open: List<Int>, beat: Float): List<PlayNote> {
     val e = note.expression
     val length = end - start
     val seconds = (length * beat).toFloat()
