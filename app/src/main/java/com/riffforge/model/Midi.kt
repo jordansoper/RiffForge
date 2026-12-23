@@ -109,13 +109,13 @@ fun Project.toMidi(splitTechniques: Boolean = false): ByteArray {
         val starts = notes.map { (it.start * TicksPerQuarter).roundToLong() }.sorted()
         val parts = if (splitTechniques && t.instrument.isStringed) notes.groupBy { if (it.articulation.isSlur) Articulation.Open else it.articulation }.toSortedMap() else mapOf(null to notes)
         // A track's parts share its channel: same instrument, volume and pan.
-        val channel = if (t.instrument.isKit) DrumChannel else melodic[used++ % melodic.size]
+        val channel = if (t.instrument.isKit || t.instrument == Instrument.ExternalMidi && t.midiOut.channel == DrumChannel) DrumChannel else melodic[used++ % melodic.size]
         parts.forEach { (technique, part) ->
             chunks += TrackWriter().apply {
                 meta(0x03, (if (technique == null || technique == Articulation.Open) t.name else "${t.name} (${technique.label})").toByteArray())
-                add(0, 0, 0xC0 or channel, t.instrument.program)
-                add(0, 0, 0xB0 or channel, 7, (t.gain / 1.4125f * 127).roundToInt().coerceIn(0, 127))
-                add(0, 0, 0xB0 or channel, 10, (64 + t.pan * 63).roundToInt().coerceIn(0, 127))
+                add(0, 0, 0xC0 or channel, if (t.instrument == Instrument.ExternalMidi) t.midiOut.program ?: 0 else t.instrument.program)
+                add(0, 0, 0xB0 or channel, 7, volumeCc(t.gain))
+                add(0, 0, 0xB0 or channel, 10, panCc(t.pan))
                 if (moving) {
                     // Registered parameter 0 sets the bend range; then deselect it.
                     listOf(101 to 0, 100 to 0, 6 to BendRange, 38 to 0, 101 to 127, 100 to 127).forEach { (c, v) -> add(0, 0, 0xB0 or channel, c, v) }

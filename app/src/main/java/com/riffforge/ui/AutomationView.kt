@@ -79,7 +79,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val h = rowHeight.toPx(); val row = (down.position.y / h).toInt()
-                val t = vm.lanes.getOrNull(row) ?: return@awaitEachGesture
+                val t = vm.lines.getOrNull(row)?.track ?: return@awaitEachGesture
                 val c = control(vm.automationTarget(t))
                 fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
                 fun value(y: Float) = c.value((1 - (y - row * h - pad) / (h - 2 * pad)).coerceIn(0f, 1f))
@@ -129,7 +129,8 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
     ) {
         drawRect(Color(0x99161618))
         val h = rowHeight.toPx(); val pad = 8.dp.toPx()
-        vm.lanes.forEachIndexed { row, t ->
+        vm.lines.forEachIndexed { row, line ->
+            val t = line.track ?: return@forEachIndexed
             val target = vm.automationTarget(t); val c = control(target); val color = Studio.track(t.slot)
             fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
             val points = t.automationOf(target)?.points.orEmpty()

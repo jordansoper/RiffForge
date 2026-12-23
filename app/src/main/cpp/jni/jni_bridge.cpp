@@ -250,6 +250,16 @@ void takePeaks(JNIEnv* env, jobject, jfloatArray out) {
     env->SetFloatArrayRegion(out, 0, EngineCore::kMeters, v);
 }
 
+// [playing, beat, first beat, jumps, laps, nanoseconds]. A double holds 104 days of nanoseconds exactly.
+jboolean readClock(JNIEnv* env, jobject, jdoubleArray out) {
+    EngineCore::Clock c;
+    int64_t at = 0;
+    if (!engine().clock(c, at)) return JNI_FALSE;
+    const jdouble v[] = {double(c.playing), c.beat, c.from, double(c.jumps), double(c.laps), double(at)};
+    env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
+    return JNI_TRUE;
+}
+
 // [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs]
 void readStats(JNIEnv* env, jobject, jdoubleArray out) {
     const auto s = engine().stats();
@@ -276,7 +286,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
     METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI)Ljava/lang/String;"),
     METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
-    METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"),
+    METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"), METHOD(readClock, "([D)Z"),
 };
 }  // namespace
 

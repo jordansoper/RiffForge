@@ -4,6 +4,7 @@ import com.riffforge.model.Articulation
 import com.riffforge.model.EffectType
 import com.riffforge.model.Instrument
 import com.riffforge.model.MasterSlot
+import com.riffforge.model.mixed
 import com.riffforge.model.Project
 import com.riffforge.model.Technique
 import com.riffforge.model.Track
@@ -66,12 +67,27 @@ object AudioController {
         scope.launch { NativeEngine.stop() }
     }
 
+    /** Other devices to play. Null until [connectMidi]. */
+    var midi: MidiOutputs? = null; private set
+    fun connectMidi(context: android.content.Context) { if (midi == null) midi = MidiOutputs(context.applicationContext) }
+    private fun external(slot: Int) = sent?.tracks?.find { it.slot == slot && it.instrument == Instrument.ExternalMidi }?.id
+
+    /** Null while no stream is open. */
+    fun clock(): SongClock? {
+        val v = DoubleArray(6)
+        return if (!NativeEngine.readClock(v)) null else SongClock(v[0] != 0.0, v[1], v[2], v[3].toInt(), v[4].toInt(), v[5].toLong())
+    }
+
     fun noteOn(slot: Int, pitch: Int, velocity: Float, articulation: Articulation, technique: Technique = Technique()) {
+        external(slot)?.let { midi?.noteOn(it, pitch, velocity); return }
         NativeEngine.noteOn(slot, pitch, velocity, articulation.ordinal, technique.encode())
     }
 
-    fun noteOff(slot: Int, pitch: Int) { NativeEngine.noteOff(slot, pitch) }
-    fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false) }
+    fun noteOff(slot: Int, pitch: Int) {
+        external(slot)?.let { midi?.noteOff(it, pitch); return }
+        NativeEngine.noteOff(slot, pitch)
+    }
+    fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false); midi?.follow() }
     fun stopTransport() { NativeEngine.stopTransport() }
     fun seek(to: Double) { NativeEngine.seek(to) }
     fun setMetronome(on: Boolean) = NativeEngine.setMetronome(on)
@@ -82,8 +98,14 @@ object AudioController {
 
     private val live = EngineLink(0)
 
-    /** Sends the engine only what differs between two versions of the project. */
-    fun sync(old: Project?, new: Project) {
+    /** The project as last sent, with its stacks worked in. */
+    @Volatile private var sent: Project? = null
+
+    /** Sends the engine only what differs from the last version of the project. */
+    fun sync(project: Project) {
+        val old = sent; val new = project.mixed()
+        sent = new
+        midi?.update(played(new))
         if (old == null || old.loopOn != new.loopOn || old.loopStart != new.loopStart || old.loopEnd != new.loopEnd) {
             NativeEngine.setLoop(new.loopOn, new.loopStart, new.loopEnd)
         }
@@ -100,7 +122,7 @@ object AudioController {
         if (files != wantedFiles) { wantedFiles = files; loadAudio() }
     }
 
-    private var hushed: Int? = null
+    @Volatile private var hushed: Int? = null
     private fun played(p: Project) = if (hushed == null) p else p.copy(tracks = p.tracks.map { if (it.slot == hushed) it.copy(regions = emptyList()) else it })
 
     /** Leaves out the regions of one channel, which can still be played live: it is being recorded over. */
@@ -108,6 +130,7 @@ object AudioController {
         if (slot == hushed) return
         hushed = slot
         current?.let { live.sendArrangement(played(it), audioDir) }
+        sent?.let { midi?.update(played(it)) }
     }
 
     // --- Instruments ---------------------------------------------------------------------
@@ -174,7 +197,7 @@ object AudioController {
     /** Returns an error message, or null once the take is running. */
     suspend fun startRecording(file: File, from: Double, countIn: Double): String? = withContext(streamDispatcher) {
         if (!NativeEngine.setInput(true)) return@withContext "No audio input is available."
-        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true) }
+        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true); midi?.follow() }
     }
 
     suspend fun finishRecording(): String? = withContext(streamDispatcher) { NativeEngine.stopTransport(); NativeEngine.finishRecording() }
@@ -190,7 +213,8 @@ object AudioController {
         @Synchronized fun cancel() { cancelled = true; if (handle != 0L) NativeEngine.cancelOffline(handle) }
 
         /** [from] and [to] are beats. Slow. Returns an error message or null. */
-        fun run(project: Project, file: File, from: Double, to: Double, tail: Boolean, bits: Int): String? {
+        fun run(song: Project, file: File, from: Double, to: Double, tail: Boolean, bits: Int): String? {
+            val project = song.mixed()
             val h = NativeEngine.createOffline()
             if (h == 0L) return "There is not enough memory."
             synchronized(this) { handle = h; if (cancelled) NativeEngine.cancelOffline(h) }

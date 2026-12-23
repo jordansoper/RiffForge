@@ -36,6 +36,8 @@ private enum class Source(val label: String, val track: String) { Line("Mic or l
 @Composable
 fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var audio by remember { mutableStateOf(false) }
+    var external by remember { mutableStateOf(false) }
+    var midiOut by remember { mutableStateOf(MidiOut()) }
     var midi by remember { mutableStateOf(Instrument.Guitar) }
     var source by remember { mutableStateOf(Source.Line) }
     var chain by remember { mutableStateOf(emptyList<EffectSlot>()) }
@@ -47,19 +49,23 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var output by remember { mutableStateOf<Int?>(null) }
     var count by remember { mutableIntStateOf(1) }
     val room = MaxTracks - vm.project.tracks.size
-    val instrument = if (audio) Instrument.Audio else midi
+    val instrument = if (audio) Instrument.Audio else if (external) Instrument.ExternalMidi else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
-    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if (midi.player == null && kind == RegionKind.Player) kind = RegionKind.Midi }
+    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if ((external || midi.player == null) && kind == RegionKind.Player) kind = RegionKind.Midi }
     AlertDialog(
         onClose, title = { Text("New track") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TypeCard(R.drawable.ic_piano, "Software instrument", "Play or draw MIDI notes", !audio, Modifier.weight(1f)) { choose { audio = false } }
-                    TypeCard(R.drawable.ic_mic, "Audio", "Record or import sound", audio, Modifier.weight(1f)) { choose { audio = true } }
+                    TypeCard(R.drawable.ic_piano, "Software instrument", "Play or draw MIDI notes", !audio && !external, Modifier.weight(1f)) { choose { audio = false; external = false } }
+                    TypeCard(R.drawable.ic_mic, "Audio", "Record or import sound", audio, Modifier.weight(1f)) { choose { audio = true; external = false } }
+                    TypeCard(R.drawable.ic_midi, "External MIDI", "Play a synth or another app", external, Modifier.weight(1f)) { choose { audio = false; external = true } }
                 }
                 if (audio) Section("Input") {
                     Source.entries.forEach { s -> TextToggle(s.label, s.label, source == s, { choose { source = s } }, height = 40.dp, padding = 12.dp) }
+                } else if (external) Section("MIDI destination") {
+                    DestinationChoice(midiOut.device) { midiOut = midiOut.copy(device = it) }
+                    ChannelChoice(midiOut.channel) { midiOut = midiOut.copy(channel = it) }
                 } else {
                     Section("Instrument") {
                         Families.forEachIndexed { i, (name, members) -> TextToggle(name, "Family $name", family == i, { family = i; choose { midi = members[0] } }, height = 36.dp, padding = 10.dp, active = Studio.Text) }
@@ -76,7 +82,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 }
                 if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
                 HorizontalDivider(color = Studio.Line)
-                Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
+                if (!external) Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
                     EffectType.entries.forEach { t ->
                         val on = chain.any { it.type == t }
                         TextToggle(t.label, "Plug-in ${t.label}", on, {
@@ -87,8 +93,8 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                     if (presets.isNotEmpty()) Choice("Load a preset", "Load a preset", presets.map { it.name to it.effects }) { chain = it }
                     if (chain.isNotEmpty()) TextToggle("Clear", "Clear plug-ins", false, { chain = emptyList() }, height = 36.dp, padding = 10.dp)
                 }
-                Section("Output and number of tracks") {
-                    Choice("Output", vm.project.buses.find { it.slot == output }?.name ?: "Stereo Out", listOf<Pair<String, Int?>>("Stereo Out" to null) + vm.project.buses.map { it.name to it.slot }) { output = it }
+                Section(if (external) "Number of tracks" else "Output and number of tracks") {
+                    if (!external) Choice("Output", vm.project.buses.find { it.slot == output }?.name ?: "Stereo Out", listOf<Pair<String, Int?>>("Stereo Out" to null) + vm.project.buses.map { it.name to it.slot }) { output = it }
                     TextToggle("−", "Fewer tracks", false, { count = (count - 1).coerceAtLeast(1) }, height = 36.dp)
                     Text("$count", Modifier.widthIn(min = 24.dp).align(Alignment.CenterVertically), textAlign = TextAlign.Center)
                     TextToggle("+", "More tracks", false, { count = (count + 1).coerceAtMost(room) }, height = 36.dp)
@@ -96,7 +102,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }, midiOut) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

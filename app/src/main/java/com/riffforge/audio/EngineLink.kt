@@ -48,7 +48,8 @@ internal class EngineLink(private val target: Long) {
     }
 
     fun sendArrangement(project: Project, audioDir: File) {
-        val notes = project.flatten()
+        val silent = project.tracks.filter { !it.instrument.hasAudio }.map { it.slot }
+        val notes = project.flatten().filter { it.slot !in silent }
         val files = project.audioFiles().toList()
         NativeEngine.setArrangement(
             target,

@@ -26,7 +26,7 @@ import com.riffforge.ui.theme.Studio
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SoundBrowser(vm: DawViewModel, onClose: () -> Unit) {
-    val track = vm.track?.takeIf { it.instrument.hasNotes }
+    val track = vm.track?.takeIf { it.instrument.hasNotes && it.instrument.hasAudio }
     if (track == null) { LaunchedEffect(Unit) { onClose() }; return }
     var group by remember { mutableStateOf(track.instrument.group ?: SoundGroup.Guitars) }
     AlertDialog(

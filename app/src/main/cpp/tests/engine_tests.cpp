@@ -996,7 +996,37 @@ static void electricPianoLoopsAndDiesAway() {
     CHECK(rms(b, 48000 * 8, 48000 * 9) < 0.3 * rms(b, 0, 48000));
 }
 
+// Other devices are kept in time by where the engine says it is, so that must hold on every frame.
+static void clockFollowsPlayback() {
+    auto e = engine();
+    e->setBpm(120); e->setLoop(true, 0, 2);
+    const auto before = e->clock();
+    CHECK(!before.playing && before.frame == 4800);
+    e->post({Event::Type::Play}); run(*e, 24000);
+    auto c = e->clock();
+    CHECK(c.playing && c.jumps == before.jumps + 1 && c.laps == before.laps && c.frame == 28800 && std::fabs(c.beat - 1) < 1e-6);
+    run(*e, 48000);  // 1 more second: once round the two-beat cycle
+    c = e->clock();
+    CHECK(c.laps == before.laps + 1 && c.jumps == before.jumps + 1 && std::fabs(c.beat - 1) < 1e-6);
+    Event play{Event::Type::Play}; play.position = 8; play.countIn = 4;
+    e->post(play); run(*e, 480);
+    c = e->clock();
+    CHECK(c.from == 8 && c.beat < 4.1 && c.jumps == before.jumps + 2);
+    e->post({Event::Type::Stop}); run(*e, 480);
+    CHECK(!e->clock().playing && e->clock().jumps == before.jumps + 3);
+    e->prepare(48000);
+    run(*e, 96); CHECK(e->clock().frame == 96);
+
+    std::atomic<bool> done{false};
+    e->setLoop(false, 0, 0); e->post({Event::Type::Play}); run(*e, 96);
+    const auto start = e->clock();
+    std::thread reader([&] { while (!done) { const auto k = e->clock(); if (std::fabs((k.beat - start.beat) - double(k.frame - start.frame) / 24000) > 1e-6) { ++gFailures; break; } } });
+    run(*e, 480000, 96);
+    done = true; reader.join();
+}
+
 int main() {
+    clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     samplesPlayFromNotes(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
     inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();

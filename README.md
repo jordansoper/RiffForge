@@ -2,13 +2,15 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 5.** Multiple projects, regions, take folders with swipe comping, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 6.** Multiple projects, regions, track stacks, external MIDI tracks, take folders with swipe comping, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Time-stretching.** Audio keeps its own speed when the tempo changes.
 - **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Imports are limited to 15 minutes.
+- **MIDI clock, and controllers other than volume and pan, on external MIDI tracks.**
+- **Notes on a stack's main track.** They have to be on the tracks inside.
 - **Pitch bend on MIDI import.** Notes come in; bends and controllers do not.
 
 ## Build
@@ -50,7 +52,7 @@ app/src/main/
 │   ├── third_party/          NAM core, Eigen, JSON, dr_flac (versions and licences in its README)
 │   └── tests/
 └── java/com/riffforge/
-    ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards
+    ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── storage/              Projects, audio library, capture library
     └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
@@ -71,6 +73,21 @@ Recording round the cycle, or over a region, makes a take folder: a region that 
 - "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.
 
 A folder keeps one comp. The logic is in `model/Takes.kt`.
+
+## Track stacks
+
+A stack groups tracks under one row that can be closed. The logic is in `model/Stacks.kt`.
+
+- **Folder stack:** one fader, mute and solo. Nothing changes in the engine: `Project.mixed` works them into the tracks' own settings before they are sent.
+- **Summing stack:** the tracks play into a bus that belongs to the stack, with its own plug-ins and automation. There are eight buses in all.
+
+A stack can be changed from one kind to the other. Flattening keeps the tracks at the level they were heard at.
+
+## External MIDI
+
+An external MIDI track plays a synth, interface port or other app on one MIDI channel. It has no sound in RiffForge, so audio export leaves it out.
+
+`EngineCore::clock` says which beat each output frame holds, and `AAudioStream_getTimestamp` says when that frame is heard. `MidiPlayer` uses both to send notes about 50 ms ahead, each stamped with its exact time, so it stays in time through tempo changes and cycles. Stopping flushes what is still waiting and releases every sounding note.
 
 ## Session players and patterns
 

@@ -57,6 +57,7 @@ void EngineCore::prepare(double sampleRate) {
     mNumHeld = 0;
     for (auto& t : mVoices) for (auto& v : t) v.kill();
     mPlayers.fill({});
+    mRendered = 0;
     for (auto& t : mChannels) {
         for (auto* u : t.neural) if (u) u->prepare(sampleRate);
         t.fx.prepare(mSampleRate);
@@ -262,7 +263,17 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
     }
 }
 
+EngineCore::Clock EngineCore::clock() const noexcept {
+    for (;;) {
+        const uint32_t before = mClockVersion.load(std::memory_order_acquire);
+        Clock c{mClockPlaying.load(std::memory_order_acquire), mClockBeat.load(std::memory_order_acquire), mClockFrom.load(std::memory_order_acquire),
+                mClockFrame.load(std::memory_order_acquire), mJumpsOut.load(std::memory_order_acquire), mLapsOut.load(std::memory_order_acquire)};
+        if (!(before & 1) && mClockVersion.load(kRelaxed) == before) return c;
+    }
+}
+
 void EngineCore::handle(const Event& e) noexcept {
+    if (e.type == Event::Type::Play || e.type == Event::Type::Seek || e.type == Event::Type::Stop) { ++mJumps; if (e.type != Event::Type::Stop) mClockStart = e.position; }
     switch (e.type) {
         case Event::Type::NoteOn:
             if (validTrack(e.track)) noteOn(e.track, e.note, e.velocity, e.articulation, e.technique);
@@ -358,6 +369,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
             const double start = mLoopStart.load(kRelaxed);
             mCountInEnd = -1e18;
             locate(start, start);
+            ++mLaps;
         }
     }
     tempoChanges();  // again: the cycle may have jumped
@@ -420,9 +432,19 @@ void EngineCore::render(float* out, int frames, int channels, const float* input
         out += n * channels;
         if (input) input += n;
         frames -= n;
+        mRendered += n;
     }
     mPlayingOut.store(mTransport.playing(), kRelaxed);
     mPositionOut.store(mTransport.position(), kRelaxed);
+    const uint32_t version = mClockVersion.load(kRelaxed);
+    mClockVersion.store(version + 1, kRelaxed);
+    mClockPlaying.store(mTransport.playing(), std::memory_order_release);
+    mClockBeat.store(mTransport.position(), std::memory_order_release);
+    mClockFrom.store(mClockStart, std::memory_order_release);
+    mClockFrame.store(mRendered, std::memory_order_release);
+    mJumpsOut.store(mJumps, std::memory_order_release);
+    mLapsOut.store(mLaps, std::memory_order_release);
+    mClockVersion.store(version + 2, std::memory_order_release);
     mRecordingOut.store(mRecording, std::memory_order_release);
 }
 

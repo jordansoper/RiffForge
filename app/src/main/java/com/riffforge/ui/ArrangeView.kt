@@ -60,18 +60,20 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
         }
         SongLane(vm, view, headerWidth)
         if (vm.showChords) ChordLane(vm, view, headerWidth)
-        if (vm.lanes.isEmpty()) {
+        if (vm.lines.isEmpty()) {
             EmptyHint("Add a track with + to start writing.")
             return@Column
         }
         Row(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Column(Modifier.width(headerWidth)) { vm.lanes.forEach { key(it.id) { TrackHeader(vm, it, compact) } } }
-            Box(Modifier.weight(1f).height(RowHeight * vm.lanes.size)) {
+            Column(Modifier.width(headerWidth)) { vm.lines.forEach { l ->
+                    key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, RowHeight) else TrackHeader(vm, l.track!!, compact, l.inside) }
+                } }
+            Box(Modifier.weight(1f).height(RowHeight * vm.lines.size)) {
                 Lanes(vm, view, onOpenRegion) { width = it }
                 if (vm.automating) AutomationLanes(vm, view, RowHeight)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) {
                     vm.takeFrom?.let { (id, from) ->
-                        val i = vm.lanes.indexOfFirst { it.id == id }; val x = view.x(from); val h = RowHeight.toPx()
+                        val i = vm.lines.indexOfFirst { it.id == id }; val x = view.x(from); val h = RowHeight.toPx()
                         if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(vm.live.beat) - x, h - 5f), CornerRadius(6.dp.toPx()))
                     }
                     playhead(view, vm.live, vm.recording)
@@ -82,18 +84,20 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
 }
 
 @Composable
-private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
+private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean) {
     val selected = t.id == vm.trackId
     val color = Studio.track(t.slot)
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var sampling by remember { mutableStateOf(false) }
+    var stacking by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(RowHeight).padding(bottom = 1.dp)
             .background(if (selected) Color(0xFF48484D) else Studio.Panel)
             .clickable { vm.selectTrack(t.id) }
             .semantics { this.selected = selected; contentDescription = "${t.name} track" },
     ) {
+        if (inside) Box(Modifier.width(10.dp).fillMaxHeight().background(vm.project.stackOf(t)?.let(::stackColor)?.copy(alpha = 0.45f) ?: Studio.Panel))
         Box(Modifier.width(5.dp).fillMaxHeight().background(color))
         Column(Modifier.weight(1f).padding(start = 8.dp, end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,12 +112,18 @@ private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
                     }
                     DropdownMenu(menu, { menu = false }) {
                         val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
-                        if (t.instrument.hasNotes) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
+                        if (t.instrument.hasNotes && t.instrument.hasAudio) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
                         item("Rename") { renaming = true }
                         item("Duplicate") { vm.duplicateTrack(t.id) }
-                        item("Show plug-ins") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
+                        item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
                         item("Delete") { vm.deleteTrack(t.id) }
                         if (t.instrument.isKit || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
+                        HorizontalDivider()
+                        item("New track stack…") { stacking = true }
+                        vm.project.stacks.filter { it.id != t.stack }.forEach { s -> item("Move into ${s.name}") { vm.edit { it.moveToStack(t.id, s.id) } } }
+                        if (t.stack != null) item("Take out of stack") { vm.edit { it.moveToStack(t.id, null) } }
+                        item("Move up") { vm.edit { it.moveLine(t.id, -1) } }
+                        item("Move down") { vm.edit { it.moveLine(t.id, 1) } }
                         if (t.instrument.hasNotes) {
                             HorizontalDivider()
                             RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k ->
@@ -132,6 +142,7 @@ private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
             }
         }
     }
+    if (stacking) StackDialog(vm, t) { stacking = false }
     if (sampling) SamplesDialog(vm, t) { sampling = false }
     if (renaming) NameDialog("Rename track", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }
@@ -204,7 +215,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             var lastTapAt = Offset.Zero
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val track = vm.project.tracks.getOrNull((down.position.y / RowHeight.toPx()).toInt()) ?: return@awaitEachGesture
+                val track = vm.lines.getOrNull((down.position.y / RowHeight.toPx()).toInt())?.track ?: return@awaitEachGesture
                 val beat = view.beat(down.position.x)
                 val hit = track.regions.findLast { beat >= it.start && beat < it.end }
                 val edge = hit != null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
@@ -260,15 +271,33 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
     ) {
         onWidth(size.width)
         val h = RowHeight.toPx()
-        vm.lanes.forEachIndexed { i, t ->
-            drawRect(if (t.id == vm.trackId) Color(0xFF2C2C30) else if (i % 2 == 0) Studio.Lane else Studio.LaneAlt, Offset(0f, i * h), Size(size.width, h - 1f))
+        vm.lines.forEachIndexed { i, l ->
+            drawRect(if (l.stack != null) Studio.Window else if (l.id == vm.trackId) Color(0xFF2C2C30) else if (i % 2 == 0) Studio.Lane else Studio.LaneAlt, Offset(0f, i * h), Size(size.width, h - 1f))
         }
         timeGrid(view, vm.project.bars, 0.0)
-        vm.project.tracks.forEachIndexed { i, t ->
+        vm.lines.forEachIndexed { i, l ->
+            if (l.stack != null) { overview(view, vm.project, l.stack, i * h, h - 1f); return@forEachIndexed }
+            val t = l.track!!
             t.regions.forEach { r ->
                 val shown = draft?.takeIf { it.id == r.id } ?: r
                 region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, if (r.isFolder) "${t.name} · ${r.compName}" else if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else t.name, at, w, style, Color.Black) }
             }
+        }
+    }
+}
+
+/** A stack's tracks in miniature, one under another. */
+private fun DrawScope.overview(view: TimeViewport, p: Project, s: Stack, top: Float, height: Float) {
+    val members = p.members(s)
+    val row = (height - 8.dp.toPx()) / members.size
+    val silent = s.muted || p.sum(s)?.muted == true
+    members.forEachIndexed { i, t ->
+        t.regions.forEach { r ->
+            val x = view.x(r.start); val w = (r.length * view.pxPerBeat).toFloat()
+            if (x < size.width && x + w > 0) drawRoundRect(
+                if (silent || t.muted) Color(0xFF6B6B70) else Studio.track(t.slot).copy(alpha = 0.75f),
+                Offset(x + 1f, top + 4.dp.toPx() + i * row), Size(max(1f, w - 2f), max(1f, min(row - 1f, 14.dp.toPx()))), CornerRadius(2.dp.toPx()),
+            )
         }
     }
 }

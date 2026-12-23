@@ -3,6 +3,7 @@ package com.riffforge.ui
 import android.app.Application
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,7 +119,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the chord track. */
     var showChords by mutableStateOf(project.chords.isNotEmpty())
     val automationTargets = mutableStateMapOf<Long, Pair<EffectType?, Int>>()
-    val lanes get() = if (automating) project.channels else project.tracks
+    /** The rows of the arrangement. With automation showing, buses and the master have rows too. */
+    val lines: List<Line> by derivedStateOf {
+        project.lines() + if (automating) (project.freeBuses + project.master).map { Line(null, it) } else emptyList()
+    }
     var stats by mutableStateOf<StreamStats?>(null); private set
     var clipboard by mutableStateOf(emptyList<Note>()); private set
 
@@ -137,6 +141,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     val shownNote get() = if (notes.isEmpty()) null else region?.notes?.firstOrNull { it.id in notes }
 
     init {
+        AudioController.connectMidi(app)
         AudioController.captureDir = captures.dir
         AudioController.audioDir = audio.dir
         AudioController.openPack = { name ->
@@ -153,7 +158,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { captures.installStarters(app.assets) }.onFailure { Log.e("RiffForge", "Could not install starter captures", it) }
             }
             synced = true
-            AudioController.sync(null, project)
+            AudioController.sync(project)
         }
         viewModelScope.launch {
             while (true) {
@@ -189,7 +194,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     private fun apply(new: Project) {
         val old = project
         project = new
-        if (synced) AudioController.sync(old, new)
+        if (synced) AudioController.sync(new)
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
         if (new.regionOf(regionId) == null) regionId = null
@@ -227,7 +232,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
         editorView?.scroll = 0.0
         tabCursor = TabCursor(0, 0.0)
-        if (synced) AudioController.sync(old, p)
+        if (synced) AudioController.sync(p)
         AudioController.seek(0.0)
     }
 
@@ -312,19 +317,19 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** [chords] writes a chord track along the first region, for players that need one. */
     fun addTracks(
         count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: Tuning, output: Int?,
-        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null,
+        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null, midiOut: MidiOut = MidiOut(),
     ) {
         val before = project.tracks.size
         edit { p ->
             val with = (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning.name, output) }.let { q -> if (chords == null) q else q.writeProgression(chords.first, chords.second, 0, 8) }
             with.tracks.drop(before).fold(with) { q, t ->
-                val set = q.updateTrack(t.id) { it.copy(regionKind = kind, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }) }
+                val set = q.updateTrack(t.id) { it.copy(regionKind = kind, midiOut = midiOut, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }) }
                 if (kind == RegionKind.Midi) set else set.addRegion(t.id, 0, kind)
             }
         }
         if (chords != null) showChords = true
         project.tracks.getOrNull(before)?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
-        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty()) pane = Pane.Plugins
+        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i == Instrument.ExternalMidi) pane = Pane.Plugins
     }
 
     // --- Tunings -------------------------------------------------------------------------------
@@ -365,6 +370,17 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    fun addStack(ids: Set<Long>, kind: StackKind) = edit { it.addStack(ids, kind) ?: it }
+    /** Only a view of the project, so not something to undo. */
+    fun toggleStack(s: Stack) = apply(project.updateStack(s.id) { it.copy(open = !it.open) })
+    fun convertStack(s: Stack, kind: StackKind) {
+        if (project.convertStack(s.id, kind) == null) message = "All $MaxBuses buses are in use, so there is none for a summing stack."
+        else edit { it.convertStack(s.id, kind) ?: it }
+    }
+    fun setStackGain(s: Stack, g: Float) = project.sum(s).let { b ->
+        if (b != null) setTrack("gain", b.id) { it.copy(gain = g) } else edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
     }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }

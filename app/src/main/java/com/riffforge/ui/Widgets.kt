@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.audio.ParamRange
 import com.riffforge.model.Instrument
+import com.riffforge.model.MaxGain
 import com.riffforge.ui.theme.Studio
 import kotlin.math.*
 
@@ -54,6 +55,7 @@ val Instrument.icon: Int
         Instrument.Marimba, Instrument.Glockenspiel -> R.drawable.ic_mallet
         Instrument.Audio -> R.drawable.ic_mic
         Instrument.Bus, Instrument.Master -> R.drawable.ic_mixer
+        Instrument.ExternalMidi -> R.drawable.ic_midi
         else -> R.drawable.ic_synth
     }
 
@@ -139,8 +141,8 @@ fun Knob(
 }
 
 /** Fader scale: more travel around unity, silence at the bottom. */
-fun gainToFader(g: Float) = (g / 1.4125f).coerceIn(0f, 1f).pow(1f / 2.2f)
-fun faderToGain(f: Float) = 1.4125f * f.coerceIn(0f, 1f).pow(2.2f)
+fun gainToFader(g: Float) = (g / MaxGain).coerceIn(0f, 1f).pow(1f / 2.2f)
+fun faderToGain(f: Float) = MaxGain * f.coerceIn(0f, 1f).pow(2.2f)
 fun gainText(g: Float) = if (g < 0.001f) "-∞" else "%.1f".format(20 * log10(g))
 
 @Composable

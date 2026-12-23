@@ -1,5 +1,7 @@
 #include "AudioEngine.h"
 
+#include <ctime>
+
 #include <android/log.h>
 
 #include <algorithm>
@@ -186,6 +188,22 @@ void AudioEngine::onErrorAfterClose(oboe::AudioStream* stream, oboe::Result erro
     mStream.reset();
     closeInputLocked();
     if (mWantRunning) openLocked();
+}
+
+bool AudioEngine::clock(EngineCore::Clock& out, int64_t& heardAt) {
+    std::lock_guard lock(mStreamLock);
+    if (!mStream) return false;
+    out = mCore.clock();
+    const double nanos = 1e9 / mStream->getSampleRate();
+    // The stream counts frames from when it was opened, as the engine does from prepare().
+    if (const auto t = mStream->getTimestamp(CLOCK_MONOTONIC)) {
+        heardAt = t.value().timestamp + static_cast<int64_t>(static_cast<double>(out.frame - t.value().position) * nanos);
+        return true;
+    }
+    timespec now{};  // no timestamp in the first moments
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    heardAt = now.tv_sec * 1'000'000'000LL + now.tv_nsec + static_cast<int64_t>(mStream->getBufferSizeInFrames() * nanos);
+    return true;
 }
 
 StreamStats AudioEngine::stats() {

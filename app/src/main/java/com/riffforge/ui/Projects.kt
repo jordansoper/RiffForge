@@ -99,6 +99,7 @@ fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Saves the mix as you hear it, without the metronome, as a 48 kHz stereo WAV file.")
+                if (vm.project.tracks.any { !it.instrument.hasAudio }) Text("External MIDI tracks are left out: their sound is made by another device.", color = Studio.Cycle)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextToggle("Whole song", "Whole song", !cycle, { cycle = false }, height = 36.dp)
                     TextToggle("Cycle range", "Cycle range", cycle, { cycle = true }, height = 36.dp)

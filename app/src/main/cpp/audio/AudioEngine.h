@@ -42,6 +42,8 @@ public:
     void loadNeural(int channel, NeuralUnit::Kind kind, const std::string& path);
     EngineCore& core() { return mCore; }
     StreamStats stats();
+    // Fills in the song position and when it is heard, in nanoseconds of CLOCK_MONOTONIC. False while no stream runs.
+    bool clock(EngineCore::Clock& out, int64_t& heardAt);
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* data, int32_t frames) override;
     void onErrorAfterClose(oboe::AudioStream* stream, oboe::Result error) override;

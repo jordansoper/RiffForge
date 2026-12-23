@@ -13,7 +13,9 @@ enum class Instrument(val label: String) {
     Harp("Harp"), Marimba("Marimba"), Glockenspiel("Glockenspiel"), Strings("String Section"), Pizzicato("Pizzicato Strings"),
     Violin("Solo Violin"), Trumpet("Trumpet"), Trombone("Trombone"), FrenchHorn("French Horn"), Tuba("Tuba"),
     Flute("Flute"), Clarinet("Clarinet"), Oboe("Oboe"), Bassoon("Bassoon"), JazzKit("Jazz Kit"), DrumMachine("Drum Machine"),
-    SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ");
+    SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ"),
+    /** Plays another device or app, at [Track.midiOut], and has no sound of its own here. */
+    ExternalMidi("External MIDI");
 
     /** Fretted by the player: these have tunings, tab and playing techniques. */
     val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == UprightBass
@@ -22,6 +24,8 @@ enum class Instrument(val label: String) {
     val isKit get() = this == Drums || this == JazzKit || this == DrumMachine
     val isTrack get() = this != Bus && this != Master
     val hasNotes get() = isTrack && this != Audio
+    /** Makes sound here, so it has plug-ins, sends and an output. */
+    val hasAudio get() = this != ExternalMidi
 
     /** The middle of its natural range: where keyboards and editors open, and what a demonstration is played around. */
     val middle get() = when (this) {
@@ -133,6 +137,10 @@ data class Track(
     val customTuning: Tuning? = null,
     /** What new regions are. */
     val regionKind: RegionKind = RegionKind.Midi,
+    /** The [Stack] it belongs to. */
+    val stack: Long? = null,
+    /** For external MIDI tracks. */
+    val midiOut: MidiOut = MidiOut(),
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()
@@ -140,7 +148,7 @@ data class Track(
 }
 
 const val MaxTracks = 16
-const val MaxBuses = 4
+const val MaxBuses = 8
 const val MasterSlot = MaxTracks + MaxBuses
 /** The master channel is part of every project, so its id is fixed. */
 const val MasterId = 0L
@@ -161,6 +169,7 @@ data class Project(
     val markers: List<Marker> = emptyList(),
     val chords: List<ChordChange> = emptyList(),
     val buses: List<Track> = emptyList(),
+    val stacks: List<Stack> = emptyList(),
     /** Its effects and automation. Its level is [masterGain]. */
     val master: Track = Track(MasterId, MasterSlot, "Stereo Out", Instrument.Master, gain = 1f),
 ) {

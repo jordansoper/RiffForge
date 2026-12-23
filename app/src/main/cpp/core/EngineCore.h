@@ -68,6 +68,16 @@ public:
 
     bool playing() const noexcept { return mPlayingOut.load(std::memory_order_relaxed); }
     double position() const noexcept { return mPositionOut.load(std::memory_order_relaxed); }
+    // Where playback is and which frame of the stream that was, for keeping other devices in time.
+    struct Clock {
+        bool playing = false;
+        double beat = 0.0;    // at `frame`
+        double from = 0.0;    // notes before this are skipped, as in a count-in
+        int64_t frame = 0;    // rendered since prepare()
+        uint32_t jumps = 0;   // plays, stops and seeks so far
+        uint32_t laps = 0;    // times round the cycle so far
+    };
+    Clock clock() const noexcept;
     // Peak since the last call. Indexed by channel; the master has two, left and right.
     float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
     static constexpr int kMeters = kChannels + 1;
@@ -140,6 +150,11 @@ private:
 
     std::atomic<bool> mPlayingOut{false}, mRecordingOut{false};
     std::atomic<double> mPositionOut{0.0};
+    // The clock's fields change together: the version is odd while they do.
+    std::atomic<uint32_t> mClockVersion{0}, mJumpsOut{0}, mLapsOut{0};
+    std::atomic<double> mClockBeat{0.0}, mClockFrom{0.0};
+    std::atomic<int64_t> mClockFrame{0};
+    std::atomic<bool> mClockPlaying{false};
     std::array<std::atomic<float>, kMeters> mPeaks{};
 
     // Audio-thread state.
@@ -160,6 +175,9 @@ private:
     std::array<Held, kMaxTracks * kVoicesPerTrack> mHeld{};
     int mNumHeld = 0;
     bool mLoopArmed = false;
+    int64_t mRendered = 0;
+    double mClockStart = 0.0;
+    uint32_t mJumps = 0, mLaps = 0;
     double mClickBeat = 1.0;       // quarter notes per click
     int mClicksPerBar = 4;
     double mMeterStart = 0.0;

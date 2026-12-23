@@ -42,7 +42,10 @@ fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = 
         // In a short pane the inserts list gives up its room to the faders.
         val inserts = maxHeight > 330.dp
         Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-            (vm.project.tracks + vm.project.buses).forEach { t -> key(t.id) { Strip(vm, t, inserts, onOpenPlugins) } }
+            vm.project.lines().forEach { l ->
+                key(l.id) { if (l.track == null) FolderStrip(vm, l.stack!!, inserts) else Strip(vm, l.track, inserts, onOpenPlugins, l.stack) }
+            }
+            vm.project.freeBuses.forEach { b -> key(b.id) { Strip(vm, b, inserts, onOpenPlugins) } }
             if (vm.project.buses.size < MaxBuses) Column(StripModifier.background(Studio.Panel).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 StudioButton(R.drawable.ic_add, "Add bus", { vm.edit { it.addBus() } })
                 Text("Bus", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
@@ -62,26 +65,27 @@ fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = 
 private val StripModifier = Modifier.width(92.dp).fillMaxHeight().padding(end = 1.dp)
 
 @Composable
-private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: () -> Unit) {
+private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: () -> Unit, stack: Stack? = null) {
     val selected = t.id == vm.trackId
     Column(
         StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).clickable { vm.selectTrack(t.id) }.padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (inserts) {
-            Inserts(vm, t, onOpenPlugins, 112.dp)
+            if (t.instrument.hasAudio) Inserts(vm, t, onOpenPlugins, 112.dp)
+            else Box(Modifier.height(112.dp)) { InsertSlot("MIDI ch ${t.midiOut.channel + 1}", t.midiOut.device != null) { vm.selectTrack(t.id); onOpenPlugins() } }
         }
-        if (t.instrument.isTrack && vm.project.buses.isNotEmpty()) Routing(vm, t)
+        if (t.instrument.isTrack && t.instrument.hasAudio && vm.project.buses.isNotEmpty()) Routing(vm, t)
         val pan = (t.pan * 100).roundToInt()
         Knob("Pan", t.pan, PanRange, if (t.automationOf(null to PanParam) != null) "auto" else if (pan == 0) "C" else if (pan < 0) "L${-pan}" else "R$pan", { v ->
             vm.setTrack("pan", t.id) { it.copy(pan = if (abs(v) < 0.03f) 0f else v) }
         }, size = 36.dp, color = Studio.Play)
         Fader(t.gain, "${t.name} volume", vm.live, intArrayOf(t.slot), Modifier.weight(1f), t.automationOf(null to VolumeParam) != null) { g -> vm.setTrack("gain", t.id) { it.copy(gain = g) } }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            MuteSolo(vm, t)
-            if (t.instrument == Instrument.Bus) StudioButton(R.drawable.ic_delete, "Delete ${t.name}", { vm.deleteTrack(t.id) }, size = 28.dp)
+            if (stack != null) StackMuteSolo(vm, stack) else MuteSolo(vm, t)
+            if (stack == null && t.instrument == Instrument.Bus) StudioButton(R.drawable.ic_delete, "Delete ${t.name}", { vm.deleteTrack(t.id) }, size = 28.dp)
         }
-        Row(
+        if (stack != null) StackName(vm, stack) else Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t.slot)).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -97,6 +101,25 @@ private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, heigh
         t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; onOpenPlugins() } }
         if (t.effects.size < MaxInserts) InsertSlot("+ Insert", false) { vm.selectTrack(t.id); onOpenPlugins() }
     }
+
+/** A folder stack's fader works on its tracks' own, so there is nothing to insert or pan. */
+@Composable
+private fun FolderStrip(vm: DawViewModel, s: Stack, inserts: Boolean) = Column(
+    StripModifier.background(Color(0xFF2A2A2E)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+) {
+    if (inserts) Box(Modifier.height(112.dp), Alignment.Center) { Text(s.kind.label, style = MaterialTheme.typography.labelSmall, color = Studio.Dim) }
+    Fader(s.gain, "${s.name} volume", vm.live, vm.project.members(s).map { it.slot }.toIntArray(), Modifier.weight(1f), false, joined = true) { vm.setStackGain(s, it) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { StackMuteSolo(vm, s) }
+    StackName(vm, s)
+}
+
+@Composable
+private fun StackName(vm: DawViewModel, s: Stack) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(stackColor(s).copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically,
+) {
+    Disclosure(vm, s, 26.dp)
+    Text(s.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 /** Where the track goes, and how much of it is sent to each bus as well. */
 @Composable
@@ -131,8 +154,9 @@ private fun InsertSlot(text: String, lit: Boolean, onClick: () -> Unit) = Box(
     contentAlignment = Alignment.Center,
 ) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
 
+/** Has a meter for each of [channels], or one for the loudest of them if [joined]. */
 @Composable
-private fun Fader(gain: Float, description: String, live: LiveState, channels: IntArray, modifier: Modifier, automated: Boolean, onChange: (Float) -> Unit) {
+private fun Fader(gain: Float, description: String, live: LiveState, channels: IntArray, modifier: Modifier, automated: Boolean, joined: Boolean = false, onChange: (Float) -> Unit) {
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(gain)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -163,10 +187,11 @@ private fun Fader(gain: Float, description: String, live: LiveState, channels: I
             drawLine(Color(0xFF2A2A2D), Offset(x - cap.width / 2, top + cap.height / 2), Offset(x + cap.width / 2, top + cap.height / 2), 2.dp.toPx())
 
             live.meterTick  // subscribes this draw to meter updates
-            channels.forEachIndexed { i, ch ->
+            val levels = channels.map { live.levels[it] }.let { l -> if (joined) listOf(l.maxOrNull() ?: 0f) else l }
+            levels.forEachIndexed { i, level ->
                 val w = 7.dp.toPx(); val mx = 48.dp.toPx() + i * (w + 2.dp.toPx())
                 drawRect(Color(0xFF111113), Offset(mx, 0f), Size(w, size.height))
-                val f = gainToFader(live.levels[ch])
+                val f = gainToFader(level)
                 val h = f * size.height
                 drawRect(
                     Brush.verticalGradient(0f to Studio.Record, 0.12f to Studio.Cycle, 0.35f to Studio.Play, 1f to Studio.Play, startY = 0f, endY = size.height),

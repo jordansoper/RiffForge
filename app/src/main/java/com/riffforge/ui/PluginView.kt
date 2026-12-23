@@ -42,6 +42,7 @@ private val EffectType.color: Color
 fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
     val track = vm.track
     if (track == null) { EmptyHint("Add a track to give it plug-ins."); return }
+    if (!track.instrument.hasAudio) { MidiOutPanel(vm, track, modifier); return }
     val slot = track.effects.find { it.type == vm.effect } ?: track.effects.find { it.type == EffectType.Neural || it.type == EffectType.Amp } ?: track.effects.firstOrNull()
     Column(modifier.background(Studio.Window)) {
         Row(
@@ -164,7 +165,7 @@ private fun Sidechain(vm: DawViewModel, track: Track, source: Int, onChange: (In
             TextToggle(from?.name ?: "Off", "Sidechain ${from?.name ?: "off"}", from != null, { open = true }, active = EffectType.Compressor.color, height = 36.dp)
             DropdownMenu(open, { open = false }) {
                 DropdownMenuItem({ Text("Off") }, { open = false; onChange(0) })
-                vm.project.tracks.filter { it.id != track.id }.forEach { t -> DropdownMenuItem({ Text(t.name) }, { open = false; onChange(t.slot + 1) }) }
+                vm.project.tracks.filter { it.id != track.id && it.instrument.hasAudio }.forEach { t -> DropdownMenuItem({ Text(t.name) }, { open = false; onChange(t.slot + 1) }) }
             }
         }
     }

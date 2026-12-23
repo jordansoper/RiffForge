@@ -67,5 +67,7 @@ internal object NativeEngine {
 
     external fun isPlaying(): Boolean
     external fun position(): Double
+    /** Playing, beat, first beat to play, jumps, laps, and when that beat is heard by System.nanoTime. False while no stream runs. */
+    external fun readClock(out: DoubleArray): Boolean
     external fun takePeaks(out: FloatArray)
 }

@@ -3,6 +3,7 @@ package com.riffforge.storage
 import android.util.AtomicFile
 import android.util.Log
 import com.riffforge.model.Project
+import com.riffforge.model.MasterSlot
 import com.riffforge.model.audioFiles
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -11,7 +12,10 @@ import java.io.File
 private val json = Json { ignoreUnknownKeys = true }
 
 fun encodeProject(p: Project) = json.encodeToString(Project.serializer(), p)
-fun decodeProject(s: String) = json.decodeFromString(Project.serializer(), s)
+fun decodeProject(s: String) = json.decodeFromString(Project.serializer(), s).let { p ->
+    // The master's channel was lower when there were fewer buses.
+    if (p.master.slot == MasterSlot) p else p.copy(master = p.master.copy(slot = MasterSlot))
+}
 
 @Serializable private class Title(val name: String = "Untitled")
 

@@ -47,7 +47,7 @@ fun Project.deleteTrack(id: Long): Project {
     val quiet = { t: Track -> t.copy(effects = t.effects.map { e ->
         if (e.type == EffectType.Compressor && e.values[SidechainParam]?.toInt() == gone.slot + 1) e.copy(values = e.values - SidechainParam) else e
     }) }
-    return copy(tracks = rest.map(quiet), buses = buses.filter { it.id != id }.map(quiet), master = quiet(master))
+    return copy(tracks = rest.map(quiet), buses = buses.filter { it.id != id }.map(quiet), master = quiet(master)).tidyStacks()
 }
 
 fun Project.duplicateTrack(id: Long): Project {
