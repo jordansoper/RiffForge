@@ -43,6 +43,7 @@ private fun instrumentFor(channel: Int, program: Int) = when {
     program in 64..67 || program == 71 -> Instrument.Clarinet
     program in 72..79 -> Instrument.Flute
     program == 84 || program in 104..108 -> Instrument.Pluck
+    program == 63 -> Instrument.Synth
     program in 55..87 -> Instrument.Lead
     else -> Instrument.Piano
 }

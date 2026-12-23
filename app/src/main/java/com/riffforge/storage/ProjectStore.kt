@@ -35,7 +35,22 @@ class ProjectStore(private val home: File) {
         // Versions up to 0.4 had a single project.
         val old = File(home, "project.json")
         if (old.exists()) { val id = newId(); if (old.renameTo(file(id))) current = id }
+        restore()
     }
+
+    /** Puts back projects that were set aside but can be read. Version 0.6 did that to sound ones with plug-ins. */
+    private fun restore() {
+        val back = home.listFiles().orEmpty().filter { it.name.startsWith("project-unreadable-") }.sortedBy { it.name }.mapNotNull { f ->
+            try { decodeProject(f.readText()) } catch (_: Exception) { return@mapNotNull null }
+            newId().takeIf { f.renameTo(file(it)) }
+        }
+        restored = back.size
+        // In its place there was an empty project.
+        val open = current?.let { runCatching { decodeProject(file(it).readText()) }.getOrNull() }
+        if (back.isNotEmpty() && (open == null || open.tracks.isEmpty())) current = back.last()
+    }
+    /** How many projects were put back at this launch. */
+    var restored = 0; private set
 
     private fun file(id: String) = File(dir, "$id.json")
     fun newId(): String = generateSequence(System.currentTimeMillis()) { it + 1 }.map { "p$it" }.first { !file(it).exists() }
@@ -47,7 +62,8 @@ class ProjectStore(private val home: File) {
 
     fun load(id: String): Project? {
         if (!file(id).exists()) return null
-        return runCatching { decodeProject(AtomicFile(file(id)).readFully().decodeToString()) }.getOrElse {
+        // Only for what the file is to blame for: an Error is the app's own fault, and must not cost anyone a project.
+        return try { decodeProject(AtomicFile(file(id)).readFully().decodeToString()) } catch (it: Exception) {
             Log.e("RiffForge", "Project file is unreadable; keeping it aside", it)
             file(id).renameTo(File(home, "project-unreadable-${System.currentTimeMillis()}.json"))
             null

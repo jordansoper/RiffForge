@@ -44,15 +44,26 @@ struct Clip {
     Fade in{}, out{};
 };
 
-// A sample a track's notes can play. Drum tracks use it only for exactly `note`, unpitched.
-struct Zone { int track, note; std::shared_ptr<const Sample> sample; };
+// A sample a track's notes can play. Drum tracks use it only for exactly `note`, unpitched and whole. The sampler
+// plays it at its own pitch on `note`, for keys and velocities within the limits.
+struct Zone {
+    int track, note;
+    std::shared_ptr<const Sample> sample;
+    int low = -1, high = -1;  // -1: up to halfway to the next zone's note
+    float softest = 0.f, hardest = 1.f;
+    float gain = 1.f, pan = 0.f, tune = 0.f;  // tune in semitones
+    double start = 0, end = 0;                // seconds; an end of 0 is the sample's own
+    bool loop = false, reverse = false;
+    double loopStart = 0, loopEnd = 0, fade = 0;
+    bool plays(int key, float velocity) const { return key >= low && key <= high && velocity >= softest && velocity <= hardest; }
+};
 
 // Straight lines between points, held at both ends. Takes over from the matching control.
 struct Lane {
     // Performance controls are what a keyboard's wheels send: Bend in semitones, Mod, Expression and Pressure 0 to 1.
-    enum : int { Mix = -1, Volume = 0, Pan = 1, Performance = -2, Bend = 0, Mod = 1, Expression = 2, Pressure = 3 };
+    enum : int { Synth = -3, Mix = -1, Volume = 0, Pan = 1, Performance = -2, Bend = 0, Mod = 1, Expression = 2, Pressure = 3 };
     struct Point { double at; float value; };
-    int channel, fx, param;  // fx is Mix for volume and pan, or Performance
+    int channel, fx, param;  // fx is Mix for volume and pan, Performance, or Synth for a SynthParam
     std::vector<Point> points;
     float value(double at) const;
 };

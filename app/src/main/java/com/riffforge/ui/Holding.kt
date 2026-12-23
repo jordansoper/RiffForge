@@ -55,8 +55,9 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         if (t.instrument.hasNotes && t.instrument.hasAudio) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
         item("Rename") { renaming = true }
         if (t.instrument.isTrack) item("Duplicate") { vm.duplicateTrack(t.id) }
-        item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
-        if (t.instrument.isKit || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
+        item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
+        if (t.instrument.isKit) item("Samples") { sampling = true }
+        if (t.instrument.isPatched) item(if (t.instrument == Instrument.Sampler) "Samples" else "Edit synthesizer") { vm.selectTrack(t.id); vm.patchOpen = true; vm.openPlugins() }
         DeleteItem(if (t.instrument.isTrack) "Delete track" else "Delete bus") { onClose(); vm.deleteTrack(t.id) }
         UndoItems(vm, onClose)
         if (t.instrument.isTrack) {
@@ -86,7 +87,7 @@ fun StackMenu(vm: DawViewModel, s: Stack, open: Boolean, onClose: () -> Unit) {
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
         item("Rename") { renaming = true }
-        if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.pane = Pane.Plugins }
+        if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.openPlugins() }
         val other = if (sum == null) StackKind.Summing else StackKind.Folder
         item("Change to ${other.label}") { vm.convertStack(s, other) }
         item("Move up") { vm.edit { it.moveLine(s.id, -1) } }

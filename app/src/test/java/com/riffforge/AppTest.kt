@@ -16,10 +16,16 @@ import org.robolectric.annotation.*
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
+/** Smallest, largest and default of every SynthParam, read from the engine's source. */
+fun synthTable(): List<List<Float>> = File("src/main/cpp/core/Synth.cpp").readText().substringAfter("kSynthRanges = {{").substringBefore("}};").lines().filterNot { it.trim().startsWith("//") }
+    .joinToString("").let { t -> Regex("\\{([^{}]*)\\}").findAll(t).map { m -> m.groupValues[1].split(",").map { it.trim().toFloat() } }.toList() }
+
 /** Stands in for the audio engine, which has its own tests: calls do nothing, and every knob runs from 0.01 to 1. */
 @Implements(className = "com.riffforge.audio.NativeEngine", isInAndroidSdk = false)
 class SilentEngine {
     @Implementation fun fxRanges(out: FloatArray) { for (i in out.indices) out[i] = listOf(0.01f, 1f, 0.5f)[i % 3] }
+    /** The real ones. */
+    @Implementation fun synthRanges(out: FloatArray) { synthTable().flatten().forEachIndexed { i, v -> out[i] = v } }
     @Implementation fun isPlaying() = playing
     @Implementation fun position() = position
     @Implementation fun loadSample(path: String): String? = null

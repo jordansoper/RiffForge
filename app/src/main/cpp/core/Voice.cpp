@@ -7,11 +7,6 @@ constexpr float kSilence = 1e-4f;  // -80 dB
 
 float midiToHz(int note) { return 440.f * std::exp2((static_cast<float>(note) - 69.f) / 12.f); }
 
-float polyBlep(float t, float dt) {
-    if (t < dt) { t /= dt; return t + t - t * t - 1.f; }
-    if (t > 1.f - dt) { t = (t - 1.f) / dt; return t * t + t + t + 1.f; }
-    return 0.f;
-}
 float saw(float& phase, float inc) {
     const float v = 2.f * phase - 1.f - polyBlep(phase, inc);
     phase += inc;
@@ -101,6 +96,7 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mPanL = mPanR = 1.f;
     mBent = false; mFresh = true;
     mBendGoal = mModGoal = mBend = mMod = mModPhase = mExtra = 0.f;
+    mPatched = false;
     mPack = InstrumentPack::get(type);
     if (mPack) { startRecorded(art, take); return; }
     switch (type) {
@@ -113,7 +109,25 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     std::copy(std::begin(mInc), std::end(mInc), mUnbent.begin());
 }
 
+void Voice::startPatch(const SynthPatch* patch, const Zone* zone, int note, int from, float velocity, float sr, uint32_t age) {
+    mTechnique = {}; mScrape = mChoked = false;
+    mType = zone ? Instrument::Sampler : Instrument::Synth;
+    mNote = note; mAge = age; mSampleRate = sr;
+    mActive = mPatched = true; mReleasing = false;
+    mGate = mGateDecay = 1.f;
+    mPack = nullptr;
+    mBent = false; mFresh = true;
+    mBendGoal = mModGoal = mBend = mMod = mModPhase = mExtra = 0.f;
+    mSynth.start(patch, zone, note, from, velocity, sr, mRng);
+}
+
+void Voice::moveTo(int note, float velocity, bool again, uint32_t age) {
+    mNote = note; mAge = age;
+    mSynth.moveTo(note, velocity, again);
+}
+
 void Voice::release() {
+    if (mPatched) { if (!mReleasing) mReleasing = mSynth.release(); return; }
     if (isKit(mType) || mReleasing) return;  // drums are one-shots
     mReleasing = true;
     float t = 0.25f;
@@ -142,6 +156,14 @@ void Voice::damp() {
 void Voice::render(float* l, float* r, int frames) {
     if (!mActive) return;
     mFresh = false;
+    if (mPatched) {
+        for (int at = 0; at < frames; at += kControl) {
+            const int n = std::min(frames - at, kControl);
+            if (mBent) { followWheels(n); mBent = mBendGoal != 0.f || mModGoal != 0.f || mExtra != 0.f; }
+            if (!mSynth.render(l + at, r + at, n, mExtra, mGate, mGateDecay, mRng) || mGate < kSilence) { mActive = false; return; }
+        }
+        return;
+    }
     // Strings and recordings work out their pitch as they go; the rest are retuned a few samples at a time.
     if (mBent && !mPack && !isStringed(mType)) {
         while (mBent && mActive && frames > 0) {

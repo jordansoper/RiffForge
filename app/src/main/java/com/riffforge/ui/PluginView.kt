@@ -47,7 +47,8 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (track == null) { EmptyHint("Add a track to give it plug-ins."); return }
     if (!track.instrument.hasAudio) { MidiOutPanel(vm, track, modifier); return }
     val slot = track.effects.find { it.type == vm.effect } ?: track.effects.find { it.type == EffectType.Neural || it.type == EffectType.Amp } ?: track.effects.firstOrNull()
-    val arp = track.arp != null && (vm.arpOpen || slot == null)
+    val patch = track.instrument.isPatched && (vm.patchOpen || slot == null && !(vm.arpOpen && track.arp != null))
+    val arp = !patch && track.arp != null && (vm.arpOpen || slot == null)
     Column(modifier.background(Studio.Window)) {
         Row(
             Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp),
@@ -56,16 +57,17 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
             if (track.instrument.hasNotes) TextToggle("Sounds", "Change sound", false, { vm.browsing = true }, height = 40.dp)
             PresetMenu(vm, track)
             ArpChip(vm, track, arp)
+            if (track.instrument.isPatched) TextToggle(track.instrument.label, "Open the ${track.instrument.label.lowercase()}", patch, { vm.patchOpen = true }, height = 40.dp, padding = 12.dp, active = SynthColor)
             track.effects.forEach { e ->
                 key(e.type) {
-                    ChainChip(e, !arp && e.type == slot?.type, { vm.effect = e.type; vm.arpOpen = false }) {
+                    ChainChip(e, !arp && !patch && e.type == slot?.type, { vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false }) {
                         vm.setEffects(track.id) { l -> l.map { if (it.type == e.type) it.copy(bypassed = !it.bypassed) else it } }
                     }
                 }
             }
             AddEffect(vm, track)
         }
-        if (arp) ArpPanel(vm, track) else if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
+        if (patch) PatchPanel(vm, track) else if (arp) ArpPanel(vm, track) else if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
     }
 }
 
@@ -90,8 +92,8 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
     Box {
         StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty() || arp)
         DropdownMenu(open, { open = false }) {
-            if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
-            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
+            if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.patchOpen = false; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
+            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.patchOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
         }
     }
 }

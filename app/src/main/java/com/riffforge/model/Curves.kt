@@ -218,6 +218,7 @@ fun Track.heardAutomationOf(target: Pair<EffectType?, Int>) = if (autoMode == Au
 /** A channel with one of its knobs or its fader set. The master's fader belongs to the project. */
 fun Project.withControl(trackId: Long, target: Pair<EffectType?, Int>, value: Float): Project = when {
     target.first != null -> updateTrack(trackId) { t -> t.copy(effects = t.effects.map { if (it.type == target.first) it.copy(values = it.values + (target.second to value)) else it }) }
+    synthParam(target) != null -> updateTrack(trackId) { it.copy(synth = it.synth + (synthParam(target)!! to value)) }
     target.second == PanParam -> updateTrack(trackId) { it.copy(pan = value) }
     trackId == MasterId -> copy(masterGain = value)
     else -> updateTrack(trackId) { it.copy(gain = value) }

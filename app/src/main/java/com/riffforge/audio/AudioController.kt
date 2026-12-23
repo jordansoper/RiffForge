@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.SynthParam
 import com.riffforge.model.Articulation
 import com.riffforge.model.silenced
 import com.riffforge.model.EffectType
@@ -66,6 +67,14 @@ object AudioController {
     }
 
     fun range(type: EffectType, param: Int) = ranges[type.ordinal * ParamsPerEffect + param]
+
+    private val synthRanges: List<ParamRange> by lazy {
+        val raw = FloatArray(SynthParam.entries.size * 3)
+        NativeEngine.synthRanges(raw)
+        raw.toList().chunked(3) { ParamRange(it[0], it[1], it[2]) }
+    }
+
+    fun range(param: SynthParam) = synthRanges[param.ordinal]
 
     fun start() { scope.launch { NativeEngine.start() } }
 
@@ -279,6 +288,18 @@ object AudioController {
             val hits = NativeEngine.transients(path); val pitch = NativeEngine.pitches(path)
             if (hits == null || pitch == null) null else Heard(hits, pitch).also { it.notes; ears[file] = it }
         }
+    }
+    /** As [listen], for a file that no project need use yet. */
+    suspend fun learn(file: String): Heard? {
+        withContext(loader) {
+            val path = File(audioDir, file).path
+            // Unless something comes to use it, it is dropped the next time files are loaded.
+            if (file !in loadedFiles && NativeEngine.loadSample(path) == null) {
+                loadedFiles += file
+                NativeEngine.waveform(path)?.let { w -> waves.update { it + (file to w) } }
+            }
+        }
+        return listen(file)
     }
     private val ears = HashMap<String, Heard>()  // touched only on [flexer]
 

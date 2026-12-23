@@ -102,8 +102,8 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
 @Composable
 private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, height: androidx.compose.ui.unit.Dp) =
     Column(Modifier.fillMaxWidth().height(height).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        t.arp?.let { InsertSlot("Arpeggiator", it.on) { vm.selectTrack(t.id); vm.arpOpen = true; onOpenPlugins() } }
-        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; onOpenPlugins() } }
+        t.arp?.let { InsertSlot("Arpeggiator", it.on) { vm.selectTrack(t.id); vm.arpOpen = true; vm.patchOpen = false; onOpenPlugins() } }
+        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false; onOpenPlugins() } }
         if (t.effects.size < MaxInserts) InsertSlot("+ Insert", false) { vm.selectTrack(t.id); onOpenPlugins() }
     }
 

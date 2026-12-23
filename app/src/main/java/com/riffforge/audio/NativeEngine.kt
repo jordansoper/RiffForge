@@ -46,6 +46,9 @@ internal object NativeEngine {
     external fun setFxChain(target: Long, channel: Int, chain: Long)
     external fun setFxParam(target: Long, channel: Int, fx: Int, param: Int, value: Float)
     external fun fxRanges(out: FloatArray)
+    /** Every SynthParam in turn. */
+    external fun setSynth(target: Long, track: Int, values: FloatArray)
+    external fun synthRanges(out: FloatArray)
 
     // Slow. Those returning a String give an error message, or null if all went well.
 

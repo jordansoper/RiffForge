@@ -36,6 +36,10 @@ internal class Control(val name: String, val norm: (Float) -> Float, val value: 
 
 internal fun control(target: Pair<EffectType?, Int>): Control {
     val (fx, p) = target
+    synthParam(target)?.let { s ->
+        val range = AudioController.range(s); val section = SynthSections.first { s in it.params }
+        return Control("${section.name}: ${s.spec.name}", { toNorm(it, range, s.spec.log) }, { fromNorm(it, range, s.spec.log) }, s.spec::format)
+    }
     if (fx == null) return if (p == VolumeParam) Control("Volume", ::gainToFader, ::faderToGain) { "${gainText(it)} dB" }
     else Control("Pan", { (it + 1) / 2 }, { it * 2 - 1 }) { v -> (v * 100).roundToInt().let { if (it == 0) "C" else if (it < 0) "L${-it}" else "R$it" } }
     val spec = fx.params[p]; val range: ParamRange = AudioController.range(fx, p)
@@ -44,7 +48,7 @@ internal fun control(target: Pair<EffectType?, Int>): Control {
 
 /** Where a control sits without automation. */
 internal fun Track.resting(target: Pair<EffectType?, Int>, masterGain: Float): Float = when (val fx = target.first) {
-    null -> if (target.second == PanParam) pan else if (instrument == Instrument.Master) masterGain else gain
+    null -> synthParam(target)?.let { synth[it] ?: AudioController.range(it).default } ?: if (target.second == PanParam) pan else if (instrument == Instrument.Master) masterGain else gain
     else -> effects.find { it.type == fx }?.values?.get(target.second) ?: AudioController.range(fx, target.second).default
 }
 
@@ -63,6 +67,7 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
                 HorizontalDivider()
             }
             val all = listOfNotNull<Pair<EffectType?, Int>>(null to VolumeParam, (null to PanParam).takeIf { t.instrument != Instrument.Master }) +
+                SynthSections.flatMap { t.instrument.synthParams(it) }.filter { it.spec.automatable }.map { it.target } +
                 t.effects.flatMap { e -> e.type.params.indices.filter { e.type.params[it].automatable }.map { e.type to it } }
             all.forEach { c -> DropdownMenuItem({ Text(control(c).name + if (t.automationOf(c) != null) "  •" else "") }, { open = false; vm.automationTargets[t.id] = c }) }
         }

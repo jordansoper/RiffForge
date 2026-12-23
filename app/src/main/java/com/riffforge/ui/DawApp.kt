@@ -86,18 +86,18 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
 
 @Composable
 private fun SinglePane(vm: DawViewModel) {
-    var tracks by rememberSaveable { mutableStateOf(true) }
+    val tracks = vm.tracksShown
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            if (tracks && vm.gridShown) LoopGrid(vm, compact = true, onOpenCell = { vm.pane = Pane.Roll; tracks = false }, modifier = Modifier.fillMaxSize())
-            else if (tracks) ArrangeView(vm, compact = true, onOpenRegion = { vm.pane = Pane.Roll; tracks = false }, modifier = Modifier.fillMaxSize())
+            if (tracks && vm.gridShown) LoopGrid(vm, compact = true, onOpenCell = { vm.pane = Pane.Roll; vm.tracksShown = false }, modifier = Modifier.fillMaxSize())
+            else if (tracks) ArrangeView(vm, compact = true, onOpenRegion = { vm.pane = Pane.Roll; vm.tracksShown = false }, modifier = Modifier.fillMaxSize())
             else EditorPane(vm, Modifier.fillMaxSize())
         }
         HorizontalDivider(color = Studio.Line)
         Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextToggle(if (vm.gridShown) "Loops" else "Tracks", if (vm.gridShown) "Show Live Loops" else "Tracks", tracks, { tracks = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+            TextToggle(if (vm.gridShown) "Loops" else "Tracks", if (vm.gridShown) "Show Live Loops" else "Tracks", tracks, { vm.tracksShown = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             Pane.entries.forEach { p ->
-                TextToggle(p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; tracks = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+                TextToggle(p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; vm.tracksShown = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             }
         }
     }

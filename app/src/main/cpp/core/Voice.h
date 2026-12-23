@@ -3,6 +3,7 @@
 
 #include "Dsp.h"
 #include "Instruments.h"
+#include "Synth.h"
 #include "Types.h"
 
 namespace riff {
@@ -72,6 +73,9 @@ public:
                float sampleRate, uint32_t age, unsigned take = 0);
     // Moves a ringing string to a new note without picking it again.
     void slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age, unsigned take = 0);
+    // A note of the synthesizer, or of the sampler if there is a zone. `patch` must outlive it, and the zone's sample.
+    void startPatch(const SynthPatch* patch, const Zone* zone, int note, int from, float velocity, float sampleRate, uint32_t age);
+    void moveTo(int note, float velocity, bool again, uint32_t age);  // a synthesizer playing one note at a time
     void release();  // note-off
     void choke();    // ~4 ms fade, used on retrigger and stop
     void damp();     // the same drum struck again, or a hand on the hats: quick, but not cut dead
@@ -92,6 +96,9 @@ public:
     bool canSlur() const {
         return mActive && !mChoked && !mScrape && mGate > 0.05f && isStringed(mType);
     }
+    bool playsOscillators() const { return mPatched && !mSynth.sample(); }
+    bool choked() const { return mChoked; }
+    const Sample* sample() const { return mPatched ? mSynth.sample() : nullptr; }
     int note() const { return mNote; }
     uint32_t age() const { return mAge; }
 
@@ -148,7 +155,9 @@ private:
     bool mDouble = false;
     float mBody = 0.f, mBodyDecay = 1.f;
 
-    static constexpr int kControl = 16;  // samples between pitch updates
+    static constexpr int kControl = SynthVoice::kChunk;  // samples between pitch updates
+    bool mPatched = false;
+    SynthVoice mSynth;
     Technique mTechnique;
     bool mMoving = false, mChoked = false, mScrape = false;
     int mControlLeft = 0, mPoint = 0;

@@ -618,7 +618,7 @@ static void controlThreadRacesRender() {  // meaningful under ThreadSanitizer
         for (int i = 0; i < 3000; ++i) {
             const int t = i & 3;
             e->post(note(t, 30 + i % 40)); e->setBpm(60 + i % 200); e->setTrackMix(t, 0.5f, 0.1f, i & 4, false);
-            e->setTimeSignature(5 + i % 3, 8); e->setWheel(t, i % kWheels, float(i % 5) * 0.25f); e->takePeak(t); (void)e->position(); (void)e->reduction(t, i % kNumFx); e->setArp(t, i & 16 ? arp(i % 6, i % 7, 1 + i % 4) : 0); e->setInstrument(t, i % 7);
+            e->setTimeSignature(5 + i % 3, 8); e->setWheel(t, i % kWheels, float(i % 5) * 0.25f); e->takePeak(t); (void)e->position(); (void)e->reduction(t, i % kNumFx); e->setSynthParam(t, i % SynthParam::Count, float(i % 9)); e->setArp(t, i & 16 ? arp(i % 6, i % 7, 1 + i % 4) : 0); e->setInstrument(t, i & 32 ? int(Instrument::Synth) : i % 7);
             e->setFxChain(t, i & 8 ? allFx() : 0); e->setFxParam(t, i % kNumFx, i % kFxParams, float(i % 10));
             e->setSequence({{0, 1, 0, 60, Articulation::Open, 1.f}, {i % 5 * 0.1, 2, 1, 40, Articulation::Open, 1.f}});
             e->setLoop(i & 1, 0, 1);
@@ -906,6 +906,215 @@ static void samplesPlayFromNotes() {
     CHECK(level(b, 0.55, 0.9) < 1e-5);
     e->post(note(0, 36));
     CHECK(level(run(*e, 9600), 0, 0.1) > 0.01);
+}
+
+using SP = SynthParam;
+static std::unique_ptr<EngineCore> patched(std::initializer_list<std::pair<int, float>> set, Instrument type = Instrument::Synth) {
+    auto e = engine(type);
+    for (auto [p, v] : set) e->setSynthParam(0, p, v);
+    run(*e, 480);
+    return e;
+}
+static double powerAt(const std::vector<float>& b, double from, double to, double hz) {
+    double re = 0, im = 0, sum = 0;
+    for (int i = int(from * 48000); i < int(to * 48000); ++i) {
+        const double u = (i - from * 48000) / ((to - from) * 48000), w = 0.5 - 0.5 * std::cos(2 * M_PI * u);
+        re += w * b[size_t(i) * 2] * std::cos(2 * M_PI * hz * i / 48000); im += w * b[size_t(i) * 2] * std::sin(2 * M_PI * hz * i / 48000); sum += w;
+    }
+    return 2 * std::hypot(re, im) / sum;
+}
+
+static void synthIsInTuneAndClean() {
+    for (int shape = 0; shape < 4; ++shape) for (int key : {33, 57, 81}) {
+        auto e = patched({{SP::Osc1Shape, float(shape)}});
+        e->post(note(0, key));
+        const auto b = run(*e, 48000);
+        CHECK(sane(b) && std::fabs(cents(pitchAt(b, 0.5, hzOf(key)), key)) < 2);
+        CHECK(level(b, 0.2, 0.8) > 0.03 && level(b, 0.2, 0.8) < 0.4);
+    }
+    // Harmonics that would fold back to where they can be heard (below 17 kHz) are kept well down.
+    for (int shape : {1, 2, 3}) {
+        auto e = patched({{SP::Osc1Shape, float(shape)}});
+        e->post(note(0, 97));
+        const auto b = run(*e, 48000);
+        const double f = hzOf(97), first = powerAt(b, 0.2, 0.9, f);
+        double worst = 0;
+        for (int k = 14; k < 21; ++k) worst = std::max(worst, powerAt(b, 0.2, 0.9, std::fabs(48000 - k * f)));
+        if (worst > first * 0.02) std::printf("shape %d folds back at %.1f dB\n", shape, 20 * std::log10(worst / first));
+        CHECK(worst < first * 0.02);
+    }
+    // Each oscillator, the sub and the tuning knobs.
+    const auto peakAt = [](std::initializer_list<std::pair<int, float>> set, double hz) { auto e = patched(set); e->post(note(0, 69)); return powerAt(run(*e, 48000), 0.2, 0.9, hz); };
+    CHECK(peakAt({{SP::Osc1Shape, 0}, {SP::Osc1Tune, 7}}, 440 * std::exp2(7 / 12.0)) > 0.03);
+    CHECK(peakAt({{SP::Osc1Level, 0}, {SP::Osc2Level, 80}, {SP::Osc2Shape, 0}, {SP::Osc2Tune, -12}, {SP::Osc2Fine, 0}}, 220) > 0.03);
+    CHECK(peakAt({{SP::Osc1Level, 0}, {SP::SubLevel, 80}}, 220) > 0.03 && peakAt({{SP::Osc1Shape, 0}}, 220) < 1e-4);
+    CHECK(peakAt({{SP::Osc1Shape, 0}, {SP::Osc2Shape, 0}, {SP::Osc2Fine, 0}, {SP::Osc2Tune, 12}, {SP::Fm, 40}}, 1320) > 0.005);
+    CHECK(patched({{SP::Osc1Level, 0}, {SP::NoiseLevel, 50}}) != nullptr);
+    // Several voices spread to both sides and keep the pitch.
+    auto e = patched({{SP::Unison, 7}, {SP::Detune, 20}, {SP::Spread, 100}});
+    e->post(note(0, 57));
+    const auto b = run(*e, 96000);
+    double apart = 0, all = 0;
+    for (size_t i = 0; i < b.size(); i += 2) { apart += std::pow(b[i] - b[i + 1], 2); all += std::pow(b[i] + b[i + 1], 2); }
+    CHECK(sane(b) && apart > all * 0.05 && apart < all);
+}
+
+static void synthEnvelopesKeepTime() {
+    auto e = patched({{SP::Osc1Shape, 0}, {SP::Attack, 200}, {SP::Decay, 300}, {SP::Sustain, 50}, {SP::Release, 400}});
+    e->post(note(0, 69));
+    auto b = run(*e, 48000);
+    const double top = level(b, 0.195, 0.21), half = level(b, 0.095, 0.105);
+    CHECK(std::fabs(half / top - 0.5) < 0.05 && std::fabs(level(b, 0.8, 1.0) / top - 0.5) < 0.05);
+    CHECK(biggestStep(b, 0, 47000) < 0.03f);
+    e->post({Event::Type::NoteOff, 0, 69});
+    b = run(*e, 48000);
+    CHECK(std::fabs(20 * std::log10(level(b, 0.195, 0.205) / (top * 0.5)) + 30) < 2);  // half the time, half of 60 dB
+    CHECK(level(b, 0.8, 1.0) == 0);
+}
+
+static void synthFilterAndModulation() {
+    const auto at = [](std::initializer_list<std::pair<int, float>> set, double hz) { auto e = patched(set); e->post(note(0, 45)); return powerAt(run(*e, 48000), 0.3, 0.9, hz); };
+    const double open = at({}, 1760), low24 = at({{SP::Cutoff, 440}}, 1760), low12 = at({{SP::FilterType, 1}, {SP::Cutoff, 440}}, 1760);
+    CHECK(std::fabs(20 * std::log10(low12 / open) + 24) < 2 && std::fabs(20 * std::log10(low24 / open) + 48) < 3);
+    CHECK(at({{SP::FilterType, 3}, {SP::Cutoff, 2000}}, 110) < at({}, 110) * 0.02);
+    CHECK(at({{SP::Cutoff, 880}, {SP::Resonance, 90}}, 880) > at({{SP::Cutoff, 880}}, 880) * 4);
+    CHECK(at({{SP::Cutoff, 200}, {SP::FilterEnv, 5}, {SP::FilterSustain, 100}}, 1760) > low24 * 20);
+    // An LFO on the pitch, free and in time with the song.
+    const auto swings = [](std::initializer_list<std::pair<int, float>> set, double seconds) {
+        auto e = patched(set); e->setBpm(120); e->post(note(0, 69));
+        const auto b = run(*e, 48000 * 2);
+        int crossings = 0; double was = 0;
+        for (double t = 0.1; t < 0.1 + seconds; t += 0.01) { const double c = cents(pitchAt(b, t, 440), 69); if (c * was < 0) ++crossings; if (std::fabs(c) > 1) was = c; }
+        return crossings;
+    };
+    CHECK(std::abs(swings({{SP::Osc1Shape, 0}, {SP::Lfo1Amount, 25}, {SP::Lfo1Rate, 4}}, 1.5) - 12) <= 1);
+    CHECK(std::abs(swings({{SP::Osc1Shape, 0}, {SP::Lfo1Amount, 25}, {SP::Lfo1Sync, 3}}, 1.5) - 6) <= 1);
+    CHECK(swings({{SP::Osc1Shape, 0}}, 1.5) == 0);
+}
+
+static void synthPlaysOneNoteAtATime() {
+    auto e = patched({{SP::Osc1Shape, 0}, {SP::Mode, SynthPatch::Legato}, {SP::Glide, 200}});
+    e->post(note(0, 57));
+    auto b = run(*e, 24000);
+    CHECK(std::fabs(cents(pitchAt(b, 0.1, 220), 57)) < 3);  // nothing to slide from
+    e->post(note(0, 69));
+    b = run(*e, 48000);
+    std::vector<double> ups;  // the pitch half way through the slide, from where the wave rises through zero
+    for (size_t i = 3840; i < 5760; ++i) if (b[i * 2] < 0 && b[i * 2 + 2] >= 0) ups.push_back(double(i) + b[i * 2] / double(b[i * 2] - b[i * 2 + 2]));
+    CHECK(std::fabs(cents(48000 * double(ups.size() - 1) / (ups.back() - ups.front()), 63)) < 60);
+    CHECK(std::fabs(cents(pitchAt(b, 0.4, 440), 69)) < 3 && biggestStep(b, 0, 47000) < 0.04f);
+    CHECK(powerAt(b, 0.25, 0.5, 220) < 0.002);
+    e->post({Event::Type::NoteOff, 0, 69});  // back to the key still held
+    b = run(*e, 48000);
+    CHECK(std::fabs(cents(pitchAt(b, 0.4, 220), 57)) < 3);
+    e->post({Event::Type::NoteOff, 0, 57});
+    CHECK(level(run(*e, 24000), 0.3, 0.5) == 0);
+    // A note left by the instrument before is not taken over.
+    auto x = engine(Instrument::Lead);
+    x->setSynthParam(0, SP::Mode, SynthPatch::Mono);
+    x->post(note(0, 57)); run(*x, 480);
+    x->setInstrument(0, int(Instrument::Synth));
+    x->post(note(0, 69));
+    CHECK(sane(run(*x, 9600)));
+}
+
+static void anyPatchStaysSane() {
+    uint32_t seed = 7;
+    const auto next = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+    for (int k = 0; k < 120; ++k) {
+        auto e = engine(k % 3 ? Instrument::Synth : Instrument::Sampler);
+        Arrangement a; a.zones = {{0, 60, sine(261.63, 0.3)}};
+        a.zones[0].loop = k & 1; a.zones[0].reverse = k & 2; a.zones[0].loopStart = next() * 0.4 - 0.05; a.zones[0].loopEnd = next() * 0.4; a.zones[0].fade = next() * 0.4; a.zones[0].start = next() * 0.3; a.zones[0].end = next() * 0.3;
+        e->setArrangement(a);
+        for (int round = 0; round < 3; ++round) {
+            for (int p = 0; p < SP::Count; ++p) {
+                const float u = next(); const auto& r = kSynthRanges[size_t(p)];
+                e->setSynthParam(0, p, p == SP::Attack || p == SP::FilterAttack ? u * 20 : u < 0.1f ? r.min : u > 0.9f ? r.max : r.min + u * (r.max - r.min));
+            }
+            for (int n : {24, 60, 67, 108}) e->post(note(0, n));
+            const auto b = run(*e, 4800);
+            float top = 0; for (float v : b) top = std::max(top, std::fabs(v));
+            if (!sane(b) || top > 40) std::printf("patch %d peaks at %.1f\n", k, top);
+            CHECK(sane(b) && top < 40);
+            e->post({Event::Type::NoteOff, 0, 60});
+        }
+    }
+    auto e = engine(Instrument::Synth);
+    e->setSynthParam(99, 0, 1); e->setSynthParam(0, -1, 1); e->setSynthParam(0, SP::Count, 1); e->setSynthParam(0, SP::Cutoff, NAN);
+}
+
+static void synthFollowsAutomationAndCostsLittle() {
+    auto e = patched({{SP::Osc1Shape, 2}});
+    e->setBpm(60);
+    Arrangement a;
+    a.notes = {{0, 2, 0, 45, Articulation::Open, 0.9f}};
+    a.lanes = {{0, Lane::Synth, SP::Cutoff, {{0, 100.f}, {1, 100.f}, {1, 20000.f}}}, {0, Lane::Synth, 999, {{0, 1.f}}}, {kMasterChannel, Lane::Synth, 0, {{0, 1.f}}}};
+    e->setArrangement(a);
+    e->post({Event::Type::Play});
+    const auto b = run(*e, 96000);
+    CHECK(powerAt(b, 0.3, 0.9, 1760) < powerAt(b, 1.3, 1.9, 1760) * 0.01);
+
+    auto x = patched({{SP::Unison, 7}, {SP::Osc2Level, 80}, {SP::Cutoff, 3000}, {SP::Drive, 20}, {SP::SubLevel, 50}});
+    for (int n = 0; n < 16; ++n) x->post(note(0, 48 + n));
+    const auto from = std::chrono::steady_clock::now();
+    run(*x, 48000);
+    std::printf("synth: 16 notes of 7 voices take %.1f%% of real time\n", 100 * std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+}
+
+static void samplerZonesPlayAsSet() {
+    const auto play = [](Zone z, int key, float v, std::initializer_list<std::pair<int, float>> set = {}, int frames = 48000) {
+        auto e = patched(set, Instrument::Sampler);
+        Arrangement a; a.zones = {std::move(z)};
+        e->setArrangement(a);
+        e->post(note(0, key, Articulation::Open, v));
+        return run(*e, frames);
+    };
+    Zone z{0, 69, sine(440, 1)};
+    CHECK(std::fabs(cents(pitchAt(play(z, 72, 0.9f), 0.3, hzOf(72)), 72)) < 2);
+    z.tune = 0.5f;
+    CHECK(std::fabs(cents(pitchAt(play(z, 69, 0.9f), 0.3, 440), 69) - 50) < 2);
+    z.tune = 0; z.low = 60; z.high = 70; z.softest = 0.5f; z.hardest = 0.8f;
+    CHECK(level(play(z, 71, 0.6f), 0, 0.5) == 0 && level(play(z, 70, 0.4f), 0, 0.5) == 0 && level(play(z, 70, 0.9f), 0, 0.5) == 0 && level(play(z, 60, 0.6f), 0, 0.5) > 0.01);
+    z.low = z.high = -1; z.softest = 0; z.hardest = 1;
+    const double full = level(play(z, 69, 1), 0.1, 0.5);
+    z.gain = 0.5f; CHECK(std::fabs(level(play(z, 69, 1), 0.1, 0.5) / full - 0.5) < 0.01);
+    z.gain = 1; z.pan = -1;
+    { const auto b = play(z, 69, 1); float right = 0; for (size_t i = 1; i < b.size(); i += 2) right = std::max(right, std::fabs(b[i])); CHECK(right < 1e-5f); }
+    z.pan = 0;
+    // Only the part between the ends, either way round.
+    auto two = std::make_shared<Sample>(*sine(440, 1));
+    for (size_t i = 24000; i < 48000; ++i) two->left[i] = float(0.5 * std::sin(2 * M_PI * 880 * double(i) / 48000));
+    if (!two->right.empty()) two->right = two->left;
+    z.sample = two; z.start = 0.5;
+    CHECK(std::fabs(pitchAt(play(z, 69, 1), 0.2, 880) - 880) < 2 && level(play(z, 69, 1), 0.55, 0.9) == 0);
+    z.start = 0; z.end = 0.25;
+    { const auto b = play(z, 69, 1); CHECK(level(b, 0.27, 0.9) == 0 && biggestStep(b, 100, 20000) < 0.05f); }
+    z.end = 0; z.reverse = true;
+    { const auto b = play(z, 69, 1); CHECK(std::fabs(pitchAt(b, 0.2, 880) - 880) < 2 && std::fabs(pitchAt(b, 0.7, 440) - 440) < 2); }
+    // A loop holds for as long as the key, without a seam where its ends do not meet.
+    for (bool back : {false, true}) {
+        Zone l{0, 69, sine(441, 1)}; l.loop = true; l.reverse = back; l.loopStart = 0.4; l.loopEnd = 0.7003; l.fade = 0.1;
+        const auto b = play(l, 69, 1, {}, 48000 * 4);
+        CHECK(level(b, 3, 3.9) > full * 0.5 && biggestStep(b, 100, 190000) < 0.05f);
+    }
+    // Zones on the same key sound together, or in turn.
+    for (bool turns : {false, true}) {
+        auto e = patched({{SP::Turns, turns ? 1.f : 0.f}}, Instrument::Sampler);
+        Arrangement a; a.zones = {{0, 60, sine(440, 1)}, {0, 60, sine(880, 1)}};
+        e->setArrangement(a);
+        e->post(note(0, 60)); const auto one = run(*e, 24000);
+        e->post(note(0, 60)); const auto other = run(*e, 24000);
+        CHECK(powerAt(one, 0.1, 0.4, 440) > 0.05 && (powerAt(one, 0.1, 0.4, 880) > 0.05) == !turns);
+        CHECK(powerAt(other, 0.1, 0.4, 880) > 0.05 && (powerAt(other, 0.1, 0.4, 440) > 0.05) == !turns);
+    }
+    // To the end after a tap, and gone at once when its file is.
+    auto e = patched({{SP::OneShot, 1}}, Instrument::Sampler);
+    Arrangement a; a.zones = {{0, 60, sine(440, 1)}};
+    e->setArrangement(a);
+    e->post(note(0, 60)); e->post({Event::Type::NoteOff, 0, 60});
+    CHECK(level(run(*e, 24000), 0.3, 0.5) > 0.05);
+    e->setArrangement(Arrangement{});
+    CHECK(level(run(*e, 4800), 0.01, 0.1) == 0);
 }
 
 static void automationTakesOver() {
@@ -1223,7 +1432,7 @@ static void stemsAddUpToTheMix() {
 static void songsDecodeAndRefuseNonsense() {
     const auto s = sine(100, 0.1);
     const auto find = [&](int f) { return f == 0 ? s : nullptr; };
-    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
+    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 30, 40, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0.01, 0.05, 0.01, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
     Arrangement a;
     CHECK(a.decodeSong(ok.data(), ok.size(), find));
     a.tidy();
@@ -1395,6 +1604,7 @@ static void clockFollowsPlayback() {
 int main() {
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
+    synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
     inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();

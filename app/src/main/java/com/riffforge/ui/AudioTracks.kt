@@ -86,36 +86,26 @@ fun AudioPicker(vm: DawViewModel, title: String, current: String?, onClose: () -
     )
 }
 
-/** Which file each key or drum plays. */
+/** Which file each drum plays. */
 @Composable
 fun SamplesDialog(vm: DawViewModel, track: Track, onClose: () -> Unit) {
-    val drums = track.instrument.isKit
     val errors by AudioController.audioErrors.collectAsState()
     var note by remember { mutableStateOf<Int?>(null) }
-    var newKey by remember { mutableIntStateOf(60) }
     AlertDialog(
-        onClose, title = { Text(if (drums) "Drum samples" else "Samples") },
+        onClose, title = { Text("Drum samples") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item { Text(if (drums) "Swap any drum for a sample of your own." else "Each key plays the nearest sample, re-pitched. Set the key the sample was recorded at.", color = Studio.Dim) }
-                items(if (drums) DrumNames.keys.toList() else track.samples.keys.sorted()) { n ->
+                item { Text("Swap any drum for a sample of your own.", color = Studio.Dim) }
+                items(DrumNames.keys.toList()) { n ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (drums) DrumNames.getValue(n) else noteName(n), Modifier.width(92.dp))
-                        TextToggle(track.samples[n]?.removeSuffix(".wav") ?: "Built-in", "Sample for ${if (drums) DrumNames.getValue(n) else noteName(n)}", track.samples[n] != null, { note = n }, height = 36.dp)
+                        Text(DrumNames.getValue(n), Modifier.width(92.dp))
+                        TextToggle(track.samples[n]?.removeSuffix(".wav") ?: "Built-in", "Sample for ${DrumNames.getValue(n)}", track.samples[n] != null, { note = n }, height = 36.dp)
                     }
                     track.samples[n]?.let { errors[it] }?.let { Text(it, color = Studio.Record, style = MaterialTheme.typography.bodySmall) }
-                }
-                if (!drums) item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextToggle("−", "Lower key", false, { newKey = (newKey - 1).coerceAtLeast(0) }, height = 36.dp)
-                        Text(noteName(newKey), Modifier.width(40.dp), textAlign = TextAlign.Center)
-                        TextToggle("+", "Higher key", false, { newKey = (newKey + 1).coerceAtMost(127) }, height = 36.dp)
-                        TextToggle("Add sample at ${noteName(newKey)}", "Add sample at ${noteName(newKey)}", false, { note = newKey }, height = 36.dp)
-                    }
                 }
             }
         },
         confirmButton = { TextButton(onClose) { Text("Done") } },
     )
-    note?.let { n -> AudioPicker(vm, if (drums) DrumNames.getValue(n) else noteName(n), track.samples[n], { note = null }) { vm.setSample(track.id, n, it) } }
+    note?.let { n -> AudioPicker(vm, DrumNames.getValue(n), track.samples[n], { note = null }) { vm.setSample(track.id, n, it) } }
 }

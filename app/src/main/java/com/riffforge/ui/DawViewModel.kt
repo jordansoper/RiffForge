@@ -25,6 +25,8 @@ import com.riffforge.storage.CaptureLibrary
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.storage.ProjectStore
 import com.riffforge.storage.SavedTuning
+import com.riffforge.storage.SavedPatch
+import com.riffforge.storage.SynthLibrary
 import com.riffforge.storage.TuningLibrary
 import com.riffforge.storage.displayName
 import com.riffforge.storage.readUpTo
@@ -101,12 +103,17 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     var effect by mutableStateOf<EffectType?>(null)
     /** On the plug-ins page, the arpeggiator rather than [effect]. */
     var arpOpen by mutableStateOf(false)
+    /** Whether the plug-ins page shows a synthesizer's or sampler's own settings, if the track has them. */
+    var patchOpen by mutableStateOf(true)
     /** What was just deleted, while it is offered back. */
     class Deleted(val name: String)
     var deleted by mutableStateOf<Deleted?>(null)
     private fun delete(name: String, f: (Project) -> Project) { val before = project; edit { f(it) }; if (project !== before) deleted = Deleted(name) }
 
     var pane by mutableStateOf(Pane.Roll)
+    /** Folded, there is room for the tracks or for [pane]. */
+    var tracksShown by mutableStateOf(true)
+    fun openPlugins() { pane = Pane.Plugins; tracksShown = false }
     var tool by mutableStateOf(Tool.Draw)
     var snap by mutableStateOf(Snap.Sixteenth)
     /** What new notes get. The selection, if any, has its own. */
@@ -163,6 +170,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { AudioController.instrumentError.collect { if (it != null) message = it } }
         store.current = projectId
+        if (store.restored > 0) message = if (store.restored == 1) "A project that version 0.6 could not open is back in Projects." else "${store.restored} projects that version 0.6 could not open are back in Projects."
         AudioController.setMetronome(metronome)
         // Starter captures must be on disk before a project can refer to them.
         viewModelScope.launch {
@@ -345,7 +353,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (chords != null) showChords = true
         project.tracks.getOrNull(before)?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
-        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i == Instrument.ExternalMidi) pane = Pane.Plugins
+        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi) pane = Pane.Plugins
     }
 
     // --- Tunings -------------------------------------------------------------------------------
@@ -356,6 +364,14 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     fun saveTuning(bass: Boolean, t: Tuning) = keepTunings(tunings.filterNot { it.bass == bass && it.tuning.name.equals(t.name, true) } + SavedTuning(bass, t))
     fun forgetTuning(bass: Boolean, t: Tuning) = keepTunings(tunings - SavedTuning(bass, t))
     private fun keepTunings(all: List<SavedTuning>) { tunings = all; if (!tuningLibrary.save(all)) message = "Your tunings could not be saved." }
+
+    private val synthLibrary = SynthLibrary(File(app.filesDir, "synths.json"))
+    /** Synthesizer patches made by the player, for any project. */
+    var patches by mutableStateOf(synthLibrary.load()); private set
+    fun savePatch(name: String, t: Track) = keepPatches((patches.filterNot { it.name.equals(name, true) } + SavedPatch(name, t.synth)).sortedBy { it.name.lowercase() })
+    fun forgetPatch(p: SavedPatch) = keepPatches(patches - p)
+    private fun keepPatches(all: List<SavedPatch>) { patches = all; if (!synthLibrary.save(all)) message = "Your patches could not be saved." }
+    fun usePatch(t: Track, values: Map<SynthParam, Float>) { edit { it.setSynth(t.id, values) }; demonstrate() }
 
     /** Sounds one note, on the selected track unless told otherwise. */
     fun preview(pitch: Int, on: Track? = track) { on?.takeIf { it.instrument.hasNotes }?.let { audition(it, listOf(Note(0, 0.0, 1.0, pitch))) } }
@@ -504,6 +520,52 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun channelsOf(file: String) = File(audio.dir, file).inputStream().use { it.readUpTo(24) }.let { if (it.size > 22) it[22].toInt().coerceIn(1, 2) else 1 }
+
+    fun setZones(trackId: Long, key: String? = null, f: (List<SampleZone>) -> List<SampleZone>) = setTrack(key, trackId) { it.withZones(f(it.sampleZones)) }
+
+    fun importAudio(uris: List<Uri>, use: (List<String>) -> Unit) {
+        busy = true
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { uris.map { runCatching { audio.import(getApplication<Application>().contentResolver, it) } } }
+            busy = false
+            found.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { message = it.message ?: "An audio file could not be imported." }
+            found.mapNotNull { it.getOrNull() }.distinct().takeIf { it.isNotEmpty() }?.let(use)
+        }
+    }
+
+    /** Puts files on a sampler's keys: by the pitch they are heard or named to have, or on a key each. */
+    fun addSamples(trackId: Long, files: List<String>, oneKeyEach: Boolean) {
+        busy = true
+        viewModelScope.launch {
+            val found = files.map { it to if (oneKeyEach) null else rootOf(it.removeSuffix(".wav"), AudioController.learn(it)) }
+            busy = false
+            setTrack(null, trackId) { t -> t.withZones(t.sampleZones.adding(found, oneKeyEach)).let { if (oneKeyEach && t.sampleZones.isEmpty()) it.copy(synth = it.synth + (SynthParam.OneShot to 1f)) else it } }
+            val lost = found.count { it.second == null }
+            if (!oneKeyEach && lost > 0) message = if (lost == 1) "One sample has no clear pitch, so it is on ${noteName(60)}." else "$lost samples have no clear pitch, so they are on ${noteName(60)}."
+        }
+    }
+
+    fun findRoot(trackId: Long, index: Int) {
+        val z = project.track(trackId)?.sampleZones?.getOrNull(index) ?: return
+        viewModelScope.launch {
+            val root = rootOf("", AudioController.learn(z.file))
+            if (root == null) message = "No clear pitch was heard in this sample."
+            else setZones(trackId) { l -> l.map { if (it == z) it.copy(root = root.first, tune = root.second) else it } }
+        }
+    }
+
+    /** Cuts a zone at its hits, a key for each piece. */
+    fun sliceZone(trackId: Long, index: Int) {
+        val z = project.track(trackId)?.sampleZones?.getOrNull(index) ?: return
+        viewModelScope.launch {
+            val heard = AudioController.learn(z.file)
+            val seconds = AudioController.waveforms.value[z.file]?.firstOrNull()?.toDouble()
+            val parts = if (heard == null || seconds == null) emptyList() else z.slices(heard.transients.toList(), seconds)
+            if (parts.size < 2) { message = "No hits were found to cut this sample at."; return@launch }
+            setTrack(null, trackId) { t -> t.withZones(t.sampleZones.flatMap { if (it == z) parts else listOf(it) }).copy(synth = t.synth + (SynthParam.OneShot to 1f)) }
+            message = "${parts.size} slices, from ${noteName(parts.first().root)} to ${noteName(parts.last().root)}."
+        }
+    }
 
     fun setSample(trackId: Long, note: Int, file: String?) = setTrack(null, trackId) { it.copy(samples = if (file == null) it.samples - note else it.samples + (note to file)) }
 

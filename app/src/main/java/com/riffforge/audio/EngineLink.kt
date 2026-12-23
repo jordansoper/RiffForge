@@ -29,6 +29,8 @@ internal class EngineLink(private val target: Long) {
             return
         }
         if (before?.instrument != now.instrument) NativeEngine.setInstrument(target, slot, now.instrument.ordinal)
+        if (now.instrument.isPatched && (before?.synth != now.synth || before.instrument != now.instrument))
+            NativeEngine.setSynth(target, slot, FloatArray(SynthParam.entries.size) { i -> SynthParam.entries[i].let { now.synth[it] ?: AudioController.range(it).default } })
         NativeEngine.setTrackMix(target, slot, now.gain, now.pan, now.muted, now.soloed)
         NativeEngine.setRouting(target, slot, now.output?.minus(MaxTracks) ?: -1, FloatArray(MaxBuses) { now.sends[MaxTracks + it] ?: 0f })
         if (before?.effects == now.effects) return
@@ -44,7 +46,7 @@ internal class EngineLink(private val target: Long) {
 
     /** Bends and slides are timed in seconds, so a new tempo needs the notes worked out again. */
     fun sameArrangement(a: Project, b: Project): Boolean {
-        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.cells, it.strings, it.instrument.isStringed, it.heardAutomation, it.samples, it.bendRange, it.arping) } }
+        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.cells, it.strings, it.instrument.isStringed, it.heardAutomation, it.instrument.isKit, it.samples, it.sampleZones, it.bendRange, it.arping) } }
         return a.bpm == b.bpm && a.timeSignature == b.timeSignature && a.tempoChanges == b.tempoChanges && a.meterChanges == b.meterChanges &&
             ((a.tracks === b.tracks && a.buses === b.buses && a.master === b.master) || parts(a) == parts(b))
     }

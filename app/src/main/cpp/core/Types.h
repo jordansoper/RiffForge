@@ -17,7 +17,7 @@ enum class Instrument : uint8_t {
     Guitar, Bass, Drums, Piano, ElectricPiano, Lead, Pad, Sampler, Audio, Bus, Master,
     NylonGuitar, UprightBass, UprightPiano, PipeOrgan, Harp, Marimba, Glockenspiel, Strings, Pizzicato, Violin,
     Trumpet, Trombone, FrenchHorn, Tuba, Flute, Clarinet, Oboe, Bassoon, JazzKit, DrumMachine,
-    SynthBass, Pluck, DrawbarOrgan, ExternalMidi, Count
+    SynthBass, Pluck, DrawbarOrgan, ExternalMidi, Synth, Count
 };
 constexpr bool isBass(Instrument i) { return i == Instrument::Bass || i == Instrument::UprightBass; }
 constexpr bool isStringed(Instrument i) { return i == Instrument::Guitar || i == Instrument::NylonGuitar || isBass(i); }
@@ -25,7 +25,9 @@ constexpr bool isKit(Instrument i) { return i == Instrument::Drums || i == Instr
 constexpr bool isPiano(Instrument i) { return i == Instrument::Piano || i == Instrument::UprightPiano; }
 // Sounds only for as long as a bow, breath or key keeps it going.
 constexpr bool isHeld(Instrument i) { return i == Instrument::Strings || i == Instrument::Violin || (i >= Instrument::Trumpet && i <= Instrument::Bassoon) || i == Instrument::PipeOrgan || i == Instrument::DrawbarOrgan; }
-constexpr bool hasVoices(Instrument i) { return i < Instrument::Sampler || (i > Instrument::Master && i < Instrument::ExternalMidi); }
+constexpr bool hasVoices(Instrument i) { return i < Instrument::Sampler || (i > Instrument::Master && i < Instrument::ExternalMidi) || i == Instrument::Synth; }
+// Made by a patch: oscillators, or the player's own samples.
+constexpr bool isPatched(Instrument i) { return i == Instrument::Synth || i == Instrument::Sampler; }
 enum class Articulation : uint8_t { Open, PalmMute, Harmonic, Dead, Pinch, Legato, Slide, Tap, Scrape, Count };
 
 constexpr uint8_t kAnyString = 255;

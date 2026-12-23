@@ -14,7 +14,7 @@ val Instrument.player get() = when (this) {
     Instrument.Drums, Instrument.JazzKit, Instrument.DrumMachine -> Player.Drummer
     Instrument.Bass, Instrument.UprightBass, Instrument.SynthBass -> Player.Bassist
     Instrument.Piano, Instrument.UprightPiano, Instrument.ElectricPiano, Instrument.PipeOrgan, Instrument.DrawbarOrgan, Instrument.Lead, Instrument.Pad,
-    Instrument.Pluck, Instrument.Harp, Instrument.Marimba, Instrument.Strings, Instrument.Pizzicato -> Player.Keyboardist
+    Instrument.Pluck, Instrument.Synth, Instrument.Harp, Instrument.Marimba, Instrument.Strings, Instrument.Pizzicato -> Player.Keyboardist
     else -> null
 }
 

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "Fx.h"
+#include "Synth.h"
 
 namespace riff {
 
@@ -36,7 +37,11 @@ bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
                                 {r[7], r[8], float(r[9])}, {r[10], r[11], float(r[12])}});
                return true;
            })
-        && records(3, [&](const double* r) { zones.push_back({int(r[0]), int(r[1]), find(int(r[2]))}); return true; })
+        && records(17, [&](const double* r) {
+               zones.push_back({int(r[0]), int(r[1]), find(int(r[2])), int(r[3]), int(r[4]), float(r[5]), float(r[6]), float(r[7]), float(r[8]), float(r[9]),
+                                r[10], r[11], r[12] != 0, r[13] != 0, r[14], r[15], r[16]});
+               return true;
+           })
         && records(4, [&](const double* r) {
                Lane lane{int(r[0]), int(r[1]), int(r[2]), {}};
                if (!(r[3] >= 0) || r[3] * 2 > double(size - at)) return false;
@@ -60,8 +65,17 @@ void Arrangement::tidy() {
         for (Fade* f : {&c.in, &c.out})
             if (!std::isfinite(f->at) || !std::isfinite(f->length) || !(f->power >= 0.1f && f->power <= 10.f)) *f = {};
     std::erase_if(zones, [](const Zone& z) { return !z.sample || z.track < 0 || z.track >= kMaxTracks || z.note < 0 || z.note > 127; });
+    for (auto& z : zones) {
+        z.gain = std::clamp(z.gain, 0.f, 8.f); z.pan = std::clamp(z.pan, -1.f, 1.f); z.tune = std::clamp(z.tune, -48.f, 48.f);
+        if (z.low >= 0 && z.high >= 0) continue;
+        z.low = 0; z.high = 127;
+        for (const auto& other : zones) if (other.track == z.track) {
+            if (other.note < z.note) z.low = std::max(z.low, (other.note + z.note) / 2 + 1);
+            if (other.note > z.note) z.high = std::min(z.high, (other.note + z.note) / 2);
+        }
+    }
     std::erase_if(lanes, [](const Lane& l) {
-        const bool known = l.fx == Lane::Performance ? l.param >= 0 && l.param < kWheels && l.channel < kMaxTracks : l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;
+        const bool known = l.fx == Lane::Synth ? l.param >= 0 && l.param < SynthParam::Count && l.channel < kMaxTracks : l.fx == Lane::Performance ? l.param >= 0 && l.param < kWheels && l.channel < kMaxTracks : l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;
         return l.points.empty() || !known || l.channel < 0 || l.channel >= kChannels;
     });
     std::stable_sort(notes.begin(), notes.end(), byStart);

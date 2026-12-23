@@ -36,7 +36,7 @@ fun PlaySurface(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (track == null) { EmptyHint("Add a track to play it."); return }
     when {
         !track.instrument.hasNotes -> NoNotes(vm, track, modifier)
-        track.instrument == Instrument.Sampler && track.samples.isEmpty() -> SamplerHint(vm, track, modifier)
+        track.instrument == Instrument.Sampler && track.sampleZones.isEmpty() -> SamplerHint(vm, track, modifier)
         track.instrument.isKit -> DrumPads(vm, track, modifier)
         track.instrument.isStringed -> {
             var keys by rememberSaveable { mutableStateOf(false) }
@@ -52,9 +52,9 @@ private fun SamplerHint(vm: DawViewModel, track: Track, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Text("A sampler plays your own sounds.")
-        TextToggle("Add a sample", "Add a sample", false, { open = true }, height = 44.dp, padding = 14.dp)
+        TextToggle("Add samples", "Add samples", false, { open = true }, height = 44.dp, padding = 14.dp)
     }
-    if (open) SamplesDialog(vm, track) { open = false }
+    if (open) AddSamplesDialog(vm, track) { open = false }
 }
 
 private data class Touch(val pitches: List<Int>, val lane: Int)

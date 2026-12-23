@@ -12,13 +12,27 @@ data class ParamSpec(val name: String, val unit: String = "", val log: Boolean =
     fun format(v: Float): String = when {
         choices != null -> choices[v.roundToInt().coerceIn(choices.indices)]
         unit == "Hz" && v >= 1000 -> "%.1f kHz".format(v / 1000)
+        unit == "ms" && v >= 1000 -> "%.1f s".format(v / 1000)
         unit == "ms" && v < 10 -> "%.1f ms".format(v)
         unit == "dB" -> "%+.1f dB".format(v)
+        unit == "oct" -> "%+.1f oct".format(v)
         unit == ":1" -> "%.1f:1".format(v)
         unit == "" -> "%.1f".format(v)
         unit == "Hz" && v < 20 -> "%.2f Hz".format(v)
         else -> "${v.roundToInt()} $unit"
     }
+}
+
+/**
+ * Lists that the enums of settings need. They cannot be at the top level of a file that also uses those enums: whichever
+ * of the two was loaded first would find the other half made, and a saved project may well load the enum first.
+ */
+internal object Choices {
+    /** How long a sweep takes; the knob is used if it is free. */
+    val Sweeps = listOf("Free", "1/1", "1/2", "1/4", "1/8", "1/8 T", "1/16")
+    val Waves = listOf("Sine", "Triangle", "Saw", "Square")
+    val LfoWaves = listOf("Sine", "Triangle", "Square", "Ramp", "Random")
+    val LfoTargets = listOf("Pitch", "Cutoff", "Volume", "Pulse width", "Osc 2 pitch", "FM", "Pan")
 }
 
 /** Ordinals and parameter order are shared with cpp/core/Fx.h, which also owns the ranges. Append only. */
@@ -57,12 +71,12 @@ enum class EffectType(val label: String, val params: List<ParamSpec>) {
     Phaser("Phaser", listOf(ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Feedback", "%"), ParamSpec("Mix", "%"), ParamSpec("Stages", choices = listOf("4", "6", "8", "12")))),
     Flanger("Flanger", listOf(ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Feedback", "%"), ParamSpec("Mix", "%"))),
     Tremolo("Tremolo", listOf(
-        ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Sync", choices = Sweeps),
+        ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Sync", choices = Choices.Sweeps),
         ParamSpec("Shape", choices = listOf("Sine", "Triangle", "Square", "Ramp")), ParamSpec("Image", choices = listOf("Together", "Side to side")),
     )),
     Filter("Auto Filter", listOf(
         ParamSpec("Cutoff", "Hz", log = true), ParamSpec("Resonance", "%"), ParamSpec("Envelope", "%"), ParamSpec("LFO depth", "%"), ParamSpec("Rate", "Hz", log = true), ParamSpec("Mix", "%"),
-        ParamSpec("Sync", choices = Sweeps), ParamSpec("Type", choices = listOf("Low pass", "Band pass", "High pass")),
+        ParamSpec("Sync", choices = Choices.Sweeps), ParamSpec("Type", choices = listOf("Low pass", "Band pass", "High pass")),
     )),
     Crusher("Bitcrusher", listOf(ParamSpec("Drive", "dB"), ParamSpec("Bits"), ParamSpec("Downsample", "×", log = true), ParamSpec("Mix", "%"))),
     Image("Stereo Image", listOf(ParamSpec("Width", "%"), ParamSpec("Spread", "%"), ParamSpec("Mono below", "Hz", log = true)));
@@ -70,9 +84,6 @@ enum class EffectType(val label: String, val params: List<ParamSpec>) {
     /** Whether it turns the level down, by an amount worth showing. */
     val reduces get() = this == Compressor || this == Limiter || this == Multiband || this == DeEsser
 }
-
-/** How long an effect takes for one sweep; the knob is used if it is free. */
-private val Sweeps get() = listOf("Free", "1/1", "1/2", "1/4", "1/8", "1/8 T", "1/16")
 
 /** The engine packs a chain into 64 bits, one byte per insert. */
 const val MaxInserts = 8
@@ -92,7 +103,7 @@ data class EffectSlot(
 data class ChainPreset(val name: String, val instruments: Set<Instrument>, val effects: List<EffectSlot>)
 
 internal fun fx(type: EffectType, vararg v: Pair<Int, Number>) = EffectSlot(type, values = v.associate { it.first to it.second.toFloat() })
-private val Synths = setOf(Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad, Instrument.Pluck, Instrument.DrawbarOrgan)
+private val Synths = setOf(Instrument.ElectricPiano, Instrument.Lead, Instrument.Pad, Instrument.Pluck, Instrument.DrawbarOrgan, Instrument.Synth, Instrument.Sampler)
 private val Pianos = setOf(Instrument.Piano, Instrument.UprightPiano)
 private val Orchestra = setOf(
     Instrument.Strings, Instrument.Pizzicato, Instrument.Violin, Instrument.Trumpet, Instrument.Trombone, Instrument.FrenchHorn, Instrument.Tuba,

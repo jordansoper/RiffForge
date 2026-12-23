@@ -87,6 +87,17 @@ jboolean noteOff(JNIEnv*, jobject, jint track, jint note) {
 void setWheel(JNIEnv*, jobject, jint track, jint wheel, jfloat value) { core().setWheel(track, wheel, value); }
 void setArp(JNIEnv*, jobject, jint track, jint packed) { core().setArp(track, static_cast<uint32_t>(packed)); }
 jfloat reduction(JNIEnv*, jobject, jint channel, jint fx) { return core().reduction(channel, fx); }
+void setSynth(JNIEnv* env, jobject, jlong h, jint track, jfloatArray values) {
+    std::array<jfloat, riff::SynthParam::Count> v{};
+    const auto n = std::min<jsize>(riff::SynthParam::Count, env->GetArrayLength(values));
+    env->GetFloatArrayRegion(values, 0, n, v.data());
+    for (jsize i = 0; i < n; ++i) target(h).setSynthParam(track, i, v[static_cast<size_t>(i)]);
+}
+void synthRanges(JNIEnv* env, jobject, jfloatArray out) {
+    std::vector<jfloat> v;
+    for (const auto& r : riff::kSynthRanges) v.insert(v.end(), {r.min, r.max, r.def});
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+}
 jboolean allNotesOff(JNIEnv*, jobject) { return engine().post({Event::Type::AllNotesOff}); }
 jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean record, jdouble recordFrom, jdouble recordTo) {
     Event e{Event::Type::Play};
@@ -332,7 +343,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
-    METHOD(setArp, "(II)V"), METHOD(reduction, "(II)F"),
+    METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
     METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),

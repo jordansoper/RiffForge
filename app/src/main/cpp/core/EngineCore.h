@@ -64,6 +64,8 @@ public:
     void setTrackMix(int channel, float gain, float pan, bool mute, bool solo) noexcept;
     void setFxChain(int channel, uint64_t chain) noexcept;
     void setFxParam(int channel, int fx, int param, float value) noexcept;
+    // What a synthesizer or sampler track is set to; `param` is a SynthParam.
+    void setSynthParam(int track, int param, float value) noexcept;
     // A keyboard's wheel or pedal (Lane::Bend and so on). It takes over from what the song has for it, until
     // playback next starts or goes round the cycle.
     void setWheel(int track, int wheel, float value) noexcept;
@@ -106,17 +108,15 @@ private:
         bool asleep = true;
         alignas(16) std::array<float, kMaxBlock> left{}, right{};
     };
-    // A sample being played, by a clip or by a note.
+    // A sample being played, by a clip or in place of a drum.
     struct Player {
         const Sample* sample = nullptr;  // null when free
         int64_t clip = -1;               // -1 for notes
         int track = 0, note = 0;
-        bool oneShot = false;
         double pos = 0, step = 1;
         float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
         double start = 0;  // where in the sample the clip begins
         Fade in{}, out{};
-        double bent = 1;   // for notes: how much the wheels speed it up
         void fade(float frames) { slope = -1.f / frames; }
     };
     struct Params {  // written by control threads
@@ -127,6 +127,7 @@ private:
         std::atomic<bool> mute{false}, solo{false};
         std::atomic<uint64_t> chain{0};
         std::atomic<uint32_t> arp{0};
+        std::array<std::atomic<float>, SynthParam::Count> synth{};
         std::array<std::atomic<float>, kWheels> wheels{0.f, 0.f, 1.f, 0.f};
         std::array<std::atomic<uint32_t>, kWheels> wheelMoves{};
         std::array<std::atomic<NeuralUnit*>, NeuralUnit::KindCount> neural{};
@@ -159,7 +160,9 @@ private:
     double arpBeat(int t) const noexcept { return mTransport.playing() ? mTransport.position() : mArps[t].clock; }
     void chokeAll() noexcept;
     void locate(double position, double firstNote) noexcept;
-    bool playSample(Instrument type, int track, int note, float velocity) noexcept;
+    bool playSample(int track, int note, float velocity) noexcept;
+    void playPatch(Instrument type, int track, int note, float velocity) noexcept;
+    Voice& freeVoice(int track) noexcept;
     Player& freePlayer() noexcept;
     void startClip(const Clip& c, double at) noexcept;
     void renderPlayers(int from, int n) noexcept;
@@ -210,11 +213,18 @@ private:
         std::array<float, kWheels> now{0.f, 0.f, 1.f, 0.f};
         std::array<uint32_t, kWheels> moves{};  // as of when the song last took over
         float level = 1.f;    // what expression comes to, smoothed
-        float phase = 0.f;    // of the vibrato samples get
-        double speed = 1.0;   // of a sample, as bent
     };
     std::array<Wheels, kMaxTracks> mWheels{};
     std::array<Arp, kMaxTracks> mArps{};
+    std::array<SynthPatch, kMaxTracks> mPatches{};
+    struct Pressed {  // keys that are down, the latest last
+        std::array<uint8_t, kVoicesPerTrack> notes{};
+        int count = 0;
+        void lift(int note) noexcept { count = static_cast<int>(std::remove(notes.begin(), notes.begin() + count, static_cast<uint8_t>(note)) - notes.begin()); }
+        void press(int note) noexcept { if (count < kVoicesPerTrack) notes[static_cast<size_t>(count++)] = static_cast<uint8_t>(note); }
+    };
+    std::array<Pressed, kMaxTracks> mPressed{};
+    std::array<int, kMaxTracks> mLastKey{};  // for glide; -1 before any
     Transport mTransport;
     Arrangement* mSong;
     size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;

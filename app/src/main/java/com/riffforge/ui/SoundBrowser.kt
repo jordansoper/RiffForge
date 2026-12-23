@@ -38,7 +38,7 @@ fun SoundBrowser(vm: DawViewModel, onClose: () -> Unit) {
                 }
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(SoundLibrary.filter { it.group == group }, key = { it.name }) { s ->
-                        SoundRow(s, s.instrument == track.instrument && s.effects == track.effects) { vm.useSound(s) }
+                        SoundRow(s, s.instrument == track.instrument && s.effects == track.effects && s.synth == track.synth) { vm.useSound(s) }
                     }
                 }
                 Text("A sound replaces the track's instrument and plug-ins. Its notes stay.", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)

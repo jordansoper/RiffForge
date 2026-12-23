@@ -2,7 +2,7 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.6.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 18 plug-ins with up to eight per channel, an arpeggiator, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.6.1.** Beta. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 18 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -28,6 +28,14 @@ Not built:
 - **Arpeggiator:** add it with *+* on the plug-ins page, or turn on *Arp* beside the keys. It has seven rates, six orders, one to four octaves, note length and swing. *Latch* keeps a chord going when you let go. Regions keep the chords, and *Write notes into regions* turns what you hear into ordinary notes. MIDI export has it as heard.
 - **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms, which is not made up for on the others, so it is best on the main output or a bus.
 - **Also** a multiband compressor, de-esser, phaser, flanger, tremolo and auto-pan, auto filter, bitcrusher and stereo image. Tremolo and Auto Filter can run in time with the song. Plug-ins that turn the level down show by how much.
+
+## Synthesizer and sampler
+
+- **Synthesizer:** a new instrument under *Synths*, edited on the plug-ins page. Two oscillators (sine, triangle, saw, square with pulse width), sub, noise, FM, up to seven unison voices, a filter of four types with drive and its own envelope, a volume envelope, two LFOs that can run in time with the song, mono and legato with glide. There are 17 patches, and you can save your own. The older synths sound as they did.
+- **Sampler:** add any number of files at once. *Spread by pitch* puts each on the key it was recorded on, from its sound and its name; *One key each* suits drums and effects. Each sample has a key and velocity range, start and end, loop with a crossfade, reverse, level, pan and tuning. All of them go through the same filter, envelopes and LFOs as the synthesizer.
+- **Slice to keys** cuts a sample at its hits, a key for each piece from C2 up, at most 64.
+- **Every knob of both** can be automated. The knobs of a single sample cannot.
+- A sampler plays up to four samples for one key at a time, and up to 16 notes sound on a track.
 
 ## Wheels and recorded automation
 
@@ -68,9 +76,10 @@ app/src/main/
 │   │   ├── SpscQueue.h       Wait-free ring buffer
 │   │   ├── Transport.h       Drift-free musical clock
 │   │   ├── Dsp.h             Filters, saturation, oversampling
-│   │   ├── Voice.*           Plays recordings with bends, slides and mutes; synths; synthesised fallbacks
+│   │   ├── Voice.*           Plays recordings with bends, slides and mutes; simple synths; synthesised fallbacks
+│   │   ├── Synth.*           The synthesizer's and sampler's voice, and the ranges of its settings
 │   │   ├── Instruments.*     Decodes the bundled recordings, picks layer and take
-│   │   ├── Fx.*              The nine plug-ins and their parameter ranges
+│   │   ├── Fx.*              The plug-ins and their parameter ranges
 │   │   ├── Neural.*          Loads .nam captures and .wav impulse responses
 │   │   ├── Sample.*          WAV reading and writing
 │   │   ├── Arrangement.*     Everything the sequencer plays, as one immutable object
@@ -86,7 +95,7 @@ app/src/main/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── storage/              Projects, audio library, capture library
-    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, LoopGrid, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
+    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, LoopGrid, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, PatchPanel, SamplerZones, ControlBar
 ```
 
 ## New tracks

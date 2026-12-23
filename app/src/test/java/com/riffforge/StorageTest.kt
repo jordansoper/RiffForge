@@ -71,4 +71,17 @@ class StorageTest {
         val store = ProjectStore(folder.newFolder()); val id = store.newId()
         assertNull(store.current); assertNull(store.load(id))
     }
+
+    @Test fun `projects that were set aside for no reason come back`() {
+        val home = folder.newFolder(); val sound = Project(name = "Mine").addTrack(Instrument.Guitar)
+        val dir = File(home, "projects").apply { mkdirs() }; File(dir, "p1.json").writeText(encodeProject(Project())); File(home, "current-project").writeText("p1")
+        File(home, "project-unreadable-1.json").writeText(encodeProject(sound)); File(home, "project-unreadable-2.json").writeText("{nonsense")
+        val store = ProjectStore(home)
+        assertEquals(1, store.restored); assertEquals(sound, decodeProject(File(dir, "${store.current}.json").readText())); assertEquals(2, store.list().size)
+        assertFalse(File(home, "project-unreadable-1.json").exists()); assertTrue(File(home, "project-unreadable-2.json").exists())
+        assertEquals(0, ProjectStore(home).restored)
+        // Work begun since stays open.
+        File(home, "project-unreadable-3.json").writeText(encodeProject(sound)); val open = store.current
+        assertEquals(open, ProjectStore(home).current)
+    }
 }

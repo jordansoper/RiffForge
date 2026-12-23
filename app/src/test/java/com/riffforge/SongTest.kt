@@ -100,7 +100,7 @@ class SongTest {
         assertEquals(setOf("a.wav", "b.wav"), p.audioFiles())
         val id = p.tracks[0].regions[0].id.toDouble()
         assertArrayEquals(
-            doubleArrayOf(1.0, 8.0, 60.0, 2.0, 8.0, 3.0, 4.0, 14.0, 4.0, 4.0, 1.0, 0.0, 2.0, id, 0.0, 0.5, 0.8f.toDouble(), 1.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 1.0, 1.0, 36.0, 0.0, 1.0, 1.0, EffectType.Eq.ordinal.toDouble(), 2.0, 1.0, 1.0, 3.0),
+            doubleArrayOf(1.0, 8.0, 60.0, 2.0, 8.0, 3.0, 4.0, 14.0, 4.0, 4.0, 1.0, 0.0, 2.0, id, 0.0, 0.5, 0.8f.toDouble(), 1.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 1.0, 1.0, 36.0, 0.0, -1.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02, 1.0, 1.0, EffectType.Eq.ordinal.toDouble(), 2.0, 1.0, 1.0, 3.0),
             p.encodeSong(listOf("a.wav", "b.wav")), 1e-9,
         )
     }

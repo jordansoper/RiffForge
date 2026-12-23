@@ -59,7 +59,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
-    if (renaming) NameDialog("Rename project", vm.project.name, { renaming = false }, vm::renameProject)
+    if (renaming) NameDialog("Rename project", vm.project.name, { renaming = false }, onDone = vm::renameProject)
     deleting?.let { p ->
         AlertDialog(
             { deleting = null }, title = { Text("Delete “${p.name}”?") },
@@ -71,11 +71,11 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-fun NameDialog(title: String, name: String, onClose: () -> Unit, onDone: (String) -> Unit) {
+fun NameDialog(title: String, name: String, onClose: () -> Unit, done: String = "Rename", onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(name) }
     AlertDialog(
         onClose, title = { Text(title) }, text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
-        confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = text.isNotBlank()) { Text("Rename") } },
+        confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = text.isNotBlank()) { Text(done) } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }

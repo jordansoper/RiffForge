@@ -21,7 +21,7 @@ const val MaxGate = 16f
 /** Rows to start from: the kit, the sampler's own keys, or an octave of C major. Highest first, as on the page. */
 fun Track.newPattern(): StepPattern = StepPattern(rows = when {
     instrument.isKit -> listOf(49, 51, 46, 42, 50, 43, 38, 36)
-    samples.isNotEmpty() -> samples.keys.sortedDescending().take(16)
+    sampleZones.isNotEmpty() -> sampleZones.map { it.root }.distinct().sorted().take(16).reversed()
     else -> (if (instrument.isBass) 36 else 60).let { base -> listOf(12, 11, 9, 7, 5, 4, 2, 0).map { base + it } }
 }.map { StepRow(it) })
 

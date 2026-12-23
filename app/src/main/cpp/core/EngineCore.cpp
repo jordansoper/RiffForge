@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace riff {
 namespace {
@@ -35,6 +36,8 @@ EngineCore::EngineCore() : mStringMemory(static_cast<size_t>(kMaxTracks * kVoice
         for (int f = 0; f < kNumFx; ++f)
             for (int p = 0; p < kFxParams; ++p) mParams[t].fx[f][p].store(kFxRanges[f][p].def, kRelaxed);
     }
+    for (auto& p : mParams) for (int k = 0; k < SynthParam::Count; ++k) p.synth[k].store(kSynthRanges[k].def, kRelaxed);
+    mLastKey.fill(-1);
     prepare(48000.0);
 }
 
@@ -121,6 +124,10 @@ void EngineCore::setFxParam(int t, int fx, int p, float v) noexcept {
     mParams[t].fx[fx][p].store(std::clamp(v, kFxRanges[fx][p].min, kFxRanges[fx][p].max), kRelaxed);
 }
 
+void EngineCore::setSynthParam(int t, int p, float v) noexcept {
+    if (validTrack(t) && p >= 0 && p < SynthParam::Count && std::isfinite(v)) mParams[t].synth[p].store(std::clamp(v, kSynthRanges[p].min, kSynthRanges[p].max), kRelaxed);
+}
+
 void EngineCore::setWheel(int t, int wheel, float v) noexcept {
     if (!validTrack(t) || wheel < 0 || wheel >= kWheels || !std::isfinite(v)) return;
     mParams[t].wheels[wheel].store(v, kRelaxed);
@@ -141,7 +148,8 @@ void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sen
 void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const Technique& technique) noexcept {
     auto& voices = mVoices[t];
     const auto type = static_cast<Instrument>(mParams[t].instrument.load(kRelaxed));
-    if (playSample(type, t, note, velocity) || !hasVoices(type)) return;
+    if (isPatched(type)) { playPatch(type, t, note, velocity); return; }
+    if ((isKit(type) && playSample(t, note, velocity)) || !hasVoices(type)) return;
     const bool closedHat = isKit(type) && (note == 42 || note == 44);
 
     const int string = isStringed(type) ? technique.string : kAnyString;
@@ -153,25 +161,64 @@ void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const
         if (ringing) { ringing->slur(note, velocity, art, technique, mAge++, mTakes[t][note]++); return; }
     }
 
-    Voice* target = nullptr;
     for (auto& v : voices) {
-        if (!v.active()) { if (!target) target = &v; continue; }
+        if (!v.active()) continue;
         // Restriking a string (or closing the hat) damps what was ringing.
         const bool same = string == kAnyString || v.string() == kAnyString ? v.note() == note : v.string() == string;
         if (same || (closedHat && v.note() == 46)) v.damp();
     }
-    if (!target) {  // steal: prefer releasing voices, then the oldest
-        target = &voices[0];
-        for (auto& v : voices)
-            if (v.releasing() != target->releasing() ? v.releasing() : v.age() < target->age()) target = &v;
-    }
-    target->start(type, note, velocity, art, technique, mSampleRate, mAge++, mTakes[t][note]++);
+    freeVoice(t).start(type, note, velocity, art, technique, mSampleRate, mAge++, mTakes[t][note]++);
     mChannels[t].idleFrames = 0;
 }
 
+Voice& EngineCore::freeVoice(int t) noexcept {
+    auto& voices = mVoices[t];
+    Voice* best = &voices[0];
+    for (auto& v : voices) {
+        if (!v.active()) return v;
+        // Steal one that is on its way out, or else the oldest.
+        if (v.releasing() != best->releasing() ? v.releasing() : v.age() < best->age()) best = &v;
+    }
+    return *best;
+}
+
+void EngineCore::playPatch(Instrument type, int t, int note, float velocity) noexcept {
+    const auto& patch = mPatches[t];
+    auto& keys = mPressed[t];
+    const int mode = patch.choice(SynthParam::Mode);
+    std::array<const Zone*, 4> zones{};
+    int count = 0;
+    if (type == Instrument::Sampler) {
+        for (const auto& z : mSong->zones) if (count < 4 && z.track == t && z.plays(note, velocity)) zones[count++] = &z;
+        if (!count) return;
+        if (patch[SynthParam::Turns] > 0.5f) { zones[0] = zones[mTakes[t][note]++ % count]; count = 1; }
+    }
+    keys.lift(note);
+    keys.press(note);
+    mChannels[t].idleFrames = 0;
+    const int last = std::exchange(mLastKey[t], note);
+    for (auto& v : mVoices[t]) {
+        if (!v.active() || v.choked()) continue;
+        if (mode == SynthPatch::Poly) { if (v.note() == note) v.choke(); continue; }
+        if (type == Instrument::Synth && !v.releasing() && v.playsOscillators()) { v.moveTo(note, velocity, mode == SynthPatch::Mono, mAge++); return; }
+        v.choke();
+    }
+    const int from = last >= 0 && mode != SynthPatch::Legato ? last : note;
+    for (int i = 0; i < (type == Instrument::Sampler ? count : 1); ++i)
+        freeVoice(t).startPatch(&patch, zones[i], note, from, velocity, mSampleRate, mAge++);
+}
+
 void EngineCore::noteOff(int t, int note, int string) noexcept {
-    for (auto& p : mPlayers)
-        if (p.sample && p.clip < 0 && !p.oneShot && p.track == t && p.note == note) p.fade(mSampleRate * 0.08f);
+    auto& keys = mPressed[t];
+    keys.lift(note);
+    // One note at a time: the key before it, if still down, has its turn again.
+    if (keys.count && mPatches[t].choice(SynthParam::Mode) != SynthPatch::Poly)
+        for (auto& v : mVoices[t])
+            if (v.active() && !v.choked() && !v.releasing() && v.note() == note && v.playsOscillators()) {
+                mLastKey[t] = keys.notes[keys.count - 1];
+                v.moveTo(mLastKey[t], 0.f, false, mAge++);
+                return;
+            }
     for (auto& v : mVoices[t])
         if (v.active() && v.note() == note && (string == kAnyString || v.string() == string)) v.release();
 }
@@ -181,6 +228,8 @@ void EngineCore::chokeAll() noexcept {
         for (auto& v : t)
             if (v.active()) v.choke();
     for (auto& p : mPlayers) p.fade(mSampleRate * 0.004f);
+    for (auto& k : mPressed) k.count = 0;
+    mLastKey.fill(-1);
     mNumHeld = 0;
     for (auto& a : mArps) a.ringing = 0;
 }
@@ -337,19 +386,16 @@ EngineCore::Player& EngineCore::freePlayer() noexcept {
     return *best;
 }
 
-bool EngineCore::playSample(Instrument type, int t, int note, float velocity) noexcept {
-    const bool drums = isKit(type);
-    if (!drums && type != Instrument::Sampler) return false;
+// A drum swapped for a sample. False if the kit's own is to play.
+bool EngineCore::playSample(int t, int note, float velocity) noexcept {
     const Zone* zone = nullptr;
-    for (const auto& z : mSong->zones)
-        if (z.track == t && (drums ? z.note == note : !zone || std::abs(z.note - note) < std::abs(zone->note - note))) zone = &z;
-    const bool closedHat = drums && (note == 42 || note == 44);
+    for (const auto& z : mSong->zones) if (z.track == t && z.note == note) zone = &z;
+    const bool closedHat = note == 42 || note == 44;
     for (auto& p : mPlayers)
         if (p.sample && p.clip < 0 && p.track == t && (p.note == note || (closedHat && p.note == 46))) p.fade(mSampleRate * 0.01f);
     if (!zone) return false;
-    if (drums) for (auto& v : mVoices[t]) if (v.active() && closedHat && v.note() == 46) v.choke();
-    const double pitch = drums ? 1.0 : std::exp2((note - zone->note) / 12.0);
-    freePlayer() = {zone->sample.get(), -1, t, note, drums, 0.0, pitch * zone->sample->rate / mSampleRate, velocity * velocity, 1.f, 0.f};
+    for (auto& v : mVoices[t]) if (v.active() && closedHat && v.note() == 46) v.choke();
+    freePlayer() = {zone->sample.get(), -1, t, note, 0.0, zone->sample->rate / mSampleRate, velocity * velocity, 1.f, 0.f};
     mChannels[t].idleFrames = 0;
     return true;
 }
@@ -358,7 +404,7 @@ void EngineCore::startClip(const Clip& c, double at) noexcept {
     const double begin = c.offset + (at > c.start ? mSong->seconds(c.start, at, mBpm.load(kRelaxed)) : 0.0);
     // Joining part-way through needs a short fade, or it clicks. A true start keeps its attack.
     const bool whole = begin == 0.0;
-    freePlayer() = {c.sample.get(), c.id, c.track, 0, false, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f),
+    freePlayer() = {c.sample.get(), c.id, c.track, 0, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f),
                      c.offset * c.sample->rate, c.in, c.out};
 }
 
@@ -371,9 +417,6 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
         const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
         const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
-        const bool pitched = p.clip < 0 && !p.oneShot;
-        if (pitched && p.pos == 0.0) p.bent = mWheels[p.track].speed;
-        const double bending = pitched ? (mWheels[p.track].speed - p.bent) / n : 0.0;
         for (int i = from; i < from + n; ++i) {
             const auto k = static_cast<int64_t>(p.pos);
             if (k >= frames) { p.sample = nullptr; break; }
@@ -383,8 +426,7 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
             if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
             ch.left[i] += g * (l[k] + f * (l[k1] - l[k]));
             ch.right[i] += g * (r[k] + f * (r[k1] - r[k]));
-            p.pos += p.step * p.bent;
-            p.bent += bending;
+            p.pos += p.step;
             p.env = std::min(1.f, p.env + p.slope);
             if (p.env <= 0.f) { p.sample = nullptr; break; }
         }
@@ -456,6 +498,8 @@ void EngineCore::adoptArrangement() noexcept {
         }
         if (!keep) p.sample = nullptr;
     }
+    for (auto& t : mVoices) for (auto& v : t)
+        if (v.active() && v.sample() && std::none_of(mSong->zones.begin(), mSong->zones.end(), [&](const Zone& z) { return z.sample.get() == v.sample(); })) v.kill();
     // Notes that sound may now end sooner, or not be there at all.
     std::array<double, kMaxTracks * kVoicesPerTrack> ends{};
     for (int i = 0; i < mNumHeld; ++i) ends[i] = now;
@@ -615,10 +659,6 @@ void EngineCore::turnWheels(double position, int frames) noexcept {
         auto& w = mWheels[t];
         const float bend = std::clamp(w.now[Lane::Bend], -48.f, 48.f), mod = std::clamp(std::max(w.now[Lane::Mod], w.now[Lane::Pressure]), 0.f, 1.f);
         for (auto& v : mVoices[t]) if (v.active()) v.control(bend, mod);
-        w.phase += Voice::kModHz * static_cast<float>(frames) / mSampleRate;
-        w.phase -= std::floor(w.phase);
-        if (mod == 0.f) w.phase = 0.f;
-        w.speed = bend == 0.f && mod == 0.f ? 1.0 : std::exp2((bend + Voice::kModDepth * mod * std::sin(dsp::kTwoPi * w.phase)) / 12.0);
     }
 }
 
@@ -642,9 +682,15 @@ void EngineCore::loadControls(double position) noexcept {
         for (int f = 0; f < kNumFx; ++f)
             for (int k = 0; k < kFxParams; ++k) mChannels[c].values[f][k] = p.fx[f][k].load(kRelaxed);
     }
+    for (int t = 0; t < kMaxTracks; ++t) {
+        if (!isPatched(static_cast<Instrument>(mParams[t].instrument.load(kRelaxed)))) continue;
+        mPatches[t].bpm = mTransport.increment() * 60.0 * mSampleRate;
+        for (int k = 0; k < SynthParam::Count; ++k) mPatches[t].v[k] = mParams[t].synth[k].load(kRelaxed);
+    }
     for (const auto& lane : mSong->lanes) {
         if (lane.fx == Lane::Performance) continue;
         const float v = lane.value(position);
+        if (lane.fx == Lane::Synth) { mPatches[lane.channel].v[lane.param] = std::clamp(v, kSynthRanges[lane.param].min, kSynthRanges[lane.param].max); continue; }
         if (lane.fx != Lane::Mix) {
             const auto& range = kFxRanges[lane.fx][lane.param];
             mChannels[lane.channel].values[lane.fx][lane.param] = std::clamp(v, range.min, range.max);

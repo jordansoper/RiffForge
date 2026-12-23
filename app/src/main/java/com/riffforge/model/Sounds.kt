@@ -5,7 +5,7 @@ enum class SoundGroup(val label: String) {
 }
 
 /** An instrument with the plug-ins that make it this sound rather than another. */
-data class Sound(val name: String, val group: SoundGroup, val instrument: Instrument, val effects: List<EffectSlot> = emptyList())
+data class Sound(val name: String, val group: SoundGroup, val instrument: Instrument, val effects: List<EffectSlot> = emptyList(), val synth: Map<SynthParam, Float> = emptyMap())
 
 val SoundLibrary: List<Sound> = buildList {
     fun group(g: SoundGroup, vararg sounds: Triple<String, Instrument, String?>) = sounds.forEach { (name, i, preset) -> add(Sound(name, g, i, preset?.let(::chainPreset).orEmpty())) }
@@ -52,7 +52,9 @@ val SoundLibrary: List<Sound> = buildList {
     group(SoundGroup.Synths,
         plain(Instrument.Lead), Triple("Soaring Lead", Instrument.Lead, "Soaring Lead"), plain(Instrument.Pad), Triple("Wide Pad", Instrument.Pad, "Wide Space"),
         Triple("Dark Pad", Instrument.Pad, "Dark Cinematic"), plain(Instrument.Pluck), Triple("Echo Pluck", Instrument.Pluck, "Echo Pluck"),
+        plain(Instrument.Synth),
     )
+    SynthPatches.forEach { add(Sound(it.name, SoundGroup.Synths, Instrument.Synth, synth = it.values)) }
 }
 
 /** Null for a sampler, whose sounds are the player's own. */
@@ -61,7 +63,7 @@ val Instrument.group get() = SoundLibrary.find { it.instrument == this }?.group
 /** Puts a sound on a track in place of what is there. Notes, levels and routing stay. */
 fun Project.useSound(trackId: Long, s: Sound) = updateTrack(trackId) { t ->
     val fits = s.instrument.isStringed && t.instrument.isStringed && s.instrument.isBass == t.instrument.isBass
-    t.copy(instrument = s.instrument, effects = s.effects, tuning = if (fits) t.tuning else StandardTuning.takeIf { s.instrument.isStringed }, customTuning = t.customTuning.takeIf { fits })
+    t.copy(instrument = s.instrument, effects = s.effects, synth = s.synth, tuning = if (fits) t.tuning else StandardTuning.takeIf { s.instrument.isStringed }, customTuning = t.customTuning.takeIf { fits })
 }
 
 /** A few notes that show a sound off: a groove, a run or a chord. Times are in seconds. */

@@ -15,13 +15,16 @@ enum class Instrument(val label: String) {
     Flute("Flute"), Clarinet("Clarinet"), Oboe("Oboe"), Bassoon("Bassoon"), JazzKit("Jazz Kit"), DrumMachine("Drum Machine"),
     SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ"),
     /** Plays another device or app, at [Track.midiOut], and has no sound of its own here. */
-    ExternalMidi("External MIDI");
+    ExternalMidi("External MIDI"),
+    Synth("Synthesizer");
 
     /** Fretted by the player: these have tunings, tab and playing techniques. */
     val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == UprightBass
     val isBass get() = this == Bass || this == UprightBass || this == SynthBass
     /** Keys are pieces of a kit rather than pitches. */
     val isKit get() = this == Drums || this == JazzKit || this == DrumMachine
+    /** Made by a patch of [SynthParam]s: from oscillators, or from the player's own samples. */
+    val isPatched get() = this == Synth || this == Sampler
     val isTrack get() = this != Bus && this != Master
     val hasNotes get() = isTrack && this != Audio
     /** Makes sound here, so it has plug-ins, sends and an output. */
@@ -105,7 +108,7 @@ data class AutomationPoint(val beat: Double, val value: Float)
 
 /**
  * A control that moves with the song, taking over from its knob or fader. [effect] is null for
- * the channel's own controls: parameter 0 is volume, 1 is pan.
+ * the channel's own controls: parameter 0 is volume, 1 is pan, and from [SynthControls] on they are [SynthParam]s.
  */
 @Serializable
 data class Automation(val effect: EffectType?, val param: Int, val points: List<AutomationPoint> = emptyList()) {
@@ -135,7 +138,7 @@ data class Track(
     /** Post-fader levels to buses, by [slot]. */
     val sends: Map<Int, Float> = emptyMap(),
     val automation: List<Automation> = emptyList(),
-    /** Files in the audio library. A sampler plays the nearest key, re-pitched; drums swap a piece for one. */
+    /** Files in the audio library that replace pieces of a kit, by key. See [sampleZones] for a sampler's. */
     val samples: Map<Int, String> = emptyMap(),
     /** The player's own, used instead of [tuning]. */
     val customTuning: Tuning? = null,
@@ -152,6 +155,9 @@ data class Track(
     val bendRange: Int = 2,
     /** Null if the track has none. */
     val arp: Arpeggiator? = null,
+    /** For a synthesizer or sampler: only what is not at its default. */
+    val synth: Map<SynthParam, Float> = emptyMap(),
+    val zones: List<SampleZone> = emptyList(),
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

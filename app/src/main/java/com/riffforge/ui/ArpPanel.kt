@@ -37,7 +37,7 @@ internal fun ArpChip(vm: DawViewModel, t: Track, selected: Boolean) {
     Row(
         Modifier.height(40.dp).clip(shape).background(if (arp.on) Studio.Raised else Color(0xFF333337))
             .border(if (selected) 2.dp else 0.dp, if (selected) ArpColor else Color.Transparent, shape)
-            .clickable { vm.arpOpen = true }.semantics { this.selected = selected },
+            .clickable { vm.arpOpen = true; vm.patchOpen = false }.semantics { this.selected = selected },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clickable { vm.setArp(t) { it.copy(on = !it.on) } }.semantics { contentDescription = "Arpeggiator ${if (arp.on) "on" else "off"}" }, Alignment.Center) {

@@ -20,6 +20,13 @@ inline float softSat(float x) {
     return x * (27.f + x2) / (27.f + 9.f * x2);
 }
 
+// Rounds off a jump of 2 in a wave at phase 0, for a step of `dt`.
+inline float polyBlep(float t, float dt) {
+    if (t < dt) { t /= dt; return t + t - t * t - 1.f; }
+    if (t > 1.f - dt) { t = (t - 1.f) / dt; return t * t + t + t + 1.f; }
+    return 0.f;
+}
+
 struct Rng {
     uint32_t s = 0x9E3779B9u;
     float bipolar() {
