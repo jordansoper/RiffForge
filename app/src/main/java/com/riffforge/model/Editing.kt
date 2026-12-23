@@ -182,7 +182,7 @@ fun Project.splitRegion(id: Long, at: Double): Project {
     val first = r.copy(length = cut, notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })
     val second = Region(
         nextId, at, r.length - cut, after.map { it.copy(start = max(0.0, it.start - cut)) },
-        r.clip?.let { it.copy(offset = it.offset + tempo.seconds(at) - tempo.seconds(r.start)) },
+        r.clip?.from(tempo, r.start, at),
     )
     return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(first, second) else listOf(x) }) }.copy(nextId = nextId + 1)
 }
@@ -194,8 +194,7 @@ fun Project.joinable(id: Long): Region? {
     val next = regions.filter { it.start >= r.end - Eps }.minByOrNull { it.start } ?: return null
     if (!r.isAudio && !next.isAudio) return next
     if (r.clip == null || next.clip == null || next.start > r.end + Eps) return null
-    val expected = r.clip.offset + tempo.seconds(r.end) - tempo.seconds(r.start)
-    return next.takeIf { r.clip.copy(offset = 0.0) == next.clip.copy(offset = 0.0) && kotlin.math.abs(expected - next.clip.offset) < 1e-3 }
+    return next.takeIf { r.clip.leadsTo(next.clip, tempo, r.start, r.length) }
 }
 
 fun Project.joinRegion(id: Long): Project {

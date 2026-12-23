@@ -18,6 +18,7 @@ class TempoMap(start: Int, changes: List<TempoChange>) {
         add(Part(0.0, 0.0, start))
         changes.sortedBy { it.beat }.forEach { c -> add(Part(c.beat, last().let { it.seconds + (c.beat - it.beat) * 60 / it.bpm }, c.bpm)) }
     }
+    fun changesBetween(from: Double, to: Double) = parts.map { it.beat }.filter { it > from && it < to }
     fun bpm(beat: Double) = (parts.findLast { it.beat <= beat + 1e-9 } ?: parts[0]).bpm
     fun seconds(beat: Double) = (parts.findLast { it.beat <= beat } ?: parts[0]).let { it.seconds + (beat - it.beat) * 60 / it.bpm }
     fun beat(seconds: Double) = (parts.findLast { it.seconds <= seconds } ?: parts[0]).let { it.beat + (seconds - it.seconds) * it.bpm / 60 }

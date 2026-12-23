@@ -50,6 +50,7 @@ fun AudioInput(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
         Text("Plug in a guitar interface or use the microphone, then press Record.", textAlign = TextAlign.Center)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextToggle(if (on) "Listening to input" else "Listen to input", "Hear the input through ${track.name}'s plug-ins", on, { if (on) vm.monitor(null) else microphone { vm.monitor(track.id) } }, active = Studio.Cycle, height = 44.dp, padding = 14.dp)
+            if (vm.region?.clip != null) TextToggle("‹ Region", "Show the region", false, { vm.showInput = false }, height = 44.dp, padding = 14.dp)
             TextToggle("Add audio file", "Add an audio file to ${track.name}", false, { choosing = true }, height = 44.dp, padding = 14.dp)
         }
         Text(

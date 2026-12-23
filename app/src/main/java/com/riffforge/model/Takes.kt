@@ -24,8 +24,11 @@ data class CompPart(val from: Double, val take: Long?)
 /** A performance that has just been recorded, in song time. Its notes are relative to its start. */
 data class Performance(val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null) { val end get() = start + length }
 
-/** Part of an audio file as the engine plays it, in song time. */
-data class Piece(val id: Long, val start: Double, val end: Double, val clip: AudioClip)
+/** Part of an audio file as the engine plays it, in song time. Its [clip] begins on [origin], and is played as [plan] if there is one. */
+class Piece(val id: Long, val start: Double, val end: Double, val clip: AudioClip, val origin: Double = start, val plan: FlexPlan? = null) {
+    /** Which moment of the file is heard on [beat], in seconds. */
+    fun source(tempo: TempoMap, beat: Double) = clip.flex?.source(beat - origin) ?: (clip.offset + tempo.seconds(beat) - tempo.seconds(origin))
+}
 
 private const val Eps = 1e-6
 
@@ -105,13 +108,13 @@ internal fun Region.writtenBack(old: Region): Region {
 
 /** What an audio region plays: its clip, or the parts of its takes that are in the comp. */
 fun Region.pieces(tempo: TempoMap): List<Piece> {
-    if (clip != null) return listOf(Piece(id, start, end, clip))
+    if (clip != null) return listOf(Piece(id, start, end, clip, plan = clip.plan(tempo, start, length)))
     if (!isAudio) return emptyList()
     return compParts().mapIndexedNotNull { i, (a, b, t) ->
         val from = max(a, t?.start ?: 0.0); val to = min(b, t?.end ?: 0.0)
         if (t?.clip == null || to - from < Eps) null
         // Apart from every region's id, and the same for as long as the folder is not edited.
-        else Piece((1L shl 40) + id * 1024 + i % 1024, start + from, start + to, t.clip.copy(offset = t.clip.offset + tempo.seconds(start + from) - tempo.seconds(start + t.start)))
+        else Piece((1L shl 40) + id * 1024 + i % 1024, start + from, start + to, t.clip, start + t.start, t.clip.plan(tempo, start + t.start, t.length))
     }
 }
 
@@ -212,7 +215,7 @@ fun Project.flattenTakes(id: Long): Project {
     val r = regionOf(id)?.takeIf { it.isFolder } ?: return this
     if (!r.isAudio) return updateRegion(id) { it.settled().copy(takes = emptyList(), comp = emptyList()) }
     var next = nextId
-    val regions = r.pieces(tempo).mapIndexed { i, p -> Region(if (i == 0) id else next++, p.start, p.end - p.start, clip = p.clip) }
+    val regions = r.pieces(tempo).mapIndexed { i, p -> Region(if (i == 0) id else next++, p.start, p.end - p.start, clip = p.clip.from(tempo, p.origin, p.start)) }
     return copy(tracks = tracks.map { t -> if (t.regions.none { it.id == id }) t else t.copy(regions = t.regions.flatMap { if (it.id == id) regions else listOf(it) }) }, nextId = next)
 }
 
@@ -227,7 +230,7 @@ fun Project.unpackTakes(id: Long): Project? {
         val region = Region(next++, max(0.0, r.start + t.start), t.length, t.notes.map { it.copy(id = next++) }, t.clip).let { x ->
             // After a split, a take can begin before the song does.
             val lost = x.start - (r.start + t.start)
-            if (lost < Eps) x else x.copy(length = x.length - lost, clip = x.clip?.let { c -> c.copy(offset = c.offset + tempo.seconds(lost)) }, notes = x.notes.map { it.copy(start = max(0.0, it.start - lost)) })
+            if (lost < Eps) x else x.copy(length = x.length - lost, clip = x.clip?.from(tempo, r.start + t.start, x.start), notes = x.notes.map { it.copy(start = max(0.0, it.start - lost)) })
         }
         source.copy(id = next++, slot = free[i], name = "${source.name} ${t.name}", muted = true, soloed = false, automation = emptyList(), regions = listOf(region))
     }

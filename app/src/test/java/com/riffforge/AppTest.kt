@@ -22,7 +22,17 @@ class SilentEngine {
     @Implementation fun fxRanges(out: FloatArray) { for (i in out.indices) out[i] = listOf(0.01f, 1f, 0.5f)[i % 3] }
     @Implementation fun isPlaying() = playing
     @Implementation fun position() = position
+    @Implementation fun loadSample(path: String): String? = null
+    @Implementation fun waveform(path: String) = wave
+    @Implementation fun transients(path: String) = hits
+    @Implementation fun pitches(path: String) = pitch
+    @Implementation fun renderFlex(path: String, name: String, plan: DoubleArray): String? { flexed += name; return null }
     companion object {
+        /** What there is to hear in every audio file. */
+        @Volatile var wave: FloatArray? = null
+        @Volatile var hits: DoubleArray? = null
+        @Volatile var pitch: FloatArray? = null
+        val flexed: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
         /** Where the song is, for a test that plays or records. */
         @Volatile var playing = false
         @Volatile var position = 0.0
@@ -45,7 +55,7 @@ abstract class AppTest {
     // The playhead is polled on every frame, so the app is never idle: time moves only when told to.
     @Before fun start() { app.mainClock.autoAdvance = false; settle() }
     /** AndroidX keeps the first application it sees, which would open the last test's files. */
-    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
+    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; SilentEngine.wave = null; SilentEngine.flexed.clear(); ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }

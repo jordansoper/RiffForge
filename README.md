@@ -2,13 +2,13 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 6.** Multiple projects, regions, track stacks, external MIDI tracks, take folders with swipe comping, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 7.** Multiple projects, regions, track stacks, external MIDI tracks, take folders with swipe comping, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
-- **Time-stretching.** Audio keeps its own speed when the tempo changes.
-- **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Imports are limited to 15 minutes.
+- **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
+- **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Regions with Flex edits hold a second copy of their part. Imports are limited to 15 minutes.
 - **MIDI clock, and controllers other than volume and pan, on external MIDI tracks.**
 - **Notes on a stack's main track.** They have to be on the tracks inside.
 - **Pitch bend on MIDI import.** Notes come in; bends and controllers do not.
@@ -21,7 +21,7 @@ Needs JDK 17+, Android SDK platform 37.2, NDK 29.0.14206865 and CMake 3.31.6. An
 ./gradlew :app:installDebug
 ```
 
-Engine tests run on a desktop, with no device. They cover tuning, timing, looping, effects and thread safety, and run three times: plain, ASan/UBSan and TSan (use GCC, or a Clang with sanitizer runtimes).
+Engine tests run on a desktop, with no device. They cover tuning, timing, looping, effects, Flex and thread safety, and run plain, with ASan/UBSan and with TSan (use GCC, or a Clang with sanitizer runtimes).
 
 ```
 ./gradlew :app:testDebugUnitTest   # model, MIDI, storage and screens; pictures go to app/build/screens
@@ -44,18 +44,19 @@ app/src/main/
 │   │   ├── Neural.*          Loads .nam captures and .wav impulse responses
 │   │   ├── Sample.*          WAV reading and writing
 │   │   ├── Arrangement.*     Everything the sequencer plays, as one immutable object
+│   │   ├── Flex.*            Time-stretching, retuning, pitch and hit detection
 │   │   ├── Recorder.*        Input to disk through a ring buffer and a writer thread
 │   │   ├── Offline.*         Export, using a second engine
 │   │   └── EngineCore.*      Sequencer, cycle, automation, buses, metering
 │   ├── audio/AudioEngine.*   Oboe stream, latency tuning, route-change recovery
 │   ├── jni/jni_bridge.cpp
-│   ├── third_party/          NAM core, Eigen, JSON, dr_flac (versions and licences in its README)
+│   ├── third_party/          NAM core, Eigen, JSON, dr_flac, Signalsmith Stretch (versions and licences in its README)
 │   └── tests/
 └── java/com/riffforge/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── storage/              Projects, audio library, capture library
-    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
+    └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
 ```
 
 ## New tracks
@@ -73,6 +74,22 @@ Recording round the cycle, or over a region, makes a take folder: a region that 
 - "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.
 
 A folder keeps one comp. The logic is in `model/Takes.kt`.
+
+## Flex Time and Flex Pitch
+
+Select an audio region, open the editor and choose a Flex mode. From then on the region follows the tempo. Tap the wave to pin a moment (it takes hold of the hit under your finger), then drag the marker; what lies between markers stretches. Quantize puts every hit on the grid, or part of the way there.
+
+| Mode | For | How |
+|---|---|---|
+| Slicing | Drums | Cuts at each hit and moves the slices, which keep their speed. Slowed down a lot, there are gaps. |
+| Monophonic | Voice, bass | Repeats or skips single periods of the wave (TD-PSOLA) |
+| Polyphonic | Chords, mixes | Phase vocoder, by [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch). Softens hits when stretched far |
+| Speed | Effects | Resampling: pitch changes with speed |
+| Flex Pitch | Voice, single notes | As Monophonic, with a pitch for each note |
+
+Flex Pitch finds the notes that were sung or played. Each has a pitch, fine pitch, vibrato, drift, gain and formant shift. Tune moves them all to a key, and "Create MIDI track from notes" copies them to an instrument. It cannot separate chords.
+
+The file is never changed. `AudioClip.flex` maps seconds of the file to beats, `AudioClip.plan` turns that into seconds, and `core/Flex.cpp` works the audio out in the background; playback treats the result like any other sample. Until it is ready, the previous version is heard. A region where nothing has moved plays the file itself. Takes in a folder keep their Flex edits, but flatten or unpack the folder to change them.
 
 ## Track stacks
 

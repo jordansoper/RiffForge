@@ -81,9 +81,9 @@ data class Note(
     val end get() = start + length
 }
 
-/** Part of a file in the audio library, playing from [offset] seconds in, at its own speed. */
+/** Part of a file in the audio library, playing from [offset] seconds in, at its own speed unless [flex] says otherwise. */
 @Serializable
-data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f)
+data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f, val flex: Flex? = null)
 
 /** Holds notes, or on an audio track a [clip], or several [takes] of either. A [session] or [pattern] is what the notes are made from; see [refreshed]. */
 @Serializable

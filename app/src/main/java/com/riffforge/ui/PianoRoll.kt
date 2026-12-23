@@ -39,11 +39,13 @@ private val LaneHeight = 64.dp
 
 /** Vertical mapping: pitch rows, highest at the top. */
 @Stable
-private class PitchViewport(initialRow: Float) {
+internal class PitchViewport(initialRow: Float) {
     var row by mutableFloatStateOf(initialRow)
     var scroll by mutableFloatStateOf(0f)  // pixels from pitch 127
     var height = 0f
     fun y(pitch: Int) = (127 - pitch) * row - scroll
+    /** The middle of the row, or somewhere between two. */
+    fun y(pitch: Float) = (127.5f - pitch) * row - scroll
     fun pitch(y: Float) = (127 - floor((y + scroll) / row).toInt()).coerceIn(0, 127)
     fun pan(dy: Float) { scroll = (scroll - dy).coerceIn(0f, max(0f, 128 * row - height)) }
     fun center(pitch: Float) { scroll = ((127 - pitch) * row - height / 2).coerceIn(0f, max(0f, 128 * row - height)) }
@@ -54,6 +56,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     val track = vm.track
     if (track == null) { EmptyHint("Add a track to start writing."); return }
     vm.region?.let { r -> if (r.isFolder && (r.isAudio || !vm.takeNotes)) { TakeEditor(vm, track, r, modifier); return } }
+    vm.region?.let { r -> if (r.clip != null && !vm.showInput) { FlexEditor(vm, track, r, modifier); return } }
     if (!track.instrument.hasNotes) { NoNotes(vm, track, modifier); return }
     vm.region?.let { r ->
         r.session?.let { SessionEditor(vm, track, r, it, modifier); return }

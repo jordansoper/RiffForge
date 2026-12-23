@@ -8,6 +8,10 @@ import com.riffforge.model.mixed
 import com.riffforge.model.Project
 import com.riffforge.model.Technique
 import com.riffforge.model.Track
+import com.riffforge.model.FlexPlan
+import com.riffforge.model.Heard
+import com.riffforge.model.Piece
+import com.riffforge.model.pieces
 import com.riffforge.model.audioFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 data class StreamStats(
@@ -117,7 +122,7 @@ object AudioController {
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         if (old != null && live.sameArrangement(old, new)) return
         current = new
-        live.sendArrangement(played(new), audioDir)
+        send()
         val files = new.audioFiles()
         if (files != wantedFiles) { wantedFiles = files; loadAudio() }
     }
@@ -129,7 +134,7 @@ object AudioController {
     fun hush(slot: Int?) {
         if (slot == hushed) return
         hushed = slot
-        current?.let { live.sendArrangement(played(it), audioDir) }
+        send()
         sent?.let { midi?.update(played(it)) }
     }
 
@@ -183,8 +188,68 @@ object AudioController {
         }
         waves.update { w -> w.filterKeys { it in loadedFiles } }
         // The arrangement skipped what had not loaded when it was sent.
-        if (added) scope.launch(Dispatchers.Main) { current?.let { live.sendArrangement(played(it), audioDir) } }
+        if (added) scope.launch(Dispatchers.Main) { send(); renderFlex() }
     }
+
+    // --- Flex --------------------------------------------------------------------------------
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val flexer = Dispatchers.Default.limitedParallelism(1)
+    /** Whether audio is being worked out. Until it is ready, what was heard before is played. */
+    val flexing: StateFlow<Boolean> get() = flexes
+    private val flexes = MutableStateFlow(false)
+    private val rendered = ConcurrentHashMap.newKeySet<String>()
+    private val latest = HashMap<Long, String>()  // by piece; main thread only
+    @Volatile private var plans = emptyMap<String, FlexPlan>()
+    @Volatile private var kept = emptySet<String>()
+    /** What an export is using. */
+    @Volatile private var pinned = emptySet<String>()
+    @Volatile private var rendering: String? = null
+
+    private fun Project.pieces() = tracks.flatMap { t -> t.regions.flatMap { it.pieces(tempo) } }
+    private fun Project.flexPlans() = pieces().mapNotNull { it.plan }.distinctBy { it.name }
+    private fun into(p: Project, piece: Piece) = p.tempo.seconds(piece.start) - p.tempo.seconds(piece.origin)
+
+    /** Sends the arrangement with whatever audio is ready, and sees to the rest. */
+    private fun send() {
+        val p = current ?: return
+        live.sendArrangement(played(p), audioDir) { piece, plan ->
+            if (plan.name in rendered) latest[piece.id] = plan.name
+            latest[piece.id]?.takeIf { it in rendered }?.let { it to into(p, piece) }
+        }
+        val pieces = p.pieces().filter { it.plan != null }
+        latest.keys.retainAll(pieces.mapTo(HashSet()) { it.id })
+        val old = plans
+        plans = pieces.associate { it.plan!!.name to it.plan }
+        kept = plans.keys + latest.values
+        rendering?.let { if (it !in plans) NativeEngine.cancelFlex() }
+        if (old.keys != plans.keys) renderFlex() else if (rendered.any { it !in kept }) renderFlex()
+    }
+
+    private fun renderFlex() = scope.launch(flexer) {
+        val failed = HashSet<String>()
+        while (true) {
+            // Edits may have come since, and files may still be loading: loading one asks again.
+            val next = plans.values.firstOrNull { it.name !in rendered && it.name !in failed && it.file in waves.value } ?: break
+            flexes.value = true
+            rendering = next.name
+            val error = NativeEngine.renderFlex(File(audioDir, next.file).path, next.name, next.encode())
+            if (error == null) { rendered += next.name; withContext(Dispatchers.Main) { send() } }
+            else if (error != "") { failed += next.name; fileErrors.update { it + (next.file to error) } }
+        }
+        rendering = null
+        flexes.value = false
+        synchronized(rendered) { rendered.filter { it !in kept && it !in pinned }.forEach { rendered -= it; NativeEngine.dropSample(it) } }
+    }
+
+    /** What is known of a file's hits and pitches. Slow the first time. Null if the file has not loaded. */
+    suspend fun listen(file: String): Heard? = withContext(flexer) {
+        ears[file] ?: File(audioDir, file).path.let { path ->
+            val hits = NativeEngine.transients(path); val pitch = NativeEngine.pitches(path)
+            if (hits == null || pitch == null) null else Heard(hits, pitch).also { it.notes; ears[file] = it }
+        }
+    }
+    private val ears = HashMap<String, Heard>()  // touched only on [flexer]
 
     // --- Input and recording --------------------------------------------------------------
 
@@ -229,10 +294,20 @@ object AudioController {
                 project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path)?.let { error = "$name: $it" } }
                 if (error == null) error = loadInstruments(project.tracks.map { it.instrument })
                 if (error != null) return error
-                link.sendArrangement(project, audioDir)
+                val plans = project.flexPlans()
+                synchronized(rendered) { pinned = plans.mapTo(HashSet()) { it.name } }
+                plans.forEach { plan ->
+                    do {
+                        if (synchronized(this) { cancelled }) return "Cancelled."
+                        error = NativeEngine.renderFlex(File(audioDir, plan.file).path, plan.name, plan.encode())
+                    } while (error == "")  // stopped by an edit meanwhile
+                    if (error != null) return "${plan.file}: $error"
+                }
+                link.sendArrangement(project, audioDir) { p, plan -> plan.name to into(project, p) }
                 return NativeEngine.renderOffline(h, file.path, from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits)
             } finally {
                 synchronized(this) { handle = 0L }
+                pinned = emptySet()
                 NativeEngine.destroyOffline(h)
             }
         }

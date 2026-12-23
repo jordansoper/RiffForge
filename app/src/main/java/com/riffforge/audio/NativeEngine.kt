@@ -54,6 +54,13 @@ internal object NativeEngine {
     /** Seconds, then the peak of each hundredth of a second. Null if the file is not loaded. */
     external fun waveform(path: String): FloatArray?
 
+    /** Works out the audio of FlexPlan.encode from a loaded file, and holds it as [name]. Gives "" if [cancelFlex] stopped it. */
+    external fun renderFlex(path: String, name: String, plan: DoubleArray): String?
+    external fun cancelFlex()
+    /** Seconds at which hits begin, and the pitch and level of every hundredth of a second. Null if the file is not loaded. */
+    external fun transients(path: String): DoubleArray?
+    external fun pitches(path: String): FloatArray?
+
     external fun setInput(on: Boolean): Boolean
     external fun setMonitor(track: Int)
     external fun startRecording(path: String): String?

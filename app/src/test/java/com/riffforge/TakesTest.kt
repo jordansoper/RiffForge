@@ -106,14 +106,14 @@ class TakesTest {
         val pieces = q.r.pieces(q.tempo)
         assertEquals(listOf(8.0 to 10.0, 10.0 to 13.0, 13.0 to 16.0), pieces.map { it.start to it.end })
         // Each part comes from its own moment of its take: two beats in is one second.
-        listOf(0.05, 9.05, 0.05 + 2.5).zip(pieces) { want, p -> assertEquals(want, p.clip.offset, 1e-9) }
+        listOf(0.05, 9.05, 0.05 + 2.5).zip(pieces) { want, p -> assertEquals(want, p.source(q.tempo, p.start), 1e-9) }
         assertEquals(3, pieces.map { it.id }.toSet().size); assertTrue(pieces.all { it.id > 0 && it.id.toDouble().toLong() == it.id })
         assertEquals(setOf("a.wav"), q.audioFiles())
         assertEquals(3.0, q.encodeSong(listOf("a.wav"))[2], 0.0)
         val flat = q.flattenTakes(q.r.id)
-        assertEquals(pieces.map { it.clip }, flat.tracks[0].regions.map { it.clip })
+        pieces.zip(flat.tracks[0].regions) { p, r -> assertEquals(p.source(q.tempo, p.start), r.clip!!.offset, 1e-9) }
         val split = q.splitRegion(q.r.id, 11.0)
         assertEquals(pieces.sumOf { it.end - it.start }, split.tracks[0].regions.flatMap { it.pieces(split.tempo) }.sumOf { it.end - it.start }, 1e-9)
-        assertEquals(9.55, split.tracks[0].regions[1].pieces(split.tempo)[0].clip.offset, 1e-9)
+        assertEquals(9.55, split.tracks[0].regions[1].pieces(split.tempo)[0].let { it.source(split.tempo, it.start) }, 1e-9)
     }
 }

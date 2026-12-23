@@ -404,6 +404,15 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Shows the notes of a take folder in the piano roll instead of its takes. */
     var takeNotes by mutableStateOf(false)
+    /** Show an audio track's input in the editor instead of the region that is selected. */
+    var showInput by mutableStateOf(false)
+    fun flexToMidi() {
+        val new = regionId?.let { project.flexToMidi(it, Instrument.Piano) }
+        if (new == null) { message = "There is no room for another track."; return }
+        val before = project.tracks.map { it.id }
+        edit { new }
+        project.tracks.find { it.id !in before }?.let { selectTrack(it.id); message = "${it.name} was added. It plays a piano until you change its sound." }
+    }
     fun packRegion() { regionId?.let { id -> val on = trackId; edit { it.packRegions(id) }; on?.let(::showNewest) } }
     fun flattenTakes() { regionId?.let { id -> edit { it.flattenTakes(id) } } }
     fun unpackTakes() {

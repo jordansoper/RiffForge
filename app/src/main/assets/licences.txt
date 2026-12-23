@@ -65,6 +65,10 @@ JSON FOR MODERN C++
 https://github.com/nlohmann/json
 Copyright (c) 2013-2025 Niels Lohmann. MIT License, with the same terms as printed above.
 
+SIGNALSMITH STRETCH AND SIGNALSMITH LINEAR
+https://github.com/Signalsmith-Audio/signalsmith-stretch
+Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd., Copyright (c) 2025 Signalsmith Audio. MIT License, with the same terms as printed above.
+
 EIGEN
 https://gitlab.com/libeigen/eigen
 Used unmodified under the Mozilla Public License 2.0: https://www.mozilla.org/MPL/2.0/

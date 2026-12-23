@@ -246,7 +246,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                         Drag.Move -> draft = hit!!.copy(start = max(0.0, snap(hit.start + beats, 1.0)))
                         Drag.Resize -> {
                             // Audio cannot be drawn out past the end of its file.
-                            val limit = hit!!.clip?.let { c -> waves[c.file]?.let { w -> vm.project.tempo.let { it.beat(it.seconds(hit.start) + w[0] - c.offset) } - hit.start } }
+                            val limit = hit!!.clip?.let { c -> waves[c.file]?.let { w -> c.flex?.beat(w[0].toDouble()) ?: vm.project.tempo.let { it.beat(it.seconds(hit.start) + w[0] - c.offset) } - hit.start } }
                             draft = hit.copy(length = min(limit ?: Double.MAX_VALUE, max(1.0, snap(hit.length + beats, 1.0))))
                         }
                         else -> {}
@@ -280,7 +280,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             val t = l.track!!
             t.regions.forEach { r ->
                 val shown = draft?.takeIf { it.id == r.id } ?: r
-                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, if (r.isFolder) "${t.name} · ${r.compName}" else if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else t.name, at, w, style, Color.Black) }
+                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, if (r.isFolder) "${t.name} · ${r.compName}" else if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else if (r.clip?.flex != null) "${t.name} · Flex" else t.name, at, w, style, Color.Black) }
             }
         }
     }
@@ -308,10 +308,9 @@ val Region.compName get() = compParts().mapNotNull { it.third }.distinctBy { it.
 fun DrawScope.wave(view: TimeViewport, tempo: TempoMap, wave: FloatArray, p: Piece, top: Float, bottom: Float, color: Color) {
     val mid = (top + bottom) / 2; val tall = (bottom - top) / 2 - 2.dp.toPx()
     val last = min(size.width, view.x(p.end) - 1f)
-    val from = tempo.seconds(p.start) - p.clip.offset
     var px = max(0f, view.x(p.start) + 1f)
     while (px < last) {
-        val a = ((tempo.seconds(view.beat(px)) - from) * 100).toInt() + 1; val b = ((tempo.seconds(view.beat(px + 2f)) - from) * 100).toInt() + 1
+        val a = (p.source(tempo, view.beat(px)) * 100).toInt() + 1; val b = (p.source(tempo, view.beat(px + 2f)) * 100).toInt() + 1
         var peak = 0f
         for (i in max(1, a)..min(wave.lastIndex, max(a, b))) peak = max(peak, wave[i])
         val tallness = max(1f, min(1f, peak * p.clip.gain) * tall)

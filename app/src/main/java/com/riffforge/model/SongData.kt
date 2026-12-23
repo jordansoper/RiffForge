@@ -5,9 +5,9 @@ fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.regions.flatMap 
 
 /**
  * Everything the engine plays except notes, as one flat list: tempos, time signatures, clips, samples and
- * automation in turn, each a count and then its records. Read by Arrangement::decodeSong in cpp/core.
+ * automation in turn, each a count and then its records. [sound] gives what to play for a piece, and from how far in. Read by Arrangement::decodeSong in cpp/core.
  */
-fun Project.encodeSong(files: List<String>): DoubleArray {
+fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Double> = { it.clip.file to it.source(tempo, it.start) }): DoubleArray {
     val out = ArrayList<Double>()
     fun add(vararg v: Number) { v.forEach { out += it.toDouble() } }
 
@@ -15,7 +15,7 @@ fun Project.encodeSong(files: List<String>): DoubleArray {
     add(meterChanges.size); meterChanges.forEach { add(bars.barStart(it.bar), it.signature.numerator, it.signature.denominator) }
 
     val clips = tracks.flatMap { t -> t.regions.flatMap { it.pieces(tempo) }.map { t.slot to it } }
-    add(clips.size); clips.forEach { (slot, p) -> add(p.start, p.end, p.id, slot, p.clip.offset, p.clip.gain, files.indexOf(p.clip.file)) }
+    add(clips.size); clips.forEach { (slot, p) -> sound(p).let { (file, offset) -> add(p.start, p.end, p.id, slot, offset, p.clip.gain, files.indexOf(file)) } }
 
     val zones = tracks.flatMap { t -> t.samples.map { (note, file) -> Triple(t.slot, note, files.indexOf(file)) } }
     add(zones.size); zones.forEach { (slot, note, file) -> add(slot, note, file) }

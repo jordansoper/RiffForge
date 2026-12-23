@@ -47,17 +47,21 @@ internal class EngineLink(private val target: Long) {
             ((a.tracks === b.tracks && a.buses === b.buses && a.master === b.master) || parts(a) == parts(b))
     }
 
-    fun sendArrangement(project: Project, audioDir: File) {
+    /** [flexed] gives the audio to play for a piece with a plan: a name the engine knows and how far in, or null for the file itself. */
+    fun sendArrangement(project: Project, audioDir: File, flexed: (Piece, FlexPlan) -> Pair<String, Double>?) {
         val silent = project.tracks.filter { !it.instrument.hasAudio }.map { it.slot }
         val notes = project.flatten().filter { it.slot !in silent }
-        val files = project.audioFiles().toList()
+        val files = ArrayList(project.audioFiles())
+        val song = project.encodeSong(files) { p ->
+            p.plan?.let { flexed(p, it) }?.also { if (it.first !in files) files += it.first } ?: (p.clip.file to p.source(project.tempo, p.start))
+        }
         NativeEngine.setArrangement(
             target,
             DoubleArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start else notes[it / 2].end },
             IntArray(notes.size) { notes[it].let { n -> (n.slot shl 16) or (n.pitch shl 8) or n.articulation.ordinal } },
             FloatArray(notes.size) { notes[it].velocity },
             ArrayList<Float>(notes.size * 8).also { out -> notes.forEach { it.technique.encodeTo(out) } }.toFloatArray(),
-            project.encodeSong(files), Array(files.size) { File(audioDir, files[it]).path },
+            song, Array(files.size) { if (files[it].startsWith("flex:")) files[it] else File(audioDir, files[it]).path },
         )
     }
 }

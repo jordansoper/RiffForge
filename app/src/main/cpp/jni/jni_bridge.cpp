@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <exception>
 #include <iterator>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "../audio/AudioEngine.h"
+#include "../core/Flex.h"
 #include "../core/Offline.h"
 
 // Kotlin counterpart: com.riffforge.audio.NativeEngine
@@ -201,6 +203,46 @@ void dropSample(JNIEnv* env, jobject, jstring path) {
     if (const auto it = gSamples.find(file); it != gSamples.end()) { last = std::move(it->second); gSamples.erase(it); }
 }
 
+std::atomic<bool> gStopFlex{false};
+void cancelFlex(JNIEnv*, jobject) { gStopFlex = true; }
+jstring renderFlex(JNIEnv* env, jobject, jstring path, jstring name, jdoubleArray plan) {
+    const std::string file = text(env, path), key = text(env, name);
+    std::vector<jdouble> data(static_cast<size_t>(env->GetArrayLength(plan)));
+    env->GetDoubleArrayRegion(plan, 0, static_cast<jsize>(data.size()), data.data());
+    gStopFlex = false;
+    bool stopped = false;
+    if (const auto error = attempt(env, [&] {
+        if (sampleAt(key)) return;
+        const auto s = sampleAt(file);
+        riff::FlexPlan p;
+        if (!s) throw std::runtime_error("The audio has not loaded.");
+        if (!riff::FlexPlan::decode(data.data(), data.size(), p)) throw std::invalid_argument("The Flex edits make no sense.");
+        auto out = riff::renderFlex(*s, p, gStopFlex);
+        if (!out) { stopped = true; return; }
+        std::lock_guard lock(gSampleLock);
+        gSamples[key] = std::move(out);
+    })) return error;
+    return stopped ? env->NewStringUTF("") : nullptr;
+}
+jdoubleArray transients(JNIEnv* env, jobject, jstring path) {
+    const auto s = sampleAt(text(env, path));
+    if (!s) return nullptr;
+    const auto at = riff::findTransients(*s);
+    const auto out = env->NewDoubleArray(static_cast<jsize>(at.size()));
+    if (out) env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(at.size()), at.data());
+    return out;
+}
+jfloatArray pitches(JNIEnv* env, jobject, jstring path) {
+    const auto s = sampleAt(text(env, path));
+    if (!s) return nullptr;
+    const auto frames = riff::trackPitch(*s, 0, static_cast<int>(static_cast<double>(s->frames()) / s->rate / riff::kPitchHop) + 1);
+    std::vector<jfloat> all;
+    for (const auto& f : frames) { all.push_back(f.hz); all.push_back(f.level); }
+    const auto out = env->NewFloatArray(static_cast<jsize>(all.size()));
+    if (out) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(all.size()), all.data());
+    return out;
+}
+
 // Length in seconds, then the peak of every hundredth of a second. Null if not loaded.
 jfloatArray waveform(JNIEnv* env, jobject, jstring path) {
     const auto s = sampleAt(text(env, path));
@@ -282,7 +324,10 @@ const JNINativeMethod kMethods[] = {
     METHOD(fxRanges, "([F)V"), METHOD(loadNeural, "(JIILjava/lang/String;)Ljava/lang/String;"),
     METHOD(loadInstrument, "(ILjava/nio/ByteBuffer;)Ljava/lang/String;"),
     METHOD(loadSample, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(dropSample, "(Ljava/lang/String;)V"),
-    METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"), METHOD(setMonitor, "(I)V"),
+    METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"),
+    METHOD(renderFlex, "(Ljava/lang/String;Ljava/lang/String;[D)Ljava/lang/String;"), METHOD(cancelFlex, "()V"),
+    METHOD(transients, "(Ljava/lang/String;)[D"), METHOD(pitches, "(Ljava/lang/String;)[F"),
+    METHOD(setMonitor, "(I)V"),
     METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
     METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI)Ljava/lang/String;"),
     METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
