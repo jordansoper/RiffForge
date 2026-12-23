@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
+import com.riffforge.model.*
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.ui.theme.Studio
 
@@ -79,13 +80,16 @@ fun NameDialog(title: String, name: String, onClose: () -> Unit, onDone: (String
     )
 }
 
-/** Exporting audio: what to save, then progress until it is done. */
+/** Exporting the mix or its parts: what to save, then progress until it is done. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
     var cycle by remember { mutableStateOf(false) }
     var bits by remember { mutableIntStateOf(24) }
+    var parts by remember { mutableStateOf<StemKind?>(null) }
     // The save dialog may outlive this screen, but what was asked for must not change under it.
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-wav")) { uri -> if (uri != null) vm.exportAudio(uri, cycle, bits) }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) vm.exportStems(uri, parts ?: StemKind.Tracks, cycle, bits) }
     vm.export?.let { job ->
         val progress by produceState(0f, job) { while (true) { value = job.progress; kotlinx.coroutines.delay(100) } }
         AlertDialog(
@@ -98,17 +102,24 @@ fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
         onClose, title = { Text("Export audio") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Saves the mix as you hear it, without the metronome, as a 48 kHz stereo WAV file.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextToggle("Mix", "Export the mix", parts == null, { parts = null }, height = 36.dp, padding = 12.dp)
+                    StemKind.entries.forEach { k -> TextToggle(k.label, "Export ${k.label.lowercase()}", parts == k, { parts = k }, height = 36.dp, padding = 12.dp) }
+                }
+                Text(parts?.about ?: "Saves the mix as you hear it, without the metronome, as a 48 kHz stereo WAV file.")
                 if (vm.project.tracks.any { !it.instrument.hasAudio }) Text("External MIDI tracks are left out: their sound is made by another device.", color = Studio.Cycle)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextToggle("Whole song", "Whole song", !cycle, { cycle = false }, height = 36.dp)
                     TextToggle("Cycle range", "Cycle range", cycle, { cycle = true }, height = 36.dp)
                 }
                 Text(if (cycle) "Exactly as long as the cycle, so it loops cleanly." else "Rings out after the last note.", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf(24, 16).forEach { b -> TextToggle("$b-bit", "$b-bit", bits == b, { bits = b }, height = 36.dp) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf(24, 16, 32).forEach { b -> TextToggle(if (b == 32) "32-bit float" else "$b-bit", "$b-bit", bits == b, { bits = b }, height = 36.dp) } }
             }
         },
-        confirmButton = { TextButton({ onClose(); save.launch("${vm.project.name.replace(Regex("[^\\w -]"), "_")}.wav") }) { Text("Save") } },
+        confirmButton = {
+            if (parts == null) TextButton({ onClose(); save.launch("${vm.project.name.fileName()}.wav") }) { Text("Save") }
+            else TextButton({ onClose(); folder.launch(null) }) { Text("Choose folder") }
+        },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }

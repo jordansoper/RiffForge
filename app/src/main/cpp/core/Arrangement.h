@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -19,6 +21,18 @@ struct SeqNote {
 struct TempoChange { double at, bpm; };
 struct MeterChange { double at; int num, den; };
 
+// A clip getting louder or quieter, in seconds from where the clip starts. It may reach outside the clip,
+// which can be one part of what fades. No length means no fade.
+struct Fade {
+    double at = 0, length = 0;
+    float power = 1.f;  // 1 is a straight line; 0.5 keeps the loudness even across a crossfade
+    double end() const { return at + length; }
+    float rise(double t) const { return length > 0 ? shaped((t - at) / length) : 1.f; }
+    float fall(double t) const { return length > 0 ? shaped((end() - t) / length) : 1.f; }
+private:
+    float shaped(double x) const { return std::pow(static_cast<float>(std::clamp(x, 0.0, 1.0)), power); }
+};
+
 // Recorded or imported audio. It plays at its own speed whatever the tempo.
 struct Clip {
     double start, end;
@@ -27,6 +41,7 @@ struct Clip {
     double offset;      // seconds into the sample
     float gain;
     std::shared_ptr<const Sample> sample;
+    Fade in{}, out{};
 };
 
 // A sample a track's notes can play. Drum tracks use it only for exactly `note`, unpitched.

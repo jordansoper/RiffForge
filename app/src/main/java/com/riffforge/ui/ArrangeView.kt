@@ -53,6 +53,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             Corner(vm, Modifier.width(headerWidth))
             Ruler(vm, view, Modifier.weight(1f).fillMaxHeight())
         }
+        if (vm.project.punchOn) PunchLane(vm, view, headerWidth)
         SongLane(vm, view, headerWidth)
         if (vm.showChords) ChordLane(vm, view, headerWidth)
         if (vm.lines.isEmpty()) {
@@ -69,7 +70,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                 Canvas(Modifier.fillMaxSize().clipToBounds()) {
                     vm.takeFrom?.let { (id, from) ->
                         val i = vm.lines.indexOfFirst { it.id == id }; val x = view.x(from); val h = RowHeight.toPx()
-                        if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(vm.live.beat) - x, h - 5f), CornerRadius(6.dp.toPx()))
+                        if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(min(vm.live.beat, vm.takeTo)) - x, h - 5f), CornerRadius(6.dp.toPx()))
                     }
                     playhead(view, vm.live, vm.recording)
                 }
@@ -204,7 +205,7 @@ private fun Ruler(vm: DawViewModel, view: TimeViewport, modifier: Modifier) {
     }
 }
 
-private enum class Drag { Pending, Pan, Move, Resize, Transform }
+private enum class Drag { Pending, Pan, Move, Resize, Transform, FadeIn, FadeOut }
 
 @Composable
 private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit, onWidth: (Float) -> Unit) {
@@ -223,6 +224,11 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 val beat = view.beat(down.position.x)
                 val hit = track.regions.findLast { beat >= it.start && beat < it.end }
                 val edge = hit != null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
+                // The handles in the top corners of the selected region.
+                val grip = track.regions.find { it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % RowHeight.toPx() < 24.dp.toPx() }?.let { r ->
+                    val (a, b) = r.fadeGrips(view).let { (a, b) -> abs(a - down.position.x) to abs(b - down.position.x) }
+                    if (min(a, b) > 20.dp.toPx()) null else r to if (a <= b) Drag.FadeIn else Drag.FadeOut
+                }
                 var mode = Drag.Pending
                 while (true) {
                     val e = awaitPointerEvent()
@@ -240,8 +246,8 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     if (mode == Drag.Pending) {
                         if (d.getDistance() < viewConfiguration.touchSlop) continue
                         if (abs(d.y) > abs(d.x)) return@awaitEachGesture  // let the track list scroll
-                        mode = if (hit == null) Drag.Pan else if (edge) Drag.Resize else Drag.Move
-                        if (hit != null) vm.selectRegion(hit.id)
+                        mode = if (grip != null) grip.second else if (hit == null) Drag.Pan else if (edge) Drag.Resize else Drag.Move
+                        if (hit != null && grip == null) vm.selectRegion(hit.id)
                     }
                     c.consume()
                     val beats = (d.x / view.pxPerBeat).toDouble()
@@ -253,10 +259,16 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                             val limit = hit!!.clip?.let { c -> waves[c.file]?.let { w -> c.flex?.beat(w[0].toDouble()) ?: vm.project.tempo.let { it.beat(it.seconds(hit.start) + w[0] - c.offset) } - hit.start } }
                             draft = hit.copy(length = min(limit ?: Double.MAX_VALUE, max(1.0, snap(hit.length + beats, 1.0))))
                         }
+                        Drag.FadeIn, Drag.FadeOut -> draft = grip!!.first.let { r ->
+                            val at = view.beat(c.position.x).coerceIn(r.start, r.end); val long = if (mode == Drag.FadeIn) at - r.start else r.end - at
+                            val old = if (mode == Drag.FadeIn) r.fadeIn else r.fadeOut
+                            val new = if (long * view.pxPerBeat < 4.dp.toPx()) null else (old ?: Fade(0.0)).copy(length = min(long, r.length - (r.heardFades.let { (a, b) -> if (mode == Drag.FadeIn) b else a }?.length ?: 0.0)))
+                            if (mode == Drag.FadeIn) r.copy(fadeIn = new) else r.copy(fadeOut = new)
+                        }
                         else -> {}
                     }
                 }
-                draft?.let { r -> vm.edit { p -> p.updateRegion(r.id) { it.copy(start = r.start, length = r.length) } } }
+                draft?.let { r -> vm.edit { p -> p.updateRegion(r.id) { it.copy(start = r.start, length = r.length, fadeIn = r.fadeIn, fadeOut = r.fadeOut) } } }
                 draft = null
                 if (mode != Drag.Pending) return@awaitEachGesture
                 val now = System.currentTimeMillis()
@@ -357,5 +369,7 @@ internal fun DrawScope.region(
     noteStrip(view, r.notes, r.start, r.length, at.y + bar + 3.dp.toPx(), top + height - 6.dp.toPx(), light)
     // Where the comp goes from one take to another.
     if (r.isFolder) r.compParts().drop(1).forEach { (from) -> view.x(r.start + from).let { drawLine(Color.Black, Offset(it, at.y + bar), Offset(it, at.y + box.height), 1.5.dp.toPx()) } }
+    fades(view, r, at.y + bar, at.y + box.height)
     if (selected) drawRoundRect(Color.White, at, box, radius, style = Stroke(2.dp.toPx()))
+    if (selected && r.isAudio && w > 48.dp.toPx()) r.fadeGrips(view).toList().forEach { drawCircle(Color.Black, 6.dp.toPx(), Offset(it, at.y + bar / 2)); drawCircle(Color.White, 4.5.dp.toPx(), Offset(it, at.y + bar / 2)) }
 }

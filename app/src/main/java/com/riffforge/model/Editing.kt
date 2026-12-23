@@ -184,10 +184,10 @@ fun Project.splitRegion(id: Long, at: Double): Project {
         return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(r.copy(length = cut), r.copy(id = nextId, start = at, length = r.length - cut)) else listOf(x) }) }.copy(nextId = nextId + 1)
     }
     val (before, after) = r.notes.filter { it.start < r.length }.partition { it.start < cut - Eps }
-    val first = r.copy(length = cut, notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })
+    val first = r.copy(length = cut, fadeOut = null, notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })
     val second = Region(
         nextId, at, r.length - cut, after.map { it.copy(start = max(0.0, it.start - cut)) },
-        r.clip?.from(tempo, r.start, at),
+        r.clip?.from(tempo, r.start, at), fadeOut = r.fadeOut,
     )
     return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(first, second) else listOf(x) }) }.copy(nextId = nextId + 1)
 }
@@ -208,7 +208,7 @@ fun Project.joinRegion(id: Long): Project {
     return deleteRegion(next.id).toMidiRegion(id).updateRegion(id) { r ->
         val shift = next.start - r.start
         val kept = r.notes.filter { it.start < r.length }.map { if (it.end > r.length) it.copy(length = max(MinNoteLength, r.length - it.start)) else it }
-        r.copy(length = next.end - r.start, notes = kept + next.notes.filter { it.start < next.length }.map { it.copy(start = it.start + shift) })
+        r.copy(length = next.end - r.start, fadeOut = next.fadeOut, notes = kept + next.notes.filter { it.start < next.length }.map { it.copy(start = it.start + shift) })
     }
 }
 

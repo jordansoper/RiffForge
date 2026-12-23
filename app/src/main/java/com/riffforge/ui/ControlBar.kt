@@ -32,6 +32,8 @@ fun ControlBar(vm: DawViewModel, compact: Boolean) {
             StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", vm::togglePlay, on = vm.live.playing, active = Studio.Play)
             StudioButton(R.drawable.ic_record, "Record", { if (vm.track?.instrument == Instrument.Audio && !vm.recording) microphone(vm::toggleRecord) else vm.toggleRecord() }, on = vm.recording, active = Studio.Record)
             StudioButton(R.drawable.ic_cycle, "Cycle", { vm.edit { it.copy(loopOn = !it.loopOn) } }, on = vm.project.loopOn, active = Studio.Cycle)
+            // Folded, there is no room: it is in the project menu.
+            if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record)
         }
     }
     val tools = @Composable {

@@ -114,9 +114,12 @@ fun Project.performed(jam: Jam, from: Double, to: Double): Project = copy(loopOn
     if (turns.isEmpty()) t else t.copy(regions = written(t, turns, from, to, true))
 })
 
+/** Audio with Flex as the only take of a folder. However that is cut, what has been worked out for it still fits. */
+internal fun Region.whole() = if (clip?.flex != null) copy(clip = null, takes = listOf(Take(0, "", 0.0, length, clip = clip)), comp = listOf(CompPart(0.0, 0))) else this
+
 /** [whole] keeps cut audio with Flex whole underneath, so that what has been worked out for it still fits. */
 private fun Project.written(t: Track, turns: List<Turn>, from: Double, to: Double, whole: Boolean): List<Region> {
-    fun Region.ready() = if (whole && clip?.flex != null) copy(clip = null, takes = listOf(Take(0, "", 0.0, length, clip = clip)), comp = listOf(CompPart(0.0, 0))) else this
+    fun Region.ready() = if (whole) whole() else this
     val song = { a: Double, b: Double, turn: Int -> t.regions.mapIndexedNotNull { i, r -> r.ready().within(tempo, a, b) { written(turn, i) } } }
     return song(Double.NEGATIVE_INFINITY, turns[0].at, 0xFFFF) + turns.flatMapIndexed { i, turn ->
         val until = turns.getOrNull(i + 1)?.at ?: if (turn.song) Double.POSITIVE_INFINITY else to

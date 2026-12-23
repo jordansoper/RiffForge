@@ -14,8 +14,8 @@ fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Doubl
     add(tempoChanges.size); tempoChanges.forEach { add(it.beat, it.bpm) }
     add(meterChanges.size); meterChanges.forEach { add(bars.barStart(it.bar), it.signature.numerator, it.signature.denominator) }
 
-    val clips = tracks.flatMap { t -> t.regions.flatMap { it.pieces(tempo) }.map { t.slot to it } }
-    add(clips.size); clips.forEach { (slot, p) -> sound(p).let { (file, offset) -> add(p.start, p.end, p.id, slot, offset, p.clip.gain, files.indexOf(file)) } }
+    val clips = tracks.flatMap { t -> t.regions.flatMap { r -> r.pieces(tempo).map { Triple(t.slot, r, it) } } }
+    add(clips.size); clips.forEach { (slot, r, p) -> sound(p).let { (file, offset) -> add(p.start, p.end, p.id, slot, offset, p.clip.gain, files.indexOf(file), *r.encodeFades(tempo, p).toTypedArray()) } }
 
     val zones = tracks.flatMap { t -> t.samples.map { (note, file) -> Triple(t.slot, note, files.indexOf(file)) } }
     add(zones.size); zones.forEach { (slot, note, file) -> add(slot, note, file) }

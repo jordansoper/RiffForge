@@ -130,9 +130,9 @@ internal fun Region.reissued(next: () -> Long): Region {
 /** Cuts a folder in two. Both parts keep every take, and audio takes their whole length. */
 internal fun Region.splitFolder(cut: Double, second: () -> Long): Pair<Region, Region> {
     val ids = takes.associate { it.id to second() }
-    val before = copy(length = cut, takes = takes.map { t -> t.copy(notes = t.notes.filter { t.start + it.start < cut - Eps }) })
+    val before = copy(length = cut, fadeOut = null, takes = takes.map { t -> t.copy(notes = t.notes.filter { t.start + it.start < cut - Eps }) })
     val after = copy(
-        id = second(), start = start + cut, length = length - cut,
+        id = second(), start = start + cut, length = length - cut, fadeIn = null,
         takes = takes.map { t -> t.copy(id = ids.getValue(t.id), start = t.start - cut, notes = t.notes.filter { t.start + it.start >= cut - Eps }) },
         comp = (listOf(CompPart(0.0, comp.at(cut)?.let(ids::get))) + comp.filter { it.from > cut + Eps }.map { CompPart(it.from - cut, ids[it.take]) }).tidy(),
     )
@@ -150,9 +150,10 @@ internal fun Region.within(tempo: TempoMap, from: Double, to: Double, new: () ->
             new(), from, length - cut, notes.filter { it.start >= cut - Eps }.map { it.copy(start = max(0.0, it.start - cut)) }, clip?.from(tempo, start, from),
             takes = if (audio) takes.map { it.copy(start = it.start - cut) } else emptyList(),
             comp = if (audio) (listOf(CompPart(0.0, comp.at(cut))) + comp.filter { it.from > cut + Eps }.map { it.copy(from = it.from - cut) }).tidy() else emptyList(),
+            fadeOut = fadeOut,
         )
     }
-    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList()) }
+    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
     return r
 }
 
@@ -185,7 +186,8 @@ fun Project.addPerformances(trackId: Long, recorded: List<Performance>, from: Do
         return updateTrack(trackId) { it.copy(regions = it.regions + region) }.copy(nextId = next)
     }
     val start = min(from, under.minOfOrNull { it.start } ?: from); val end = max(to, under.maxOfOrNull { it.end } ?: to)
-    var folder = Region(under.find { it.isFolder }?.id ?: under.firstOrNull()?.id ?: issue(), start, end - start, comp = listOf(CompPart(0.0, null)))
+    var folder = Region(under.find { it.isFolder }?.id ?: under.firstOrNull()?.id ?: issue(), start, end - start, comp = listOf(CompPart(0.0, null)),
+        fadeIn = under.find { it.start < start + Eps }?.fadeIn, fadeOut = under.find { it.end > end - Eps }?.fadeOut)
     var number = under.flatMap { it.takes }.maxOfOrNull { it.number } ?: 0
     under.forEach { r ->
         val shift = r.start - start
@@ -234,6 +236,7 @@ fun Project.flattenTakes(id: Long): Project {
     if (cellOf(id) != null) return this  // there is room for one region only
     var next = nextId
     val regions = r.pieces(tempo).mapIndexed { i, p -> Region(if (i == 0) id else next++, p.start, p.end - p.start, clip = p.clip.from(tempo, p.origin, p.start)) }
+        .let { l -> l.mapIndexed { i, x -> x.copy(fadeIn = r.fadeIn.takeIf { i == 0 }, fadeOut = r.fadeOut.takeIf { i == l.lastIndex }) } }
     return copy(tracks = tracks.map { t -> if (t.regions.none { it.id == id }) t else t.copy(regions = t.regions.flatMap { if (it.id == id) regions else listOf(it) }) }, nextId = next)
 }
 

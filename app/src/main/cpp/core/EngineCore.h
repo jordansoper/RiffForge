@@ -81,6 +81,9 @@ public:
     // Peak since the last call. Indexed by channel; the master has two, left and right.
     float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
     static constexpr int kMeters = kChannels + 1;
+    // What a channel gave in the last block, after its fader. Only for whoever calls render().
+    const float* left(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].left.data(); }
+    const float* right(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].right.data(); }
 
 private:
     static constexpr int kPlayers = 96;
@@ -92,6 +95,7 @@ private:
         float gainL = 0.f, gainR = 0.f;  // smoothed
         std::array<float, kBuses> send{};
         int idleFrames = 1 << 30;
+        bool asleep = true;
         alignas(16) std::array<float, kMaxBlock> left{}, right{};
     };
     // A sample being played, by a clip or by a note.
@@ -102,6 +106,8 @@ private:
         bool oneShot = false;
         double pos = 0, step = 1;
         float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
+        double start = 0;  // where in the sample the clip begins
+        Fade in{}, out{};
         void fade(float frames) { slope = -1.f / frames; }
     };
     struct Params {  // written by control threads
@@ -171,7 +177,7 @@ private:
     size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;
     double mResumeAt = 0.0;   // where clips already under way pick up after a jump
     bool mResume = false, mRecording = false, mCapturing = false;
-    double mRecordFrom = 0.0;
+    double mRecordFrom = 0.0, mRecordTo = 1e18;
     std::array<Held, kMaxTracks * kVoicesPerTrack> mHeld{};
     int mNumHeld = 0;
     bool mLoopArmed = false;

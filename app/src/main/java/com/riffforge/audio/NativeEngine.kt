@@ -17,7 +17,8 @@ internal object NativeEngine {
     external fun noteOn(track: Int, note: Int, velocity: Float, articulation: Int, technique: FloatArray): Boolean
     external fun noteOff(track: Int, note: Int): Boolean
     external fun allNotesOff(): Boolean
-    external fun play(position: Double, countIn: Double, record: Boolean): Boolean
+    /** Input is captured from [recordFrom] until [recordTo], in beats, or until playback stops. Round a cycle it runs on. */
+    external fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean
     external fun stopTransport(): Boolean
     external fun seek(position: Double): Boolean
 
@@ -68,7 +69,8 @@ internal object NativeEngine {
 
     external fun createOffline(): Long
     external fun destroyOffline(handle: Long)
-    external fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int): String?
+    /** Writes the mix to [path], unless that is empty, and each of [channels] after its fader to a file of its own, giving their [peaks]. */
+    external fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int, channels: IntArray, files: Array<String>, peaks: FloatArray): String?
     external fun offlineProgress(handle: Long): Float
     external fun cancelOffline(handle: Long)
 

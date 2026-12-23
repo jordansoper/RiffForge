@@ -31,8 +31,9 @@ bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
     };
     return records(2, [&](const double* r) { tempos.push_back({r[0], r[1]}); return true; })
         && records(3, [&](const double* r) { meters.push_back({r[0], int(r[1]), int(r[2])}); return true; })
-        && records(7, [&](const double* r) {
-               clips.push_back({r[0], r[1], int64_t(r[2]), int(r[3]), r[4], float(r[5]), find(int(r[6]))});
+        && records(13, [&](const double* r) {
+               clips.push_back({r[0], r[1], int64_t(r[2]), int(r[3]), r[4], float(r[5]), find(int(r[6])),
+                                {r[7], r[8], float(r[9])}, {r[10], r[11], float(r[12])}});
                return true;
            })
         && records(3, [&](const double* r) { zones.push_back({int(r[0]), int(r[1]), find(int(r[2]))}); return true; })
@@ -55,6 +56,9 @@ void Arrangement::tidy() {
     std::erase_if(tempos, [](const TempoChange& t) { return !(t.at >= 0) || !(t.bpm >= 20 && t.bpm <= 400); });
     std::erase_if(meters, [](const MeterChange& m) { return !(m.at >= 0) || m.num < 1 || m.num > 32 || m.den < 1 || m.den > 32 || (m.den & (m.den - 1)); });
     std::erase_if(clips, [](const Clip& c) { return !c.sample || c.track < 0 || c.track >= kMaxTracks || !(c.end > c.start) || !(c.offset >= 0) || !std::isfinite(c.gain); });
+    for (auto& c : clips)
+        for (Fade* f : {&c.in, &c.out})
+            if (!std::isfinite(f->at) || !std::isfinite(f->length) || !(f->power >= 0.1f && f->power <= 10.f)) *f = {};
     std::erase_if(zones, [](const Zone& z) { return !z.sample || z.track < 0 || z.track >= kMaxTracks || z.note < 0 || z.note > 127; });
     std::erase_if(lanes, [](const Lane& l) {
         const bool known = l.fx == Lane::Mix ? l.param == Lane::Volume || l.param == Lane::Pan : l.fx >= 0 && l.fx < kNumFx && l.param >= 0 && l.param < kFxParams;

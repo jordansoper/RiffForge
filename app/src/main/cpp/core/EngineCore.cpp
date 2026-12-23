@@ -238,7 +238,8 @@ void EngineCore::startClip(const Clip& c, double at) noexcept {
     const double begin = c.offset + (at > c.start ? mSong->seconds(c.start, at, mBpm.load(kRelaxed)) : 0.0);
     // Joining part-way through needs a short fade, or it clicks. A true start keeps its attack.
     const bool whole = begin == 0.0;
-    freePlayer() = {c.sample.get(), c.id, c.track, 0, false, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f)};
+    freePlayer() = {c.sample.get(), c.id, c.track, 0, false, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f),
+                     c.offset * c.sample->rate, c.in, c.out};
 }
 
 void EngineCore::renderPlayers(int from, int n) noexcept {
@@ -248,12 +249,15 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         ch.idleFrames = 0;
         const int64_t frames = p.sample->frames();
         const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
+        const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
+        const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
         for (int i = from; i < from + n; ++i) {
             const auto k = static_cast<int64_t>(p.pos);
             if (k >= frames) { p.sample = nullptr; break; }
             const auto f = static_cast<float>(p.pos - static_cast<double>(k));
             const int64_t k1 = std::min(k + 1, frames - 1);
-            const float g = p.gain * p.env;
+            float g = p.gain * p.env;
+            if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
             ch.left[i] += g * (l[k] + f * (l[k1] - l[k]));
             ch.right[i] += g * (r[k] + f * (r[k1] - r[k]));
             p.pos += p.step;
@@ -285,7 +289,8 @@ void EngineCore::handle(const Event& e) noexcept {
             mCountInEnd = e.countIn > 0.0 ? e.position : -1e18;
             mTransport.play(e.position - e.countIn);
             mRecording = e.record;
-            mRecordFrom = e.position;
+            mRecordFrom = e.recordFrom < 0.0 ? e.position : e.recordFrom;
+            mRecordTo = e.recordTo;
             mCapturing = false;
             break;
         case Event::Type::Seek:
@@ -318,6 +323,7 @@ void EngineCore::adoptArrangement() noexcept {
             if (std::fabs(at - p.pos) > 48.0) continue;
             keep = true;
             p.gain = c.gain;
+            p.in = c.in; p.out = c.out;
         }
         if (!keep) p.sample = nullptr;
     }
@@ -493,16 +499,22 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     auto& ch = mChannels[c];
     const auto& p = mParams[c];
     const bool track = c < kMaxTracks;
-    // Once voices and effect tails have died away, an idle channel costs nothing.
-    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) return;
+    const bool audible = !p.mute.load(kRelaxed) && (!track || !mAnySolo || p.solo.load(kRelaxed));
+    const float gain = audible ? mGain[c] : 0.f;
+    const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
+    // Once voices and effect tails have died away, an idle channel costs nothing. The next sound finds
+    // its levels already there, not on their way from what they were.
+    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) { ch.asleep = true; return; }
+    if (ch.asleep) {
+        ch.asleep = false;
+        ch.gainL = goalL; ch.gainR = goalR;
+        if (track) for (int b = 0; b < kBuses; ++b) ch.send[b] = p.sends[b].load(kRelaxed);
+    }
 
     const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
     ch.fx.process(p.chain.load(kRelaxed), ch.values, mTransport.increment() * 60.0 * mSampleRate,
                   validTrack(source) ? mKeys[source].data() : nullptr, ch.left.data(), ch.right.data(), frames);
 
-    const bool audible = !p.mute.load(kRelaxed) && (!track || !mAnySolo || p.solo.load(kRelaxed));
-    const float gain = audible ? mGain[c] : 0.f;
-    const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
     float peak = 0.f, raw = 0.f;
     for (int i = 0; i < frames; ++i) {
         ch.gainL += (goalL - ch.gainL) * mGainSmooth;
@@ -549,6 +561,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         renderClick(pos, pos + n);
         // Once begun a take runs on through the cycle, one pass after another.
         if (mRecording && mTransport.playing() && mTransport.framesUntil(mRecordFrom) <= 0.0) mCapturing = true;
+        if (mCapturing && mTransport.playing() && mTransport.framesUntil(mRecordTo) <= 0.0) mRecording = mCapturing = false;
         if (input && mCapturing) mRecorded.push(input + pos, static_cast<size_t>(n));
         mTransport.advance(n);
         pos += n;

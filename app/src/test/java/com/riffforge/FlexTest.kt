@@ -93,8 +93,8 @@ class FlexTest {
         flat.tracks[0].regions.filter { it.clip!!.file == "a.wav" }.forEach { r -> assertEquals(whole.source(moved.tempo, r.start), r.clip!!.flex!!.source(0.0), 1e-9) }
         // The engine is told what to play and from how far in.
         val song = folder.encodeSong(listOf("a.wav", "b.wav", "flex")) { p -> if (p.plan != null) "flex" to folder.tempo.seconds(p.start) - folder.tempo.seconds(p.origin) else p.clip.file to p.source(folder.tempo, p.start) }
-        assertEquals(listOf(0.0, 1.0, 2.0, 3.0, 3.5), (0 until song[2].toInt()).map { song[3 + it * 7 + 4] })
-        assertEquals(listOf(1.0, 2.0, 1.0, 2.0, 1.0), (0 until song[2].toInt()).map { song[3 + it * 7 + 6] })
+        assertEquals(listOf(0.0, 1.0, 2.0, 3.0, 3.5), (0 until song[2].toInt()).map { song[3 + it * 13 + 4] })
+        assertEquals(listOf(1.0, 2.0, 1.0, 2.0, 1.0), (0 until song[2].toInt()).map { song[3 + it * 13 + 6] })
     }
 
     @Test fun `hits go to the grid`() {

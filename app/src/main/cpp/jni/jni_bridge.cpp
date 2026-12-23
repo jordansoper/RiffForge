@@ -85,11 +85,13 @@ jboolean noteOff(JNIEnv*, jobject, jint track, jint note) {
     return engine().post({Event::Type::NoteOff, static_cast<uint8_t>(track), static_cast<uint8_t>(note)});
 }
 jboolean allNotesOff(JNIEnv*, jobject) { return engine().post({Event::Type::AllNotesOff}); }
-jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean record) {
+jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean record, jdouble recordFrom, jdouble recordTo) {
     Event e{Event::Type::Play};
     e.position = std::max(0.0, position);
     e.countIn = std::max(0.0, countIn);
     e.record = record;
+    e.recordFrom = recordFrom;
+    e.recordTo = recordTo;
     return engine().post(e);
 }
 jboolean stopTransport(JNIEnv*, jobject) { return engine().post({Event::Type::Stop}); }
@@ -276,9 +278,21 @@ jstring finishRecording(JNIEnv* env, jobject) { return attempt(env, [&] { engine
 
 jlong createOffline(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new (std::nothrow) riff::Offline); }
 void destroyOffline(JNIEnv*, jobject, jlong h) { delete offline(h); }
-jstring renderOffline(JNIEnv* env, jobject, jlong h, jstring path, jdouble start, jdouble seconds, jboolean tail, jint bits) {
+jstring renderOffline(JNIEnv* env, jobject, jlong h, jstring path, jdouble start, jdouble seconds, jboolean tail, jint bits, jintArray channels, jobjectArray files, jfloatArray peaks) {
     return attempt(env, [&] {
-        offline(h)->render(text(env, path), start, seconds, tail, bits == 16 ? riff::WavWriter::Pcm16 : riff::WavWriter::Pcm24);
+        const auto format = bits == 16 ? riff::WavWriter::Pcm16 : bits == 32 ? riff::WavWriter::Float32 : riff::WavWriter::Pcm24;
+        std::vector<riff::Offline::Stem> stems(static_cast<size_t>(env->GetArrayLength(channels)));
+        for (size_t i = 0; i < stems.size(); ++i) {
+            const auto at = static_cast<jsize>(i);
+            jint c = 0;
+            env->GetIntArrayRegion(channels, at, 1, &c);
+            if (c < 0 || c >= riff::kChannels) throw std::runtime_error("There is no such channel.");
+            const auto name = static_cast<jstring>(env->GetObjectArrayElement(files, at));
+            stems[i] = {c, text(env, name)};
+            env->DeleteLocalRef(name);
+        }
+        offline(h)->render(text(env, path), start, seconds, tail, format, &stems);
+        for (size_t i = 0; i < stems.size(); ++i) env->SetFloatArrayRegion(peaks, static_cast<jsize>(i), 1, &stems[i].peak);
     });
 }
 jfloat offlineProgress(JNIEnv*, jobject, jlong h) { return offline(h)->progress; }
@@ -315,7 +329,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"),
-    METHOD(play, "(DDZ)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
+    METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),
     METHOD(setLoop, "(ZDD)V"), METHOD(setMasterGain, "(JF)V"), METHOD(setInstrument, "(JII)V"),
@@ -329,7 +343,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(transients, "(Ljava/lang/String;)[D"), METHOD(pitches, "(Ljava/lang/String;)[F"),
     METHOD(setMonitor, "(I)V"),
     METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
-    METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI)Ljava/lang/String;"),
+    METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI[I[Ljava/lang/String;[F)Ljava/lang/String;"),
     METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
     METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"), METHOD(readClock, "([D)Z"),
 };

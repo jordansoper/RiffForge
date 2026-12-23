@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <filesystem>
+#include <vector>
 
 #include "EngineCore.h"
 
@@ -13,9 +14,13 @@ struct Offline {
     std::atomic<float> progress{0.f};
     std::atomic<bool> cancelled{false};
 
+    // One channel by itself, after its plug-ins and fader.
+    struct Stem { int channel; std::filesystem::path file; float peak = 0.f; };
+
     // Renders `seconds` of the song from `start` (quarter notes) as a stereo file. With `tail`, goes on until
-    // the last notes and echoes have died away. Slow. Throws std::exception; also when cancelled.
-    void render(const std::filesystem::path& file, double start, double seconds, bool tail, WavWriter::Format format);
+    // the last notes and echoes have died away. Given `stems`, writes those as well, all in step and equally long,
+    // and fills in their peaks. An empty `file` leaves out the mix. Slow. Throws std::exception; also when cancelled.
+    void render(const std::filesystem::path& file, double start, double seconds, bool tail, WavWriter::Format format, std::vector<Stem>* stems = nullptr);
 };
 
 }  // namespace riff

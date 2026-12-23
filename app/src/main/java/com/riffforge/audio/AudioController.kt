@@ -1,6 +1,7 @@
 package com.riffforge.audio
 
 import com.riffforge.model.Articulation
+import com.riffforge.model.silenced
 import com.riffforge.model.EffectType
 import com.riffforge.model.Instrument
 import com.riffforge.model.MasterSlot
@@ -93,7 +94,7 @@ object AudioController {
         external(slot)?.let { midi?.noteOff(it, pitch); return }
         NativeEngine.noteOff(slot, pitch)
     }
-    fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false); midi?.follow() }
+    fun play(from: Double, countIn: Double = 0.0) { NativeEngine.play(from, countIn, false, from, Double.MAX_VALUE); midi?.follow() }
     fun stopTransport() { NativeEngine.stopTransport() }
     fun seek(to: Double) { NativeEngine.seek(to) }
     fun setMetronome(on: Boolean) = NativeEngine.setMetronome(on)
@@ -126,8 +127,9 @@ object AudioController {
         if (files != wantedFiles) { wantedFiles = files; loadAudio() }
     }
 
-    @Volatile private var hushed: Int? = null
-    private fun played(p: Project) = (performance?.invoke(p) ?: p).let { q -> if (hushed == null) q else q.copy(tracks = q.tracks.map { if (it.slot == hushed) it.copy(regions = emptyList()) else it }) }
+    /** An engine channel, and between which beats. */
+    @Volatile private var hushed: Triple<Int, Double, Double>? = null
+    private fun played(p: Project) = (performance?.invoke(p) ?: p).let { q -> hushed?.let { (slot, from, to) -> q.silenced(slot, from, to) } ?: q }
 
     /** Writes cells that were launched into the song on its way to the engine. */
     @Volatile private var performance: ((Project) -> Project)? = null
@@ -147,10 +149,11 @@ object AudioController {
         if (now != loop) { loop = now; NativeEngine.setLoop(now.first, now.second, now.third) }
     }
 
-    /** Leaves out the regions of one channel, which can still be played live: it is being recorded over. */
-    fun hush(slot: Int?) {
-        if (slot == hushed) return
-        hushed = slot
+    /** Leaves out what one channel has between two beats. It can still be played live: it is being recorded over. */
+    fun hush(slot: Int?, from: Double = Double.NEGATIVE_INFINITY, to: Double = Double.POSITIVE_INFINITY) {
+        val new = slot?.let { Triple(it, from, to) }
+        if (new == hushed) return
+        hushed = new
         send()
         sent?.let { midi?.update(played(it)) }
     }
@@ -278,17 +281,17 @@ object AudioController {
         NativeEngine.setInput(on)
     }
 
-    /** Returns an error message, or null once the take is running. */
-    suspend fun startRecording(file: File, from: Double, countIn: Double): String? = withContext(streamDispatcher) {
+    /** Plays from [from], and writes the input to a file from [begin] until [end] or until playback stops. Returns an error message, or null once it is running. */
+    suspend fun startRecording(file: File, from: Double, countIn: Double, begin: Double = from, end: Double = Double.MAX_VALUE): String? = withContext(streamDispatcher) {
         if (!NativeEngine.setInput(true)) return@withContext "No audio input is available."
-        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true); midi?.follow() }
+        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true, begin, end); midi?.follow() }
     }
 
     suspend fun finishRecording(): String? = withContext(streamDispatcher) { NativeEngine.stopTransport(); NativeEngine.finishRecording() }
 
     // --- Export ------------------------------------------------------------------------------
 
-    /** Renders a project to a WAV file with an engine of its own, faster than real time on most devices. */
+    /** Renders a project to WAV files with an engine of its own, faster than real time on most devices. */
     class Export {
         private var handle = 0L
         private var cancelled = false
@@ -296,8 +299,11 @@ object AudioController {
         val progress: Float @Synchronized get() = if (handle == 0L) 0f else NativeEngine.offlineProgress(handle)
         @Synchronized fun cancel() { cancelled = true; if (handle != 0L) NativeEngine.cancelOffline(handle) }
 
-        /** [from] and [to] are beats. Slow. Returns an error message or null. */
-        fun run(song: Project, file: File, from: Double, to: Double, tail: Boolean, bits: Int): String? {
+        /**
+         * [from] and [to] are beats. Writes the mix to [file], and the engine channels [slots] by themselves to [stems], whose
+         * peaks go to [peaks]. Slow. Returns an error message or null.
+         */
+        fun run(song: Project, file: File?, from: Double, to: Double, tail: Boolean, bits: Int, slots: List<Int> = emptyList(), stems: List<File> = emptyList(), peaks: FloatArray = FloatArray(slots.size)): String? {
             val project = song.mixed().let { p -> p.copy(tracks = p.tracks.map { it.copy(cells = emptyList()) }) }
             val h = NativeEngine.createOffline()
             if (h == 0L) return "There is not enough memory."
@@ -323,7 +329,10 @@ object AudioController {
                     if (error != null) return "${plan.file}: $error"
                 }
                 link.sendArrangement(project, audioDir) { p, plan -> plan.name to into(project, p) }
-                return NativeEngine.renderOffline(h, file.path, from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits)
+                return NativeEngine.renderOffline(
+                    h, file?.path.orEmpty(), from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits,
+                    slots.toIntArray(), Array(stems.size) { stems[it].path }, peaks,
+                )
             } finally {
                 synchronized(this) { handle = 0L }
                 pinned = emptySet()

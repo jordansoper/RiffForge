@@ -60,7 +60,8 @@ struct Event {
     float velocity = 0.f;
     double position = 0.0;  // Play, Seek: quarter notes from the start
     double countIn = 0.0;   // Play: quarter notes of click before `position`
-    bool record = false;    // Play: capture audio input from `position` until Stop
+    bool record = false;    // Play: capture audio input until Stop
+    double recordFrom = -1.0, recordTo = 1e18;  // or from and to these beats; before 0 is from `position`
     Technique technique{};
 };
 

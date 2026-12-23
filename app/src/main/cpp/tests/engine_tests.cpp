@@ -867,10 +867,99 @@ static void wavFilesRoundTrip() {
     std::filesystem::remove(path); CHECK(refused());
 }
 
+static void clipsFade() {
+    // 120 bpm. A second of fade in, a second of fade out, on a two-second clip.
+    const auto play = [](Clip c, double from = 0, int frames = 48000 * 3) {
+        auto e = audioEngine();
+        Arrangement a; a.clips = {std::move(c)}; e->setArrangement(std::move(a));
+        Event go{Event::Type::Play}; go.position = from; e->post(go);
+        return run(*e, frames);
+    };
+    const auto tone = sine(1000, 10);
+    const double full = level(play({0, 4, 1, 0, 0, 1.f, tone}), 0.9, 1.1);
+    const auto line = play({0, 4, 1, 0, 1.0, 1.f, tone, {0, 1, 1.f}, {1, 1, 1.f}});
+    CHECK(std::fabs(level(line, 0.24, 0.26) / full - 0.25) < 0.02 && std::fabs(level(line, 0.74, 0.76) / full - 0.75) < 0.02);
+    CHECK(std::fabs(level(line, 1.24, 1.26) / full - 0.75) < 0.02 && std::fabs(level(line, 1.74, 1.76) / full - 0.25) < 0.02);
+    CHECK(level(line, 2.0, 2.5) < 1e-3);
+    // Joined part-way, a fade is where it would have been.
+    CHECK(std::fabs(level(play({0, 4, 1, 0, 1.0, 1.f, tone, {0, 1, 1.f}, {1, 1, 1.f}}, 1.0), 0.24, 0.26) / full - 0.75) < 0.02);
+    // The first sound on a track is as loud as the rest: its level is already set.
+    CHECK(level(play({0, 4, 1, 0, 0, 1.f, tone}), 0.0, 0.002) / full > 0.95);
+    // One part of a longer fade.
+    CHECK(std::fabs(level(play({0, 4, 1, 0, 0, 1.f, tone, {-1, 2, 1.f}, {}}), 0.0, 0.02) / full - 0.5) < 0.05);
+
+    // Two different sounds crossfaded with even power stay equally loud; the same sound with straight lines does too.
+    const auto cross = [&](std::shared_ptr<const Sample> b, float power) {
+        auto e = audioEngine();
+        Arrangement a; a.clips = {{0, 4, 1, 0, 0, 1.f, tone, {}, {1, 1, power}}, {2, 6, 2, 0, 1.0, 1.f, std::move(b), {0, 1, power}, {}}};
+        e->setArrangement(std::move(a)); e->post({Event::Type::Play});
+        const auto out = run(*e, 48000 * 3);
+        double low = 9, high = 0;
+        for (double t = 0.5; t < 2.5; t += 0.05) { const double l = level(out, t, t + 0.05) / full; low = std::min(low, l); high = std::max(high, l); }
+        CHECK(low > 0.93 && high < 1.07);
+    };
+    cross(sine(1730, 10), 0.5f);
+    cross(tone, 1.f);
+}
+static void punchRecordsOnlyItsRange() {
+    auto e = audioEngine();
+    int64_t clock = 0;
+    const auto play = [&](int frames) {
+        std::vector<float> in(96), out(192);
+        for (int i = 0; i < frames; i += 96) {
+            for (auto& x : in) x = float(clock++) / 1e6f;
+            gForbidAlloc = true; e->render(out.data(), 96, 2, in.data()); gForbidAlloc = false;
+        }
+    };
+    const auto path = std::filesystem::temp_directory_path() / (std::to_string(getpid()) + "riff-punch.wav");
+    Recorder r(*e);
+    r.start(path, 48000);
+    Event go{Event::Type::Play}; go.record = true; go.recordFrom = 1; go.recordTo = 3;  // 0.5 s to 1.5 s
+    e->post(go);
+    const int64_t begun = clock;
+    play(96 * 750);
+    CHECK(e->recording());
+    play(96 * 500);
+    CHECK(!e->recording() && e->playing());  // the song goes on
+    const int64_t frames = r.finish();
+    CHECK(frames >= 48000 && frames < 48000 + 256);
+    const auto s = Sample::load(path);
+    CHECK(s->left[0] == float(begun + 24000) / 1e6f && s->left[47999] == float(begun + 71999) / 1e6f);
+    std::filesystem::remove(path);
+}
+static void stemsAddUpToTheMix() {
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto file = [&](const char* n) { return dir / (std::to_string(getpid()) + "riff-stem-" + n + ".wav"); };
+    auto o = std::make_unique<Offline>();
+    auto& e = o->core;
+    for (int t = 0; t < 3; ++t) { e.setInstrument(t, int(Instrument::Audio)); e.setTrackMix(t, t == 2 ? 0.5f : 0.8f, t * 0.3f, false, false); }
+    e.setMasterGain(1.f);
+    e.setTrackMix(kFirstBus, 0.6f, 0, false, false);
+    std::array<float, kBuses> send{}; send[0] = 0.5f;
+    e.setRouting(0, -1, send);  // straight out, and a little into the bus
+    e.setRouting(1, 0, {});     // only into the bus
+    e.setTrackMix(2, 0.5f, 0, true, false);  // muted
+    Arrangement a;
+    a.clips = {{0, 4, 1, 0, 0, 1.f, sine(400, 3, 0.05f)}, {1, 4, 2, 1, 0, 1.f, sine(900, 3, 0.05f)}, {0, 4, 3, 2, 0, 1.f, sine(1500, 3, 0.05f)}};
+    e.setArrangement(std::move(a));
+    std::vector<Offline::Stem> stems = {{0, file("0")}, {1, file("1")}, {2, file("2")}, {kFirstBus, file("bus")}};
+    o->render(file("mix"), 0, 2, false, WavWriter::Float32, &stems);
+    const auto mix = Sample::load(file("mix"));
+    std::vector<std::shared_ptr<const Sample>> got;
+    for (const auto& s : stems) got.push_back(Sample::load(s.file));
+    CHECK(stems[0].peak > 0.03f && stems[1].peak > 0.02f && stems[2].peak < 1e-4f && stems[3].peak > 0.02f);
+    float worst = 0;
+    CHECK(mix->frames() == 96000);
+    for (const auto& g : got) CHECK(g->frames() == 96000);
+    for (size_t i = 0; i < 96000; ++i) worst = std::max(worst, std::fabs(mix->left[i] - got[0]->left[i] - got[3]->left[i]));
+    CHECK(worst < 2e-3f);
+    for (const auto& s : stems) std::filesystem::remove(s.file);
+    std::filesystem::remove(file("mix"));
+}
 static void songsDecodeAndRefuseNonsense() {
     const auto s = sine(100, 0.1);
     const auto find = [&](int f) { return f == 0 ? s : nullptr; };
-    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 4, 12, 2, 0, 1, 9, 1, 3, 36, 0, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
+    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
     Arrangement a;
     CHECK(a.decodeSong(ok.data(), ok.size(), find));
     a.tidy();
@@ -1043,7 +1132,7 @@ int main() {
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     samplesPlayFromNotes(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

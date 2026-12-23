@@ -27,7 +27,22 @@ class SilentEngine {
     @Implementation fun transients(path: String) = hits
     @Implementation fun pitches(path: String) = pitch
     @Implementation fun renderFlex(path: String, name: String, plan: DoubleArray): String? { flexed += name; return null }
+    @Implementation fun setInput(on: Boolean) = true
+    @Implementation fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean { played = listOf(position, countIn, recordFrom, recordTo); return true }
+    @Implementation fun startRecording(path: String): String? { File(path).writeBytes(ByteArray(44 + 4 * 48000 * recorded)); return null }
+    @Implementation fun createOffline() = 1L
+    /** Only channel 0 makes a sound. */
+    @Implementation fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int, channels: IntArray, files: Array<String>, peaks: FloatArray): String? {
+        rendered = path to channels.toList()
+        files.forEachIndexed { i, f -> File(f).writeText("$bits"); peaks[i] = if (channels[i] == 0) 1.5f else 0f }
+        return null
+    }
     companion object {
+        /** The file for the mix and the channels of the last export. */
+        @Volatile var rendered: Pair<String, List<Int>>? = null
+        /** What the last start of playback asked for, and how many seconds a recording lasts. */
+        @Volatile var played = emptyList<Double>()
+        @Volatile var recorded = 0
         /** What there is to hear in every audio file. */
         @Volatile var wave: FloatArray? = null
         @Volatile var hits: DoubleArray? = null

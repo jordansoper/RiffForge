@@ -92,6 +92,8 @@ data class Region(
     val session: Session? = null, val pattern: StepPattern? = null,
     /** Several performances of this passage, and which of them is heard when; see Takes.kt. */
     val takes: List<Take> = emptyList(), val comp: List<CompPart> = emptyList(),
+    /** For audio; see [heardFades]. */
+    val fadeIn: Fade? = null, val fadeOut: Fade? = null,
 ) {
     val end get() = start + length
 }
@@ -163,6 +165,10 @@ data class Project(
     val loopOn: Boolean = false,
     val loopStart: Double = 0.0,
     val loopEnd: Double = 16.0,
+    /** Whether recording keeps only what is played from [punchStart] to [punchEnd]. */
+    val punchOn: Boolean = false,
+    val punchStart: Double = 4.0,
+    val punchEnd: Double = 8.0,
     val masterGain: Float = 0.9f,
     val tracks: List<Track> = emptyList(),
     val nextId: Long = 1,
