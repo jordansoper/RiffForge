@@ -97,7 +97,9 @@ fun Project.enterPowerChord(
 /** Switches tuning. Keeping frets transposes the part; otherwise the pitches stay and are refingered. */
 fun Project.retune(trackId: Long, tuning: Tuning, keepFrets: Boolean): Project = updateTrack(trackId) { t ->
     val old = t.strings
-    t.copy(tuning = tuning.name, regions = t.regions.map { r ->
+    val preset = tuning in t.tunings
+    t.copy(tuning = if (preset) tuning.name else null, customTuning = tuning.takeIf { !preset }, regions = t.regions.map { r ->
+        if (r.generated) return@map r  // whoever plays it will play it in the new tuning
         val at = if (keepFrets) fingering(r.notes, old) else emptyMap()
         r.copy(notes = r.notes.map { n ->
             // Count from the thinnest string, so extra low strings are added underneath.

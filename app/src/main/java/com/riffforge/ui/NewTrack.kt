@@ -43,13 +43,17 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var midi by remember { mutableStateOf(Instrument.Guitar) }
     var source by remember { mutableStateOf(Source.Line) }
     var chain by remember { mutableStateOf(emptyList<EffectSlot>()) }
-    var tuning by remember { mutableStateOf(StandardTuning) }
+    val standard = { i: Instrument -> (if (i == Instrument.Bass) BassTunings else GuitarTunings).first { it.name == StandardTuning } }
+    var tuning by remember { mutableStateOf(standard(Instrument.Guitar)) }
+    var kind by remember { mutableStateOf(RegionKind.Midi) }
+    var progression by remember { mutableStateOf(Progressions[0]) }
+    var key by remember { mutableIntStateOf(0) }
     var output by remember { mutableStateOf<Int?>(null) }
     var count by remember { mutableIntStateOf(1) }
     val room = MaxTracks - vm.project.tracks.size
     val instrument = if (audio) Instrument.Audio else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
-    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = StandardTuning }
+    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = standard(midi); if (midi.player == null && kind == RegionKind.Player) kind = RegionKind.Midi }
     AlertDialog(
         onClose, title = { Text("New track") },
         text = {
@@ -63,9 +67,15 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 } else Families.forEach { (family, members) ->
                     Section(family) { members.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
                 }
-                if (instrument.isStringed) Section("Tuning") {
-                    Choice("Tuning", tuning, (if (instrument == Instrument.Bass) BassTunings else GuitarTunings).map { it.name to it.name }) { tuning = it }
+
+                if (instrument.isStringed) Section("Tuning") { TuningChoice(vm, instrument == Instrument.Bass, tuning) { tuning = it } }
+                val chords = !audio && kind == RegionKind.Player && instrument != Instrument.Drums && vm.project.chords.isEmpty()
+                if (!audio) Section("Start with") {
+                    RegionKind.entries.filter { it != RegionKind.Player || instrument.player != null }.forEach { k ->
+                        TextToggle(if (k == RegionKind.Player) instrument.player!!.label else if (k == RegionKind.Midi) "Empty MIDI track" else "Step pattern", "Start with ${k.label}", kind == k, { kind = k }, height = 40.dp, padding = 12.dp)
+                    }
                 }
+                if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
                 HorizontalDivider(color = Studio.Line)
                 Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
                     EffectType.entries.forEach { t ->
@@ -87,7 +97,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument != Instrument.Drums && vm.project.chords.isEmpty() }) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
@@ -112,13 +122,4 @@ private fun TypeCard(@DrawableRes icon: Int, title: String, about: String, on: B
 private fun Section(title: String, content: @Composable FlowRowScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Text(title, style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
-}
-
-@Composable
-private fun <T> Choice(description: String, shown: String, options: List<Pair<String, T>>, onChoose: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextToggle("$shown ▾", description, false, { open = true }, height = 36.dp, padding = 10.dp)
-        DropdownMenu(open, { open = false }) { options.forEach { (name, value) -> DropdownMenuItem({ Text(name) }, { open = false; onChoose(value) }) } }
-    }
 }

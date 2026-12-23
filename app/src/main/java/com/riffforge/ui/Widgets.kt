@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -173,4 +175,14 @@ fun DrawScope.label(m: TextMeasurer, text: String, at: Offset, maxWidth: Float, 
 @Composable
 fun EmptyHint(text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
     Text(text, color = Studio.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+}
+
+/** A button showing the current choice, which opens the others. */
+@Composable
+fun <T> Choice(description: String, shown: String, options: List<Pair<String, T>>, onChoose: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextToggle("$shown ▾", description, false, { open = true }, height = 36.dp, padding = 10.dp)
+        DropdownMenu(open, { open = false }) { options.forEach { (name, value) -> DropdownMenuItem({ Text(name) }, { open = false; onChoose(value) }) } }
+    }
 }

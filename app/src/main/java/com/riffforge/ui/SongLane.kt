@@ -120,6 +120,7 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
     item("Join with next region", vm.project.joinable(r.id) != null, vm::joinRegion)
     item("Duplicate region", true, vm::duplicateRegion)
     item("Delete region", true, vm::deleteRegion)
+    if (r.generated) { HorizontalDivider(); ConvertItems(vm, r, close) }
     r.clip?.let { clip ->
         HorizontalDivider()
         Column(Modifier.padding(horizontal = 12.dp).width(200.dp)) {

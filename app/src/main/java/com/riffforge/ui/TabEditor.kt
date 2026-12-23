@@ -293,19 +293,9 @@ private fun FretPad(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxWidth
 
 @Composable
 fun TuningMenu(vm: DawViewModel, track: Track) {
-    var open by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<Tuning?>(null) }
-    val current = track.tunings.find { it.name == track.tuning } ?: track.tunings.first()
-    Box {
-        TextToggle(current.name, "Tuning: ${current.name}", false, { open = true }, height = 36.dp)
-        DropdownMenu(open, { open = false }) {
-            track.tunings.forEach { t ->
-                DropdownMenuItem({ Text("${t.name}  (${t.strings.joinToString(" ") { noteName(it) }})") }, {
-                    open = false
-                    if (t != current) { if (track.regions.all { it.notes.isEmpty() }) vm.edit { it.retune(track.id, t, false) } else chosen = t }
-                })
-            }
-        }
+    TuningChoice(vm, track.instrument == Instrument.Bass, track.currentTuning) { t ->
+        if (t.strings == track.strings || track.regions.all { it.notes.isEmpty() || it.generated }) vm.edit { it.retune(track.id, t, false) } else chosen = t
     }
     chosen?.let { t ->
         AlertDialog(

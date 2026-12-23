@@ -29,6 +29,7 @@ fun ProjectMenu(vm: DawViewModel) {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Projects") }, { open = false; projects = true })
+            DropdownMenuItem({ Text(if (vm.showChords) "Hide chord track" else "Show chord track") }, { open = false; vm.showChords = !vm.showChords })
             DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
             DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
             DropdownMenuItem({ Text("Open-source licences") }, { open = false; licences = true })

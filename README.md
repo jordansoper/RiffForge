@@ -2,7 +2,7 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 3.** Multiple projects, regions, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 4.** Multiple projects, regions, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -59,6 +59,20 @@ app/src/main/
 ## New tracks
 
 New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+
+## Session players and patterns
+
+A region can hold a `Session` (what a player is asked for) or a `StepPattern` instead of hand-written notes. `Project.refreshed` turns either into ordinary notes after each edit, so the engine, tab, MIDI export and audio export treat them like any others.
+
+- The drummer, bass player and keyboard player share eight styles. The same settings always give the same notes; "New take" gives others. Bass and keys follow the chord track, and any player can follow another track's rhythm.
+- Patterns have up to 128 steps with velocity, length, repeat and chance, and repeat to fill their region.
+- Editing the notes by hand, in tab or by recording over them, makes the region a plain MIDI region.
+
+The rhythms are in `model/Session.kt`, written as text.
+
+## Tunings
+
+Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. Tunings you make are offered in every project, and each track keeps its own copy.
 
 ## Instruments
 

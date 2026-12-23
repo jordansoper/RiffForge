@@ -54,6 +54,10 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     val track = vm.track
     if (track == null) { EmptyHint("Add a track to start writing."); return }
     if (!track.instrument.hasNotes) { NoNotes(vm, track, modifier); return }
+    vm.region?.let { r ->
+        r.session?.let { SessionEditor(vm, track, r, it, modifier); return }
+        r.pattern?.let { StepEditor(vm, track, r, it, modifier); return }
+    }
     val density = LocalDensity.current
     val view = rememberEditorView(vm)
     val pitches = remember { PitchViewport(with(density) { 20.dp.toPx() }) }

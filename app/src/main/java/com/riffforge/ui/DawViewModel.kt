@@ -21,6 +21,8 @@ import com.riffforge.storage.CaptureInfo
 import com.riffforge.storage.CaptureLibrary
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.storage.ProjectStore
+import com.riffforge.storage.SavedTuning
+import com.riffforge.storage.TuningLibrary
 import com.riffforge.storage.displayName
 import com.riffforge.storage.readUpTo
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +37,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Pane(val label: String) { Roll("Piano Roll"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
+enum class Pane(val label: String) { Roll("Editor"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
 /** [string] counts from the lowest; [beat] is song time. */
 data class TabCursor(val string: Int, val beat: Double)
 enum class Tool { Draw, Select, Erase }
@@ -106,6 +108,8 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     var monitored by mutableStateOf<Long?>(null); private set
     /** Shows each track's automation over its lane, and the mixer channels too. */
     var automating by mutableStateOf(false)
+    /** Shows the chord track. */
+    var showChords by mutableStateOf(project.chords.isNotEmpty())
     val automationTargets = mutableStateMapOf<Long, Pair<EffectType?, Int>>()
     val lanes get() = if (automating) project.channels else project.tracks
     var stats by mutableStateOf<StreamStats?>(null); private set
@@ -158,8 +162,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** Applies an undoable change. Rapid edits sharing a [key], like a fader drag, undo as one step. */
     fun edit(key: String? = null, f: (Project) -> Project) {
         val old = project
-        val new = f(old)
-        if (new == old) return
+        val edited = f(old)
+        if (edited == old) return
+        val new = edited.refreshed(old)
+        if (old.regionOf(regionId)?.generated == true && new.regionOf(regionId)?.generated == false) message = "This is now a MIDI region. Undo brings the ${if (region?.session != null) "session player" else "pattern"} back."
         val now = System.currentTimeMillis()
         if (key == null || key != lastKey || now - lastEditAt > 1500) {
             undo.addLast(old)
@@ -207,6 +213,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = false; canRedo = false
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear()
+        showChords = p.chords.isNotEmpty()
         monitor(null)
         project = p
         trackId = p.tracks.firstOrNull()?.id
@@ -293,12 +300,35 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Tracks and regions ----------------------------------------------------------------
 
-    fun addTracks(count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: String, output: Int?) {
+    /** [chords] writes a chord track along the first region, for players that need one. */
+    fun addTracks(
+        count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: Tuning, output: Int?,
+        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null,
+    ) {
         val before = project.tracks.size
-        edit { p -> (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning, output) } }
-        project.tracks.getOrNull(before)?.let { selectTrack(it.id) }
-        if (effects.isNotEmpty()) pane = Pane.Plugins
+        edit { p ->
+            val with = (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning.name, output) }.let { q -> if (chords == null) q else q.writeProgression(chords.first, chords.second, 0, 8) }
+            with.tracks.drop(before).fold(with) { q, t ->
+                val set = q.updateTrack(t.id) { it.copy(regionKind = kind, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }) }
+                if (kind == RegionKind.Midi) set else set.addRegion(t.id, 0, kind)
+            }
+        }
+        if (chords != null) showChords = true
+        project.tracks.getOrNull(before)?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
+        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty()) pane = Pane.Plugins
     }
+
+    // --- Tunings -------------------------------------------------------------------------------
+
+    private val tuningLibrary = TuningLibrary(File(app.filesDir, "tunings.json"))
+    /** Made by the player, for any project. */
+    var tunings by mutableStateOf(tuningLibrary.load()); private set
+    fun saveTuning(bass: Boolean, t: Tuning) = keepTunings(tunings.filterNot { it.bass == bass && it.tuning.name.equals(t.name, true) } + SavedTuning(bass, t))
+    fun forgetTuning(bass: Boolean, t: Tuning) = keepTunings(tunings - SavedTuning(bass, t))
+    private fun keepTunings(all: List<SavedTuning>) { tunings = all; if (!tuningLibrary.save(all)) message = "Your tunings could not be saved." }
+
+    /** Sounds one note, on the selected track unless told otherwise. */
+    fun preview(pitch: Int, on: Track? = track) { on?.takeIf { it.instrument.hasNotes }?.let { audition(it, listOf(Note(0, 0.0, 1.0, pitch))) } }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
     fun deleteTrack(id: Long) = edit { it.deleteTrack(id) }
@@ -360,10 +390,9 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     fun setTrack(key: String? = null, id: Long, f: (Track) -> Track) = edit(key?.let { "$it$id" }) { it.updateTrack(id, f) }
 
     fun newRegionAt(trackId: Long, beat: Double) {
-        if (project.track(trackId)?.instrument?.hasNotes != true) return
-        val bars = project.bars
+        val t = project.track(trackId)?.takeIf { it.instrument.hasNotes } ?: return
         val id = project.nextId
-        edit { it.addRegion(trackId, bars.down(beat), bars.barStart(bars.bar(beat) + 4) - bars.down(beat)) }
+        edit { it.addRegion(trackId, it.bars.bar(beat), t.regionKind) }
         selectRegion(id)
     }
 

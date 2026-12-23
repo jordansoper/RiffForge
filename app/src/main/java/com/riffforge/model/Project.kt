@@ -60,9 +60,12 @@ data class Note(
 @Serializable
 data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f)
 
-/** Holds notes, or on an audio track a [clip]. */
+/** Holds notes, or on an audio track a [clip]. A [session] or [pattern] is what the notes are made from; see [refreshed]. */
 @Serializable
-data class Region(val id: Long, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null) {
+data class Region(
+    val id: Long, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null,
+    val session: Session? = null, val pattern: StepPattern? = null,
+) {
     val end get() = start + length
 }
 
@@ -103,9 +106,14 @@ data class Track(
     val automation: List<Automation> = emptyList(),
     /** Files in the audio library. A sampler plays the nearest key, re-pitched; drums swap a piece for one. */
     val samples: Map<Int, String> = emptyMap(),
+    /** The player's own, used instead of [tuning]. */
+    val customTuning: Tuning? = null,
+    /** What new regions are. */
+    val regionKind: RegionKind = RegionKind.Midi,
 ) {
     val tunings get() = if (instrument == Instrument.Bass) BassTunings else GuitarTunings
-    val strings get() = (tunings.find { it.name == tuning } ?: tunings.first()).strings
+    val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()
+    val strings get() = currentTuning.strings
 }
 
 const val MaxTracks = 16
@@ -128,6 +136,7 @@ data class Project(
     val tempoChanges: List<TempoChange> = emptyList(),
     val meterChanges: List<MeterChange> = emptyList(),
     val markers: List<Marker> = emptyList(),
+    val chords: List<ChordChange> = emptyList(),
     val buses: List<Track> = emptyList(),
     /** Its effects and automation. Its level is [masterGain]. */
     val master: Track = Track(MasterId, MasterSlot, "Stereo Out", Instrument.Master, gain = 1f),
@@ -139,10 +148,10 @@ data class Project(
     val end get() = tracks.maxOfOrNull { t -> t.regions.maxOfOrNull { it.end } ?: 0.0 } ?: 0.0
 }
 
-private val NoteNames = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+internal val PitchNames = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 /** Middle C (60) is C4. */
-fun noteName(note: Int) = NoteNames[note % 12] + (note / 12 - 1)
+fun noteName(note: Int) = PitchNames[note % 12] + (note / 12 - 1)
 fun isBlackKey(note: Int) = note % 12 in setOf(1, 3, 6, 8, 10)
 
 /** General MIDI names for the pieces the built-in kit plays. */
@@ -153,6 +162,7 @@ val DrumNames = mapOf(
 )
 
 /** Open-string pitches, lowest string first. */
+@Serializable
 data class Tuning(val name: String, val strings: List<Int>)
 
 /** What new guitar and bass tracks get. The first of each list is only what a track saved without a tuning means. */
@@ -166,6 +176,11 @@ val GuitarTunings = listOf(
     Tuning("Drop A", listOf(33, 40, 45, 50, 54, 59)),
     Tuning("7-string Drop A", listOf(33, 40, 45, 50, 55, 59, 64)),
     Tuning("8-string Drop E", listOf(28, 35, 40, 45, 50, 55, 59, 64)),
+    Tuning("E flat", listOf(39, 44, 49, 54, 58, 63)),
+    Tuning("D standard", listOf(38, 43, 48, 53, 57, 62)),
+    Tuning("DADGAD", listOf(38, 45, 50, 55, 57, 62)),
+    Tuning("Open G", listOf(38, 43, 50, 55, 59, 62)),
+    Tuning("Open D", listOf(38, 45, 50, 54, 57, 62)),
 )
 val BassTunings = listOf(
     Tuning("Drop C", listOf(24, 31, 36, 41)),

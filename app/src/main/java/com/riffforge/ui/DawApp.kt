@@ -92,7 +92,7 @@ private fun SinglePane(vm: DawViewModel) {
         Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextToggle("Tracks", "Tracks", tracks, { tracks = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             Pane.entries.forEach { p ->
-                TextToggle(if (p == Pane.Roll) "Roll" else p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; tracks = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+                TextToggle(p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; tracks = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             }
         }
     }

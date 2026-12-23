@@ -1,0 +1,49 @@
+package com.riffforge.model
+
+import kotlinx.serialization.Serializable
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+/** [gate] is how long it sounds, in steps; over 1 it holds into the next ones. [chance] is decided anew on each pass. */
+@Serializable data class Step(val velocity: Float = 0.8f, val gate: Float = 0.9f, val repeats: Int = 1, val chance: Float = 1f)
+/** [steps] holds only those that play, by position. */
+@Serializable data class StepRow(val pitch: Int, val steps: Map<Int, Step> = emptyMap(), val muted: Boolean = false)
+
+/** A step sequencer's grid, repeated to fill its region. [rate] is a step's length in beats; [swing] is as in [swing]. */
+@Serializable data class StepPattern(val length: Int = 16, val rate: Double = 0.25, val swing: Double = 0.5, val rows: List<StepRow> = emptyList())
+
+const val MaxSteps = 128
+const val MaxGate = 16f
+
+/** Rows to start from: the kit, the sampler's own keys, or an octave of C major. Highest first, as on the page. */
+fun Track.newPattern(): StepPattern = StepPattern(rows = when {
+    instrument == Instrument.Drums -> listOf(49, 51, 46, 42, 50, 43, 38, 36)
+    samples.isNotEmpty() -> samples.keys.sortedDescending().take(16)
+    else -> (if (instrument == Instrument.Bass) 36 else 60).let { base -> listOf(12, 11, 9, 7, 5, 4, 2, 0).map { base + it } }
+}.map { StepRow(it) })
+
+internal fun StepPattern.perform(length: Double): List<Note> = buildList {
+    val passes = ceil(length / (this@perform.length * rate) - 1e-6).toInt()
+    for (pass in 0 until passes) rows.filter { !it.muted }.forEach { row ->
+        row.steps.forEach { (i, s) ->
+            if (i >= this@perform.length || Random(((pass * 131 + row.pitch) * 131 + i).toLong()).nextFloat() >= s.chance) return@forEach
+            val late = if (i % 2 == 1) (swing * 2 - 1) * rate else 0.0
+            val start = (pass * this@perform.length + i) * rate + late
+            val each = (rate - late) / s.repeats
+            for (k in 0 until s.repeats) add(Note(0, start + k * each, max(MinNoteLength, if (s.repeats > 1) each * min(1f, s.gate) else rate * s.gate), row.pitch, s.velocity))
+        }
+    }
+}
+
+/** Reads notes back as sixteenth steps, for editing what a player made. Null if the region is too long. */
+fun Region.toPattern(): StepPattern? {
+    val steps = ceil(length * 4 - 1e-6).toInt()
+    if (steps > MaxSteps) return null
+    val rows = notes.filter { it.start < length }.groupBy { it.pitch }.toSortedMap(reverseOrder()).map { (pitch, notes) ->
+        StepRow(pitch, notes.associate { n -> min(steps - 1, (n.start * 4).roundToInt()) to Step(n.velocity, (n.length * 4).toFloat().coerceIn(0.1f, MaxGate)) })
+    }
+    return StepPattern(steps, rows = rows)
+}

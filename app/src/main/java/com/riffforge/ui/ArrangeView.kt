@@ -59,6 +59,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             Ruler(vm, view, Modifier.weight(1f).fillMaxHeight())
         }
         SongLane(vm, view, headerWidth)
+        if (vm.showChords) ChordLane(vm, view, headerWidth)
         if (vm.lanes.isEmpty()) {
             EmptyHint("Add a track with + to start writing.")
             return@Column
@@ -106,9 +107,15 @@ private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
                         item("Show plug-ins") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
                         item("Delete") { vm.deleteTrack(t.id) }
                         if (t.instrument == Instrument.Drums || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
+                        if (t.instrument.hasNotes) {
+                            HorizontalDivider()
+                            RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k ->
+                                item("${if (k == t.regionKind) "✓ " else ""}New regions: ${k.label}") { vm.setTrack(null, t.id) { it.copy(regionKind = k) } }
+                            }
+                        }
                         if (t.instrument != Instrument.Audio) HorizontalDivider()
                         if (t.instrument != Instrument.Audio) Instrument.entries.filter { it != t.instrument && it.hasNotes }.forEach { i ->
-                            item("Change to ${i.label}") { vm.setTrack(null, t.id) { it.copy(instrument = i, tuning = if (i.isStringed) StandardTuning else null) } }
+                            item("Change to ${i.label}") { vm.setTrack(null, t.id) { it.copy(instrument = i, tuning = if (i.isStringed) StandardTuning else null, customTuning = null) } }
                         }
                     }
                 }
@@ -257,7 +264,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
         vm.project.tracks.forEachIndexed { i, t ->
             t.regions.forEach { r ->
                 val shown = draft?.takeIf { it.id == r.id } ?: r
-                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, r.clip?.let { waves[it.file] }) { at, w -> label(m, t.name, at, w, style, Color.Black) }
+                region(view, shown, t, i * h, h - 1f, r.id == vm.regionId, t.muted, vm.project.tempo, r.clip?.let { waves[it.file] }) { at, w -> label(m, if (r.session != null) "${t.name} · ${r.session.style.label}" else if (r.pattern != null) "${t.name} · Pattern" else t.name, at, w, style, Color.Black) }
             }
         }
     }

@@ -167,6 +167,12 @@ fun Project.splitRegion(id: Long, at: Double): Project {
     val r = t.regions.first { it.id == id }
     val cut = at - r.start
     if (cut < MinNoteLength || cut > r.length - MinNoteLength) return this
+    if (r.generated) {
+        // Two players carry on where one was. A pattern can only be cut where it repeats.
+        val whole = r.pattern?.let { p -> (cut / (p.length * p.rate)).let { kotlin.math.abs(it - round(it)) < Eps } } ?: true
+        if (!whole) return toMidiRegion(id).splitRegion(id, at)
+        return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(r.copy(length = cut), r.copy(id = nextId, start = at, length = r.length - cut)) else listOf(x) }) }.copy(nextId = nextId + 1)
+    }
     val (before, after) = r.notes.filter { it.start < r.length }.partition { it.start < cut - Eps }
     val first = r.copy(length = cut, notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })
     val second = Region(
@@ -189,7 +195,8 @@ fun Project.joinable(id: Long): Region? {
 
 fun Project.joinRegion(id: Long): Project {
     val next = joinable(id) ?: return this
-    return deleteRegion(next.id).updateRegion(id) { r ->
+    regionOf(id)?.takeIf { it.session != null && it.session == next.session && next.start < it.end + Eps }?.let { r -> return deleteRegion(next.id).updateRegion(id) { it.copy(length = next.end - r.start) } }
+    return deleteRegion(next.id).toMidiRegion(id).updateRegion(id) { r ->
         val shift = next.start - r.start
         val kept = r.notes.filter { it.start < r.length }.map { if (it.end > r.length) it.copy(length = max(MinNoteLength, r.length - it.start)) else it }
         r.copy(length = next.end - r.start, notes = kept + next.notes.filter { it.start < next.length }.map { it.copy(start = it.start + shift) })
