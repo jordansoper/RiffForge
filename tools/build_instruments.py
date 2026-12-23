@@ -162,6 +162,10 @@ def scrapes(src):
             for p in sorted((src / 'karoryfer.growlybass/scrape').glob('*_rr[12].wav'))]
 
 
+# A direct bass has little of its lowest octave; an amp and a mix desk put it back.
+WEIGHT = [('high', 28, .7), ('peak', 58, .7, 9), ('peak', 300, .8, -3)]
+
+
 def bass(src):
     out = []
     tops = {'p': 55, 'f': 98, 'ff': 127}
@@ -169,7 +173,7 @@ def bass(src):
         name, layer, take = p.stem.split('_')
         note = midi(name) - 12  # named an octave above how they sound
         if layer not in tops or int(take[2:]) > (2 if layer == 'p' else 3): continue
-        out.append(recording(NOTE, [(note, 0)], tops[layer], (note, layer), [(p, 1)], 5.5, 0.6, tune=True))
+        out.append(recording(NOTE, [(note, 0)], tops[layer], (note, layer), [(p, 1)], 5.5, 0.6, WEIGHT, tune=True))
     for p in sorted((src / 'karoryfer.emilyguitar/noises').glob('muted[1-5]_rr[1-3].wav')):
         out.append(recording(DEAD, [([50, 45, 39, 33, 26][int(p.stem[5]) - 1], 0)], 127, ('dead' + p.stem[5], 0), [(p, 1)], 0.4, 0.1, window=0.08))
     return out + scrapes(src)
@@ -187,7 +191,7 @@ def drums(src):
                 out.append(recording(NOTE, notes, int(top), (notes[0][0], layer), paths, seconds, fade, eq, window))
 
     # Voiced for metal: a clicking kick without boxiness, a snare with body and crack.
-    kick = [('high', 32, .7), ('peak', 62, 1.1, 5), ('peak', 330, .8, -9), ('peak', 4200, .9, 9), ('shelf', 8000, .7, 4)]
+    kick = [('high', 32, .7), ('peak', 58, .9, 9), ('peak', 330, .8, -9), ('peak', 4200, .9, 9), ('shelf', 8000, .7, 4)]
     snare = [('high', 90, .7), ('peak', 200, 1.1, 3), ('peak', 520, 1.0, -4), ('peak', 4800, .8, 4), ('shelf', 9000, .7, 3)]
     tom = [('high', 45, .7), ('peak', 95, 1.0, 3), ('peak', 420, .8, -7), ('peak', 4500, .9, 6)]
     bright = [('high', 260, .7), ('shelf', 9000, .7, 2)]
