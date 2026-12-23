@@ -91,3 +91,7 @@ The bundled captures are the NAM core project's MIT-licensed examples. Others fo
 1. Add the type and its ranges in `cpp/core/Fx.h` and `Fx.cpp`.
 2. Append the same type and parameter order to `EffectType` in `model/Effects.kt`. Never reorder: saved projects and the engine rely on it.
 3. A chain holds at most eight plug-ins, because it packs into 64 bits.
+
+## Licence
+
+[MIT](LICENSE). Bundled third-party code in `app/src/main/cpp/third_party` keeps its own licences: NAM core and JSON for Modern C++ are MIT, and Eigen is mainly MPL-2.0.
