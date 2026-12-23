@@ -12,7 +12,7 @@ https://github.com/sfzinstruments/jlearman.jRhodes3c
 https://github.com/sfzinstruments/jlearman.jRhodes3d
 Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
 
-Metal Guitar: Electric Guitar FSBS (direct) by FreePats, CC0.
+Electric Guitar: Electric Guitar FSBS (direct) by FreePats, CC0.
 https://github.com/freepats/electric-guitar-FSBS-direct
 
 Bass Guitar, Drum Kit, muted strings and pick scrapes: Growlybass, Big Rusty Drums and Emilyguitar by Karoryfer Samples, CC0.

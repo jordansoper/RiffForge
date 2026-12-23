@@ -24,11 +24,12 @@ fun Project.updateRegion(id: Long, f: (Region) -> Region) = copy(
 
 fun Project.regionOf(id: Long?): Region? = tracks.firstNotNullOfOrNull { t -> t.regions.find { it.id == id } }
 
-fun Project.addTrack(instrument: Instrument): Project {
+/** Starts with nothing on it but what is asked for. [name] is numbered if it is taken; null uses the instrument's. */
+fun Project.addTrack(instrument: Instrument, name: String? = null, effects: List<EffectSlot> = emptyList(), tuning: String = StandardTuning, output: Int? = null): Project {
     val slot = (0 until MaxTracks).firstOrNull { s -> tracks.none { it.slot == s } } ?: return this
-    val same = tracks.count { it.instrument == instrument }
-    val name = if (same == 0) instrument.label else "${instrument.label} ${same + 1}"
-    return copy(tracks = tracks + Track(nextId, slot, name, instrument, effects = defaultChain(instrument)), nextId = nextId + 1)
+    val base = name ?: instrument.label
+    val free = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { n -> tracks.none { it.name == n } }
+    return copy(tracks = tracks + Track(nextId, slot, free, instrument, effects = effects, tuning = tuning.takeIf { instrument.isStringed }, output = output), nextId = nextId + 1)
 }
 
 fun Project.addBus(name: String? = null): Project {

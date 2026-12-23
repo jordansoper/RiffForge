@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class PerformanceTest {
-    private val base = Project(bpm = 120).addTrack(Instrument.Guitar)  // half a second per beat
+    private val base = Project(bpm = 120).addTrack(Instrument.Guitar, tuning = "Drop C")  // half a second per beat
     private val id = base.tracks[0].id
     private fun play(vararg n: Note) = n.fold(base) { p, x -> p.addNote(id, x) }.flatten().sortedWith(compareBy({ it.start }, { it.pitch }))
     private fun n(start: Double, pitch: Int, length: Double = 1.0, how: Articulation = Articulation.Open, string: Int? = null, e: Expression = Expression()) =

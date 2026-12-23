@@ -1,6 +1,6 @@
 package com.riffforge.model
 
-/** The project a new install opens with, so Play makes music straight away. */
+/** A finished song to take apart. */
 fun demoProject(): Project {
     var id = 1L
     val riff = "x-xxx-xxx-xxO---x-xxx-xxx-xxO---"
@@ -49,17 +49,17 @@ fun demoProject(): Project {
     play(10.0, 1.0, 72, string = 5, e = Expression(trill = 1)); play(11.0, 1.0, 72, string = 5, e = Expression(bend = Bend.Pre, vibrato = Vibrato.Wide, rake = true))
     play(12.0, 2.0, 67, string = 4, e = Expression(whammy = Whammy.Dive)); play(14.0, 2.0, 43, Articulation.Scrape, 1)
 
-    fun track(slot: Int, name: String, i: Instrument, gain: Float, notes: List<Note>, vararg starts: Double) = Track(
-        id = id++, slot = slot, name = name, instrument = i, gain = gain, effects = defaultChain(i),
+    fun track(slot: Int, name: String, i: Instrument, sound: String, gain: Float, notes: List<Note>, vararg starts: Double) = Track(
+        id = id++, slot = slot, name = name, instrument = i, gain = gain, effects = chainPreset(sound),
         regions = starts.map { s -> Region(id++, s, 16.0, notes.map { it.copy(id = id++) }) },
     )
     val tracks = listOf(
-        track(0, "Rhythm Guitar", Instrument.Guitar, 0.5f, guitar, 0.0, 16.0),
-        track(1, "Bass", Instrument.Bass, 0.55f, bass, 0.0, 16.0),
-        track(2, "Drums", Instrument.Drums, 0.65f, drums, 0.0, 16.0),
-        track(3, "Piano", Instrument.Piano, 0.5f, piano, 16.0),
-        track(4, "Pad", Instrument.Pad, 0.35f, pad, 16.0),
-        track(5, "Lead Guitar", Instrument.Guitar, 0.45f, lead, 16.0),
+        track(0, "Rhythm Guitar", Instrument.Guitar, "Modern Metal Rhythm", 0.5f, guitar, 0.0, 16.0),
+        track(1, "Bass", Instrument.Bass, "Growl Bass", 0.55f, bass, 0.0, 16.0),
+        track(2, "Drums", Instrument.Drums, "Punchy Metal Kit", 0.65f, drums, 0.0, 16.0),
+        track(3, "Piano", Instrument.Piano, "Concert Grand", 0.5f, piano, 16.0),
+        track(4, "Pad", Instrument.Pad, "Wide Space", 0.35f, pad, 16.0),
+        track(5, "Lead Guitar", Instrument.Guitar, "Modern Metal Rhythm", 0.45f, lead, 16.0),
     )
     val base = Project("Demo Riff", bpm = 140, loopOn = true, loopStart = 0.0, loopEnd = 32.0, tracks = tracks, nextId = id)
         .setSongPoint(0, "Riff", null, null).setSongPoint(4, "Solo", null, null).addBus("Reverb")
@@ -68,7 +68,7 @@ fun demoProject(): Project {
     val reverb = base.buses[0]
     fun Project.on(slot: Int, f: (Track) -> Track) = updateTrack(tracks.first { it.slot == slot }.id, f)
     return base
-        .updateTrack(reverb.id) { it.copy(gain = 0.6f, effects = ChainPresets.first { c -> c.name == "Shared Reverb" }.effects) }
+        .updateTrack(reverb.id) { it.copy(gain = 0.6f, effects = chainPreset("Shared Reverb")) }
         .on(5) { it.copy(sends = mapOf(reverb.slot to 0.4f)) }.on(3) { it.copy(sends = mapOf(reverb.slot to 0.25f)) }
         .on(1) { t -> t.copy(effects = t.effects.map { e -> if (e.type == EffectType.Compressor) e.copy(values = e.values + (SidechainParam to 3f)) else e }) }
         .on(4) { it.copy(sends = mapOf(reverb.slot to 0.3f)).withAutomation(null to VolumeParam, listOf(AutomationPoint(16.0, 0.05f), AutomationPoint(24.0, 0.45f), AutomationPoint(32.0, 0.35f))) }

@@ -5,7 +5,7 @@ import kotlinx.serialization.Transient
 
 /** Ordinals are shared with cpp/core/Types.h. Append only. */
 enum class Instrument(val label: String) {
-    Guitar("Metal Guitar"), Bass("Bass Guitar"), Drums("Drum Kit"), Piano("Grand Piano"),
+    Guitar("Electric Guitar"), Bass("Bass Guitar"), Drums("Drum Kit"), Piano("Grand Piano"),
     ElectricPiano("Electric Piano"), Lead("Synth Lead"), Pad("Synth Pad"), Sampler("Sampler"), Audio("Audio"),
     /** Mixer channels rather than instruments. They hold no regions. */
     Bus("Bus"), Master("Stereo Out");
@@ -154,6 +154,9 @@ val DrumNames = mapOf(
 
 /** Open-string pitches, lowest string first. */
 data class Tuning(val name: String, val strings: List<Int>)
+
+/** What new guitar and bass tracks get. The first of each list is only what a track saved without a tuning means. */
+const val StandardTuning = "Standard E"
 
 val GuitarTunings = listOf(
     Tuning("Drop C", listOf(36, 43, 48, 53, 57, 62)),

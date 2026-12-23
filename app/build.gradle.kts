@@ -15,8 +15,8 @@ android {
         applicationId = "com.riffforge"
         minSdk = 29 // clear of the Android 8.0 AAudio bugs, so forcing AAudio is safe
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.5.0-beta2"
+        versionCode = 7
+        versionName = "0.5.0-beta3"
 
         externalNativeBuild {
             // Oboe's prefab package links the shared C++ runtime.
@@ -47,6 +47,8 @@ android {
         prefab = true
     }
 
+    testOptions { unitTests.isIncludeAndroidResources = true } // the screens are tested on the JVM
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -65,4 +67,7 @@ dependencies {
     implementation(libs.oboe)
     implementation(libs.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test)
+    testImplementation(libs.robolectric)
 }

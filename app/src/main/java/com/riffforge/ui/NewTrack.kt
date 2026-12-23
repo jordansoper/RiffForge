@@ -1,0 +1,124 @@
+package com.riffforge.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.riffforge.R
+import com.riffforge.model.*
+import com.riffforge.ui.theme.Studio
+
+private val Families = listOf(
+    "Guitar and bass" to listOf(Instrument.Guitar, Instrument.Bass),
+    "Drums" to listOf(Instrument.Drums),
+    "Keyboards" to listOf(Instrument.Piano, Instrument.ElectricPiano),
+    "Synths" to listOf(Instrument.Lead, Instrument.Pad),
+    "Your own sounds" to listOf(Instrument.Sampler),
+)
+
+/** What to plug in, for an audio track. It only names the track and suits the presets offered. */
+private enum class Source(val label: String, val track: String) { Line("Mic or line", "Audio"), Guitar("Guitar or bass", "Guitar In") }
+
+/** Type first, then the instrument, then any plug-ins: nothing is on the channel unless it is chosen here. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
+    var audio by remember { mutableStateOf(false) }
+    var midi by remember { mutableStateOf(Instrument.Guitar) }
+    var source by remember { mutableStateOf(Source.Line) }
+    var chain by remember { mutableStateOf(emptyList<EffectSlot>()) }
+    var tuning by remember { mutableStateOf(StandardTuning) }
+    var output by remember { mutableStateOf<Int?>(null) }
+    var count by remember { mutableIntStateOf(1) }
+    val room = MaxTracks - vm.project.tracks.size
+    val instrument = if (audio) Instrument.Audio else midi
+    // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
+    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = StandardTuning }
+    AlertDialog(
+        onClose, title = { Text("New track") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TypeCard(R.drawable.ic_piano, "Software instrument", "Play or draw MIDI notes", !audio, Modifier.weight(1f)) { choose { audio = false } }
+                    TypeCard(R.drawable.ic_mic, "Audio", "Record or import sound", audio, Modifier.weight(1f)) { choose { audio = true } }
+                }
+                if (audio) Section("Input") {
+                    Source.entries.forEach { s -> TextToggle(s.label, s.label, source == s, { choose { source = s } }, height = 40.dp, padding = 12.dp) }
+                } else Families.forEach { (family, members) ->
+                    Section(family) { members.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
+                }
+                if (instrument.isStringed) Section("Tuning") {
+                    Choice("Tuning", tuning, (if (instrument == Instrument.Bass) BassTunings else GuitarTunings).map { it.name to it.name }) { tuning = it }
+                }
+                HorizontalDivider(color = Studio.Line)
+                Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
+                    EffectType.entries.forEach { t ->
+                        val on = chain.any { it.type == t }
+                        TextToggle(t.label, "Plug-in ${t.label}", on, {
+                            if (on) chain = chain.filter { it.type != t } else if (chain.size < MaxInserts) chain = chain + newEffect(t)
+                        }, height = 36.dp, padding = 10.dp)
+                    }
+                    val presets = ChainPresets.filter { instrument in it.instruments && (!audio || source == Source.Guitar) }
+                    if (presets.isNotEmpty()) Choice("Load a preset", "Load a preset", presets.map { it.name to it.effects }) { chain = it }
+                    if (chain.isNotEmpty()) TextToggle("Clear", "Clear plug-ins", false, { chain = emptyList() }, height = 36.dp, padding = 10.dp)
+                }
+                Section("Output and number of tracks") {
+                    Choice("Output", vm.project.buses.find { it.slot == output }?.name ?: "Stereo Out", listOf<Pair<String, Int?>>("Stereo Out" to null) + vm.project.buses.map { it.name to it.slot }) { output = it }
+                    TextToggle("−", "Fewer tracks", false, { count = (count - 1).coerceAtLeast(1) }, height = 36.dp)
+                    Text("$count", Modifier.widthIn(min = 24.dp).align(Alignment.CenterVertically), textAlign = TextAlign.Center)
+                    TextToggle("+", "More tracks", false, { count = (count + 1).coerceAtMost(room) }, height = 36.dp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output) }, enabled = room > 0) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun TypeCard(@DrawableRes icon: Int, title: String, about: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        modifier.clip(shape).background(Studio.Raised).border(2.dp, if (on) Studio.Accent else Color.Transparent, shape)
+            .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }.padding(12.dp).heightIn(min = 84.dp),
+        Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(26.dp), tint = if (on) Studio.Accent else Studio.Text)
+        Text(title, style = MaterialTheme.typography.labelLarge, color = Studio.Text, textAlign = TextAlign.Center)
+        Text(about, style = MaterialTheme.typography.bodySmall, color = Studio.Dim, textAlign = TextAlign.Center)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Section(title: String, content: @Composable FlowRowScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(title, style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+@Composable
+private fun <T> Choice(description: String, shown: String, options: List<Pair<String, T>>, onChoose: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextToggle("$shown ▾", description, false, { open = true }, height = 36.dp, padding = 10.dp)
+        DropdownMenu(open, { open = false }) { options.forEach { (name, value) -> DropdownMenuItem({ Text(name) }, { open = false; onChoose(value) }) } }
+    }
+}

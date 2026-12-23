@@ -111,11 +111,11 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
         val count = names.merge(base, 1, Int::plus)!!
         val from = bars.down(beat(raw.notes.minOf { it.on })); val to = bars.up(beat(raw.notes.maxOf { it.off }))
         val notes = raw.notes.sortedBy { it.on }.map { Note(id++, beat(it.on) - from, max(MinNoteLength, beat(it.off - it.on)), it.pitch, (it.velocity / 127f).coerceAtLeast(0.05f)) }
-        // Written below the default tuning? Take the first one that reaches.
+        // Written below standard tuning? Take the first one that reaches.
         val tunings = if (instrument == Instrument.Bass) BassTunings else GuitarTunings
         val low = notes.minOf { it.pitch }
-        val tuning = if (instrument.isStringed) tunings.sortedBy { if (it == tunings[0]) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
-        Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, effects = defaultChain(instrument), regions = listOf(Region(id++, from, to - from, notes)), tuning = tuning)
+        val tuning = if (instrument.isStringed) tunings.sortedBy { if (it.name == StandardTuning) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
+        Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, regions = listOf(Region(id++, from, to - from, notes)), tuning = tuning)
     }
     val project = Project(
         name, bpm = tempos[0L] ?: 120, timeSignature = meters[0L] ?: start, tracks = tracks, nextId = id,

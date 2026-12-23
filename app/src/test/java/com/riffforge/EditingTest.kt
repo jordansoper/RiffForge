@@ -63,10 +63,19 @@ class EditingTest {
 
     @Test fun `project survives a save`() = assertEquals(demoProject(), decodeProject(encodeProject(demoProject())))
 
-    @Test fun `every instrument has a valid default chain and presets address real parameters`() {
-        val clean = setOf(Instrument.Sampler, Instrument.Audio, Instrument.Bus, Instrument.Master)
-        Instrument.entries.forEach { assertEquals(it in clean, defaultChain(it).isEmpty()) }
-        ChainPresets.flatMap { it.effects }.forEach { e -> assertTrue(e.values.keys.all { it in e.type.params.indices }) }
+    @Test fun `new tracks have only what was asked for`() {
+        Instrument.entries.filter { it.isTrack }.forEach { assertEquals(emptyList<EffectSlot>(), Project().addTrack(it).tracks[0].effects) }
+        val p = Project().addBus().let { p -> p.addTrack(Instrument.Guitar, "Riff", listOf(newEffect(EffectType.Amp)), "Drop D", p.buses[0].slot) }.addTrack(Instrument.Bass, "Riff")
+        assertEquals(listOf("Riff", "Riff 2"), p.tracks.map { it.name })
+        assertEquals(38, p.tracks[0].strings[0]); assertEquals(28, p.tracks[1].strings[0])
+        assertEquals(p.buses[0].slot, p.tracks[0].output)
+        assertEquals(listOf(EffectType.Amp), p.tracks[0].effects.map { it.type })
+        // Projects saved before there was a choice keep the tuning they were written in.
+        assertEquals(36, p.tracks[0].copy(tuning = null).strings[0])
+    }
+
+    @Test fun `presets and new plug-ins address real parameters`() {
+        (ChainPresets.flatMap { it.effects } + EffectType.entries.map(::newEffect)).forEach { e -> assertTrue(e.values.keys.all { it in e.type.params.indices }) }
         ChainPresets.forEach { c -> assertEquals(c.effects.size, c.effects.map { it.type }.toSet().size) }
     }
 }

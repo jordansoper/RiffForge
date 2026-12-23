@@ -97,6 +97,9 @@ val ChainPresets = listOf(
         fx(EffectType.Eq, 1 to 3, 2 to 500, 3 to -3, 7 to 6000),
     )),
     ChainPreset("Clean Bass", setOf(Instrument.Bass), listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
+    ChainPreset("Natural Kit", setOf(Instrument.Drums), listOf(
+        fx(EffectType.Compressor, 0 to -12, 1 to 2, 2 to 20, 3 to 120, 4 to 1), fx(EffectType.Reverb, 0 to 35, 1 to 50, 3 to 8),
+    )),
     ChainPreset("Punchy Metal Kit", setOf(Instrument.Drums), listOf(
         fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -2, 4 to 3500, 5 to 1.5, 6 to 1),
         fx(EffectType.Reverb, 0 to 30, 1 to 45, 3 to 10),
@@ -114,5 +117,11 @@ val ChainPresets = listOf(
     ChainPreset("Wide Space", Synths, listOf(fx(EffectType.Chorus, 2 to 45), fx(EffectType.Delay, 3 to 18), fx(EffectType.Reverb, 0 to 65, 3 to 28))),
 )
 
-fun defaultChain(i: Instrument): List<EffectSlot> =
-    if (i in Mixing || i == Instrument.Sampler || i == Instrument.Audio) emptyList() else (if (i in Synths) ChainPresets.first { it.name == "Wide Space" } else ChainPresets.first { i in it.instruments }).effects
+/** A plug-in as it is first added: neutral settings, whatever the engine's own defaults suit. */
+fun newEffect(type: EffectType) = when (type) {
+    EffectType.Amp -> fx(type, 0 to 5, 6 to 1)
+    EffectType.Neural -> fx(type).copy(capture = StarterCapture)
+    else -> EffectSlot(type)
+}
+
+fun chainPreset(name: String) = ChainPresets.first { it.name == name }.effects

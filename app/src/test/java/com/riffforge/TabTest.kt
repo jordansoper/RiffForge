@@ -6,7 +6,7 @@ import org.junit.Test
 
 class TabTest {
     private val dropC = GuitarTunings.first().strings
-    private val base = Project().addTrack(Instrument.Guitar)
+    private val base = Project().addTrack(Instrument.Guitar, tuning = "Drop C")
     private val id = base.tracks[0].id
     private fun n(id: Long, start: Double, pitch: Int, length: Double = 0.5, string: Int? = null) = Note(id, start, length, pitch, string = string)
     private fun Project.notes() = tracks[0].regions.single().notes.sortedWith(compareBy({ it.start }, { it.pitch }))

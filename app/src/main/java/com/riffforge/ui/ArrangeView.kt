@@ -51,7 +51,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
     Column(modifier.background(Studio.Window)) {
         Row(Modifier.fillMaxWidth().height(RulerHeight).background(Studio.Panel)) {
             Row(Modifier.width(headerWidth).fillMaxHeight().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                AddTrackButton(vm)
+                StudioButton(R.drawable.ic_add, "Add track", { vm.addingTrack = true }, size = 32.dp, enabled = vm.project.tracks.size < MaxTracks)
                 Spacer(Modifier.width(8.dp))
                 Text(vm.project.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ProjectMenu(vm)
@@ -69,22 +69,6 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                 Lanes(vm, view, onOpenRegion) { width = it }
                 if (vm.automating) AutomationLanes(vm, view, RowHeight)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.live, vm.recording) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddTrackButton(vm: DawViewModel) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        StudioButton(R.drawable.ic_add, "Add track", { open = true }, size = 32.dp, enabled = vm.project.tracks.size < MaxTracks)
-        DropdownMenu(open, { open = false }) {
-            Instrument.entries.filter { it.isTrack }.forEach { i ->
-                DropdownMenuItem(
-                    { Text(i.label) }, { open = false; vm.addTrack(i) },
-                    leadingIcon = { Icon(painterResource(i.icon), null, Modifier.size(20.dp)) },
-                )
             }
         }
     }
@@ -124,7 +108,7 @@ private fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean) {
                         if (t.instrument == Instrument.Drums || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
                         if (t.instrument != Instrument.Audio) HorizontalDivider()
                         if (t.instrument != Instrument.Audio) Instrument.entries.filter { it != t.instrument && it.hasNotes }.forEach { i ->
-                            item("Change to ${i.label}") { vm.setTrack(null, t.id) { it.copy(instrument = i, effects = defaultChain(i)) } }
+                            item("Change to ${i.label}") { vm.setTrack(null, t.id) { it.copy(instrument = i, tuning = if (i.isStringed) StandardTuning else null) } }
                         }
                     }
                 }

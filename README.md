@@ -1,8 +1,8 @@
 # RiffForge
 
-Metal-focused MIDI sketchpad for Android foldables. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
+A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 2.** Multiple projects, regions, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 3.** Multiple projects, regions, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -22,7 +22,7 @@ Needs JDK 17+, Android SDK platform 37.2, NDK 29.0.14206865 and CMake 3.31.6. An
 Engine tests run on a desktop, with no device. They cover tuning, timing, looping, effects and thread safety, and run three times: plain, ASan/UBSan and TSan (use GCC, or a Clang with sanitizer runtimes).
 
 ```
-./gradlew :app:testDebugUnitTest   # model, MIDI and storage
+./gradlew :app:testDebugUnitTest   # model, MIDI, storage and screens; pictures go to app/build/screens
 cmake -S app/src/main/cpp/tests -B build-host && cmake --build build-host && ctest --test-dir build-host --output-on-failure
 ```
 
@@ -56,11 +56,15 @@ app/src/main/
     └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
 ```
 
+## New tracks
+
+New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+
 ## Instruments
 
 | Instrument | Recordings | Licence |
 |---|---|---|
-| Metal Guitar | [FreePats FSBS](https://github.com/freepats/electric-guitar-FSBS-direct), a Fender recorded direct, down to a real low C | CC0 |
+| Electric Guitar | [FreePats FSBS](https://github.com/freepats/electric-guitar-FSBS-direct), a Fender recorded direct, down to a real low C | CC0 |
 | Bass Guitar | [Karoryfer Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | CC0 |
 | Drum Kit | [Karoryfer Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | CC0 |
 | Grand Piano | [Salamander](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm | CC BY 3.0 |

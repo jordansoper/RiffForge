@@ -82,7 +82,7 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
     Box {
         StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty())
         DropdownMenu(open, { open = false }) {
-            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.setEffects(track.id) { it + EffectSlot(t, capture = StarterCapture.takeIf { _ -> t == EffectType.Neural }) } }) }
+            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.setEffects(track.id) { it + newEffect(t) } }) }
         }
     }
 }

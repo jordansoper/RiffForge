@@ -75,7 +75,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     val live = LiveState()
 
     private var projectId = store.current ?: store.newId()
-    var project by mutableStateOf(store.load(projectId) ?: demoProject()); private set
+    var project by mutableStateOf(store.load(projectId) ?: Project()); private set
     var projects by mutableStateOf(emptyList<ProjectEntry>()); private set
     /** Something to tell the user once. */
     var message by mutableStateOf<String?>(null)
@@ -225,10 +225,14 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         listProjects()
     }
 
+    /** Shows the New Track dialog. An empty project has nothing else to offer, so it opens there. */
+    var addingTrack by mutableStateOf(project.tracks.isEmpty())
+
     fun newProject(p: Project = Project()) {
         if (busy) return
         stop(); saveNow()
         show(store.newId(), p)
+        addingTrack = p.tracks.isEmpty()
         saveNow(); listProjects()
     }
 
@@ -289,9 +293,11 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Tracks and regions ----------------------------------------------------------------
 
-    fun addTrack(i: Instrument) {
-        edit { it.addTrack(i) }
-        project.tracks.lastOrNull()?.let { selectTrack(it.id) }
+    fun addTracks(count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: String, output: Int?) {
+        val before = project.tracks.size
+        edit { p -> (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning, output) } }
+        project.tracks.getOrNull(before)?.let { selectTrack(it.id) }
+        if (effects.isNotEmpty()) pane = Pane.Plugins
     }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
