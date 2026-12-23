@@ -60,6 +60,8 @@ fun MidiOutPanel(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) 
             Text("${out.earlyMs} ms", Modifier.widthIn(min = 48.dp))
             TextToggle("+", "More early", false, { set("early") { it.copy(earlyMs = (it.earlyMs + 1).coerceAtMost(MaxEarlyMs)) } }, height = 36.dp)
         }
+        Setting("Arpeggiator") { ArpButton(vm, track) }
+        track.arping?.let { ArpControls(vm, track, it) }
         TextToggle("All notes off", "All notes off", false, { AudioController.midi?.panic() }, height = 40.dp, padding = 14.dp)
         Text(
             "Program names are General MIDI; your device may use others. Volume and pan go out as controllers 7 and 10. The device makes the sound, so it is not in Export audio: to include it, record its output on an audio track.",

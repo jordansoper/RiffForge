@@ -111,8 +111,8 @@ private fun Note.technique(string: Int, curve: List<CurvePoint>) = expression.vi
 fun Note.liveTechnique(string: Int = this.string ?: -1) =
     technique(string, if (articulation == Articulation.Scrape) line(0f to 0f, 1f to -24f) else expression.copy(slideOut = SlideOut.None).curve(1f))
 
-/** The arrangement as it is played: song time, trimmed to regions, with playing techniques carried out. */
-fun Project.flatten(): List<PlayNote> = tracks.flatMap { t -> if (t.instrument.isStringed) performStrings(t) else t.play() }
+/** The arrangement as it is played: song time, trimmed to regions, with arpeggios and playing techniques carried out. */
+fun Project.flatten(): List<PlayNote> = tracks.map { it.arpeggiated() }.flatMap { t -> if (t.instrument.isStringed) performStrings(t) else t.play() }
 
 private const val Eps = 1e-6
 

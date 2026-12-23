@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -63,6 +64,9 @@ class LiveState : Playhead {
     var laps = 0; private set
     val levels = FloatArray(AudioController.MeterCount)
     private val raw = FloatArray(AudioController.MeterCount)
+    /** The plug-in whose meter is on the screen, as slot and type, and what it shows. */
+    var watched: Pair<Int, EffectType>? = null
+    var reduction by mutableFloatStateOf(0f); private set
 
     fun poll() {
         playing = AudioController.isPlaying
@@ -76,6 +80,7 @@ class LiveState : Playhead {
             if (v != levels[i]) { levels[i] = v; moved = true }
         }
         if (moved) meterTick++
+        reduction = watched?.let { (slot, type) -> max(AudioController.reduction(slot, type), reduction * 0.85f).let { if (it < 0.05f) 0f else it } } ?: 0f
     }
 }
 
@@ -94,6 +99,12 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     var regionId by mutableStateOf(project.tracks.firstOrNull()?.regions?.firstOrNull()?.id); private set
     var notes by mutableStateOf(emptySet<Long>())
     var effect by mutableStateOf<EffectType?>(null)
+    /** On the plug-ins page, the arpeggiator rather than [effect]. */
+    var arpOpen by mutableStateOf(false)
+    /** What was just deleted, while it is offered back. */
+    class Deleted(val name: String)
+    var deleted by mutableStateOf<Deleted?>(null)
+    private fun delete(name: String, f: (Project) -> Project) { val before = project; edit { f(it) }; if (project !== before) deleted = Deleted(name) }
 
     var pane by mutableStateOf(Pane.Roll)
     var tool by mutableStateOf(Tool.Draw)
@@ -195,6 +206,8 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     private fun apply(new: Project) {
         val old = project
         project = new
+        deleted = null
+        unlatch { new.track(it.id)?.arping?.latch != true }
         if (synced) AudioController.sync(ridden())
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
@@ -388,7 +401,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
-    fun deleteTrack(id: Long) = edit { it.deleteTrack(id) }
+    fun deleteTrack(id: Long) { project.track(id)?.let { t -> delete(t.name) { it.deleteTrack(id) } } }
 
     // --- Regions ----------------------------------------------------------------------------
 
@@ -402,7 +415,23 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
     fun duplicateRegion() { regionId?.let { id -> edit { it.duplicateRegion(id) } } }
-    fun deleteRegion() { regionId?.let { id -> edit { it.deleteRegion(id) } } }
+    fun deleteRegion() { regionId?.let { id -> val cell = cell != null; delete(if (cell) "a cell" else "a region of ${track?.name}") { it.deleteRegion(id) } } }
+    fun deleteScene(s: Scene) = delete(s.name) { it.deleteScene(s.id) }
+    fun deleteStack(s: Stack) = delete("${s.name} and its tracks") { it.deleteStack(s.id) }
+
+    // --- Arpeggiator --------------------------------------------------------------------------------------
+
+    fun setArp(t: Track, key: String? = null, f: (Arpeggiator) -> Arpeggiator) = setTrack(key, t.id) { it.copy(arp = f(it.arp ?: Arpeggiator())) }
+    fun writeArpeggio(id: Long) {
+        val before = project
+        edit { it.writeArpeggio(id) }
+        message = if (project === before) "Turn the arpeggiator on first." else "The arpeggio is now ordinary notes, and the arpeggiator is off."
+    }
+    private val latches = java.util.concurrent.ConcurrentHashMap<Long, Pair<Track, Latch>>()
+    private fun latched(t: Track) = t.instrument.hasAudio && project.track(t.id)?.arping?.latch == true
+    /** Lets go of a key, unless it is to go on by itself. */
+    private fun lift(t: Track, pitch: Int) { if (latches[t.id]?.second?.lift(pitch, latched(t)) != false) AudioController.noteOff(t.slot, pitch) }
+    private fun unlatch(which: (Track) -> Boolean) = latches.values.forEach { (t, l) -> if (which(t)) l.clear().forEach { AudioController.noteOff(t.slot, it) } }
 
     /** The region whose fades are being set. */
     var fading by mutableStateOf<Long?>(null)
@@ -834,6 +863,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        unlatch { true }
         finishRides()
         val take = take
         if (take != null) { val at = heardBeat(); finishTake(take); endJam(at); return }
@@ -1175,7 +1205,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
     }, off = { pitch ->
         midiDown.remove(pitch)?.let { t ->
-            AudioController.noteOff(t.slot, pitch)
+            lift(t, pitch)
             val at = heardBeat()
             main.post { release(t, pitch, at) }
         }
@@ -1224,8 +1254,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun liveNote(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int?) =
         Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression else Expression())
-    private fun sound(t: Track, n: Note) =
+    private fun sound(t: Track, n: Note) {
+        if (latched(t)) latches.getOrPut(t.id) { t to Latch() }.second.press(n.pitch).forEach { AudioController.noteOff(t.slot, it) }
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
+    }
     private fun remember(t: Track, n: Note, at: Double, withString: Boolean) {
         if (recording) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression, lapAt(at))
     }
@@ -1237,7 +1269,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun noteOff(t: Track, pitch: Int) {
-        AudioController.noteOff(t.slot, pitch)
+        lift(t, pitch)
         release(t, pitch, heardBeat())
     }
     private fun release(t: Track, pitch: Int, at: Double) { held.remove(t.id to pitch)?.let { if (recording) commit(t.id, pitch, it, at) } }

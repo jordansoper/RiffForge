@@ -18,6 +18,8 @@ internal object NativeEngine {
     external fun noteOff(track: Int, note: Int): Boolean
     external fun allNotesOff(): Boolean
     /** See Lane in cpp/core/Arrangement.h: 0 is pitch bend in semitones, 1 the mod wheel, 2 expression and 3 pressure, from 0 to 1. */
+    external fun setArp(track: Int, packed: Int)
+    external fun reduction(channel: Int, fx: Int): Float
     external fun setWheel(track: Int, wheel: Int, value: Float)
     /** Input is captured from [recordFrom] until [recordTo], in beats, or until playback stops. Round a cycle it runs on. */
     external fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean

@@ -115,7 +115,7 @@ class MidiPlayer(private val port: MidiPort) {
             val moved = known != null && (known.track.midiOut.device != t.midiOut.device || known.channel != t.midiOut.channel)
             if (moved) { part.release(); part.releaseLive() }
             val fresh = known == null || moved || known.track.midiOut.selection().map { it.toList() } != t.midiOut.selection().map { it.toList() }
-            if (known == null || known.track.regions !== t.regions) {
+            if (known == null || known.track.regions !== t.regions || known.track.arping != t.arping) {
                 part.wheels = t.wheelsOfSong()
                 part.notes.clear(); part.notes += Project(tracks = listOf(t)).flatten().sortedBy { it.start }
                 part.shorten()

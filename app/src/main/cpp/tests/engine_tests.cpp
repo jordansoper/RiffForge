@@ -288,7 +288,7 @@ static void ampAliasingIsLow() {
     const int n = 48000; const double f0 = 3000 + 7;
     std::vector<float> l(n), r(n);
     for (int i = 0; i < n; ++i) l[i] = r[i] = 0.5f * float(std::sin(2 * M_PI * f0 * i / 48000));
-    for (int i = 0; i < n; i += 240) rack.process(uint64_t(int(FxType::Amp) + 1), v, 120, nullptr, &l[i], &r[i], 240);
+    for (int i = 0; i < n; i += 240) rack.process(uint64_t(int(FxType::Amp) + 1), v, {}, nullptr, &l[i], &r[i], 240);
     double total = 0, harmonic = 0;  // project out the true harmonics; what remains is aliasing
     std::vector<double> res(l.begin() + n / 2, l.end());
     for (double x : res) total += x * x;
@@ -429,6 +429,187 @@ static void unusableFilesAreRefused() {
     std::filesystem::remove(silent);
 }
 
+// --- Dynamics, movement and colour ---------------------------------------------------------
+
+struct Rack {  // one effect at a time, on any signal
+    FxRack fx;
+    std::array<FxValues, kNumFx> v{};
+    Rack(float sr = 48000) { fx.prepare(sr); for (int f = 0; f < kNumFx; ++f) for (int p = 0; p < kFxParams; ++p) v[f][p] = kFxRanges[f][p].def; }
+    void run(FxType t, std::vector<float>& l, std::vector<float>& r, FxTime time = {}, int block = 240) {
+        for (size_t i = 0; i < l.size(); i += block) {
+            const int n = int(std::min<size_t>(block, l.size() - i));
+            fx.process(chain({t}), v, time, nullptr, &l[i], &r[i], n);
+            time.beat += n * time.bpm / 60 / 48000;
+        }
+    }
+    float& at(FxType t, int p) { return v[size_t(t)][size_t(p)]; }
+};
+static std::vector<float> tone(double hz, float level, int n = 48000) {
+    std::vector<float> x(n);
+    for (int i = 0; i < n; ++i) x[i] = level * float(std::sin(2 * M_PI * hz * i / 48000));
+    return x;
+}
+static double level(const std::vector<float>& x, size_t from, size_t to) { double s = 0; for (size_t i = from; i < to; ++i) s += double(x[i]) * x[i]; return std::sqrt(s / double(to - from)); }
+static double db(double a, double b) { return 20 * std::log10(a / b); }
+static double loudest(const std::vector<float>& x) { double m = 0; for (float v : x) m = std::max<double>(m, std::fabs(v)); return m; }
+
+static void limiterHoldsItsCeiling() {
+    dsp::Rng rng;
+    for (float release : {10.f, 300.f}) {
+        Rack k; k.at(FxType::Limiter, 0) = 18; k.at(FxType::Limiter, 1) = -1; k.at(FxType::Limiter, 2) = release;
+        std::vector<float> l(96000), r(96000);
+        for (size_t i = 0; i < l.size(); ++i) { const float burst = i / 9000 % 2 ? 0.02f : 0.9f; l[i] = rng.bipolar() * burst; r[i] = i % 7001 ? 0.f : 1.f; }
+        k.run(FxType::Limiter, l, r, {}, 113);
+        CHECK(loudest(l) <= dsp::dbToGain(-1) + 1e-6); CHECK(loudest(r) <= dsp::dbToGain(-1) + 1e-6);
+        std::printf("limited noise reaches %.2f\n", loudest(l)); CHECK(loudest(l) > 0.5);
+        CHECK(k.fx.reduction(FxType::Limiter) > 3);
+    }
+    // Quiet music passes untouched, 77 samples late.
+    Rack k; auto l = tone(440, 0.5f), r = l; const auto dry = l;
+    k.run(FxType::Limiter, l, r);
+    double off = 0; for (size_t i = 200; i < l.size(); ++i) off = std::max<double>(off, std::fabs(l[i] - dry[i - 77]));
+    CHECK(off < 1e-5); CHECK(k.fx.reduction(FxType::Limiter) == 0);
+    // A tone at a quarter of the sample rate, whose samples all miss its peaks by 3 dB.
+    std::vector<float> a(48000); for (size_t i = 0; i < a.size(); ++i) a[i] = float(std::sin(M_PI / 2 * double(i) + M_PI / 4));
+    auto b = a; k.run(FxType::Limiter, a, b);
+    CHECK(std::fabs(db(loudest(a), std::sqrt(0.5)) + 0.3) < 0.2);
+}
+
+static void bandsAreTamedApart() {
+    Rack k; const auto low = tone(60, 0.5f), high = tone(8000, 0.5f);
+    std::vector<float> both(48000); for (size_t i = 0; i < both.size(); ++i) both[i] = low[i] + 0.05f * high[i];
+    // With nothing to do, the bands add up to what went in, at any pitch.
+    for (int b = 0; b < 3; ++b) k.at(FxType::Multiband, b) = 0;
+    k.at(FxType::Multiband, 6) = 0;
+    for (double hz : {50., 160., 700., 3000., 9000.}) { auto l = tone(hz, 0.1f), r = l; Rack q = Rack(); q.v = k.v; q.run(FxType::Multiband, l, r); CHECK(std::fabs(db(level(l, 24000, 48000), 0.1 / std::sqrt(2))) < 0.1); }
+    k.at(FxType::Multiband, 0) = -40;
+    auto l = both, r = both; k.run(FxType::Multiband, l, r);
+    double in = 0, out = 0; for (size_t i = 24000; i < 48000; ++i) { in += both[i] * high[i]; }
+    double c = 0, q = 0; for (size_t i = 24000; i < 48000; ++i) { const double w = 2 * M_PI * 8000 * double(i) / 48000; c += l[i] * std::cos(w); q += l[i] * std::sin(w); }
+    out = std::hypot(c, q) * 0.5; CHECK(std::fabs(db(out, in)) < 0.3);
+    CHECK(db(level(l, 24000, 48000), level(both, 24000, 48000)) < -15);
+
+    // Sibilance goes, the voice stays.
+    for (double hz : {300., 9000.}) { Rack d; auto x = tone(hz, 0.5f), y = x; d.run(FxType::DeEsser, x, y); const double by = db(level(x, 24000, 48000), 0.5 / std::sqrt(2)); CHECK(hz < 1000 ? std::fabs(by) < 0.3 : by > -10 && by < -7.3); }
+}
+
+static void movementFollowsTheSong() {
+    // Square, in quarters, from the middle of a beat: off first, then on with the next beat.
+    Rack k; k.at(FxType::Tremolo, 1) = 100; k.at(FxType::Tremolo, 2) = 3; k.at(FxType::Tremolo, 3) = 2;
+    std::vector<float> l(48000, 0.5f), r = l; k.run(FxType::Tremolo, l, r, {120, 7.5, true});
+    CHECK(level(l, 6000, 11900) < 0.01); CHECK(level(l, 14000, 23900) > 0.49); CHECK(level(l, 26000, 35900) < 0.01);
+    k.at(FxType::Tremolo, 4) = 1; l.assign(48000, 0.5f); r = l; k.run(FxType::Tremolo, l, r, {120, 0, true});
+    CHECK(level(l, 2000, 11900) > 0.49); CHECK(level(r, 2000, 11900) < 0.01);
+
+    // Low pass and high pass, standing still, then opened by a loud sound.
+    for (int type : {0, 2}) {
+        Rack f; f.at(FxType::Filter, 1) = 0; f.at(FxType::Filter, 3) = 0; f.at(FxType::Filter, 7) = float(type);
+        auto a = tone(100, 0.3f), b = a; f.run(FxType::Filter, a, b); auto c = tone(8000, 0.3f), d = c; f.run(FxType::Filter, c, d);
+        const double lo = db(level(a, 24000, 48000), 0.3 / std::sqrt(2)), hi = db(level(c, 24000, 48000), 0.3 / std::sqrt(2));
+        CHECK(type ? lo < -30 && hi > -1 : lo > -1 && hi < -30);
+    }
+    Rack f; f.at(FxType::Filter, 3) = 0; f.at(FxType::Filter, 0) = 300; auto a = tone(2000, 0.5f), b = a; f.run(FxType::Filter, a, b);
+    f.at(FxType::Filter, 2) = 100; auto c = tone(2000, 0.5f), d = c; f.run(FxType::Filter, c, d);
+    CHECK(db(level(c, 24000, 48000), level(a, 24000, 48000)) > 15);
+}
+
+static void colourAndWidth() {
+    Rack k; k.at(FxType::Crusher, 1) = 3; k.at(FxType::Crusher, 2) = 10;
+    auto l = tone(200, 0.9f), r = l; k.run(FxType::Crusher, l, r);
+    int changes = 0; for (size_t i = 1; i < l.size(); ++i) { changes += l[i] != l[i - 1]; CHECK(std::fabs(l[i] * 4 - std::round(l[i] * 4)) < 1e-5f); }
+    CHECK(changes > 400 && changes <= 4800);
+
+    Rack w; auto a = tone(440, 0.4f), b = a; const auto dry = a; w.run(FxType::Image, a, b);
+    double apart = 0, sum = 0; for (size_t i = 0; i < a.size(); ++i) { apart += std::fabs(a[i] - b[i]); sum = std::max<double>(sum, std::fabs(0.5 * (a[i] + b[i]) - dry[i])); }
+    CHECK(apart / 48000 > 0.05); CHECK(sum < 1e-5);  // the same as before in mono
+
+    // Whatever the knobs say, nothing runs away.
+    dsp::Rng rng;
+    for (auto t : {FxType::Phaser, FxType::Flanger, FxType::Filter, FxType::Tremolo, FxType::Multiband, FxType::DeEsser, FxType::Limiter, FxType::Crusher, FxType::Image})
+        for (int turn = 0; turn < 40; ++turn) {
+            Rack x(turn % 2 ? 48000 : 192000);
+            for (int p = 0; p < kFxParams; ++p) { const auto g = kFxRanges[int(t)][p]; x.at(t, p) = turn % 4 == 0 ? g.max : turn % 4 == 1 ? g.min : g.min + (g.max - g.min) * rng.unipolar(); }
+            std::vector<float> p(12000), q(12000); for (size_t i = 0; i < p.size(); ++i) p[i] = q[i] = rng.bipolar();
+            x.run(t, p, q, {97, -3.3, turn % 3 == 0}, 1 + turn * 6);
+            const double most = std::max(loudest(p), loudest(q));
+            if (!(std::isfinite(most) && most < 40)) std::printf("effect %d turn %d: %f\n", int(t), turn, most);
+            CHECK(std::isfinite(most) && most < 40);
+        }
+}
+
+// The output bends near full scale, unless a limiter keeps it from getting there.
+static void limiterOwnsTheOutput() {
+    auto e = engine(Instrument::Audio);
+    std::vector<float> in(48000, 0.f); for (int i = 0; i < 48000; ++i) in[i] = 0.95f * float(std::sin(i * 0.05));
+    e->setTrackMix(0, 1, 0, false, false); e->setMonitor(0);
+    const auto play = [&] { std::vector<float> out(96000); for (int i = 0; i < 48000; i += 240) e->render(&out[i * 2], 240, 2, &in[i]); return out; };
+    const auto soft = play(); CHECK(loudest(soft) < 0.93);
+    e->setFxChain(kMasterChannel, chain({FxType::Limiter})); (void)play();
+    CHECK(std::fabs(loudest(play()) - 0.95) < 0.002);
+    e->setFxParam(kMasterChannel, int(FxType::Limiter), 0, 12);
+    CHECK(loudest(play()) <= dsp::dbToGain(-0.3f) + 1e-5); CHECK(e->reduction(kMasterChannel, int(FxType::Limiter)) > 9);
+}
+
+// --- Arpeggiator --------------------------------------------------------------------------------
+
+static uint32_t arp(int order, int step, int octaves, int gate = 80, int swing = 50) { return 1u | uint32_t(order) << 1 | uint32_t(step) << 4 | uint32_t(octaves - 1) << 7 | uint32_t(gate) << 9 | uint32_t(swing) << 16; }
+
+// When each note begins, from a click made of one sample.
+static std::vector<std::pair<int, int>> steps(EngineCore& e, int frames, int burst = 96) {
+    const auto b = run(e, frames, burst); std::vector<std::pair<int, int>> out;
+    // Each key plays a click of its own size, so the sound says which one it was.
+    for (int i = 0; i < frames; ++i) if (std::fabs(b[size_t(i) * 2]) > 0.002f) out.push_back({i, int(std::lround(b[size_t(i) * 2] * 200))});
+    return out;
+}
+static std::unique_ptr<EngineCore> clicks() {
+    auto e = std::make_unique<EngineCore>();
+    e->setMetronome(false); e->setInstrument(0, int(Instrument::Drums)); e->setTrackMix(0, 1, 0, false, false); e->setFxChain(0, 0);
+    Arrangement a;
+    for (int k = 0; k < 6; ++k) { auto s = std::make_shared<Sample>(); s->rate = 48000; s->left = {0.05f * float(k + 1)}; a.zones.push_back({0, std::array{60, 64, 67, 72, 76, 79}[size_t(k)], s}); }
+    e->setArrangement(std::move(a)); run(*e, 9600);
+    return e;
+}
+static std::vector<int> sizes(const std::vector<std::pair<int, int>>& s) { std::vector<int> v; for (auto [at, k] : s) v.push_back(k / 10); return v; }
+
+static void arpeggiatorStepsExactly() {
+    const auto hold = [](EngineCore& e, std::initializer_list<int> keys) { for (int k : keys) e.post(note(0, k, Articulation::Open, 1.f)); };
+    // Standing still it starts at once, in sixteenths of 6000 frames at 120.
+    auto e = clicks(); e->setArp(0, arp(ArpSetting::Up, 4, 2)); hold(*e, {67, 60, 64});
+    auto s = steps(*e, 42000);
+    CHECK(sizes(s) == (std::vector<int>{1, 2, 3, 4, 5, 6, 1}));
+    for (size_t i = 0; i < s.size(); ++i) CHECK(s[i].first == int(i) * 6000);
+    e->post({Event::Type::NoteOff, 0, 64}); CHECK(sizes(steps(*e, 24000)) == (std::vector<int>{6, 1, 3, 4}));  // steps 7 to 10 of four notes
+    e->post({Event::Type::AllNotesOff}); CHECK(steps(*e, 24000).empty());
+
+    const auto order = [&](int o, int octaves, int frames = 48000) { auto x = clicks(); x->setArp(0, arp(o, 4, octaves)); hold(*x, {67, 60, 64}); return sizes(steps(*x, frames)); };
+    CHECK(order(ArpSetting::Down, 1) == (std::vector<int>{3, 2, 1, 3, 2, 1, 3, 2}));
+    CHECK(order(ArpSetting::UpDown, 1) == (std::vector<int>{1, 2, 3, 2, 1, 2, 3, 2}));
+    CHECK(order(ArpSetting::AsPlayed, 2) == (std::vector<int>{3, 1, 2, 6, 4, 5, 3, 1}));
+    const auto any = order(ArpSetting::Random, 1); CHECK(any.size() == 8 && *std::min_element(any.begin(), any.end()) >= 1 && *std::max_element(any.begin(), any.end()) <= 3);
+    CHECK(order(ArpSetting::Chord, 1, 12000) == (std::vector<int>{6, 6}));  // 1 + 2 + 3 at once
+
+    // The same as in ArpeggiatorTest.kt.
+    const auto random = ArpSetting::decode(arp(ArpSetting::Random, 4, 1)); int k = 0;
+    for (int want : {0, 3, 3, 0, 0, 3, 3, 3, 3, 4, 2, 0}) { CHECK(random.pick(5, 0, k) == want); ++k; }
+
+    // With the song running, on the song's own steps, swung, and not again until the next.
+    e = clicks(); e->setArp(0, arp(ArpSetting::Up, 2, 1, 80, 75)); e->post({Event::Type::Play});
+    run(*e, 1000); hold(*e, {60}); s = steps(*e, 47000);
+    CHECK(s.size() == 4 && s[0].first == 0 && s[1].first == 18000 - 1000 && s[2].first == 24000 - 1000 && s[3].first == 42000 - 1000);
+    e->post({Event::Type::NoteOff, 0, 60}); run(*e, 5000); hold(*e, {60});  // too late for beat 2
+    s = steps(*e, 43000); CHECK(!s.empty() && s[0].first == 66000 - 53000);
+    // Round the cycle it stays on the beat.
+    e = clicks(); e->setArp(0, arp(ArpSetting::Up, 0, 1)); e->setLoop(true, 0, 1.25); hold(*e, {60}); e->post({Event::Type::Play});
+    s = steps(*e, 60000); CHECK(s.size() == 4 && s[1].first == 24000 && s[2].first == 30000 && s[3].first == 54000);
+
+    // On a real instrument the gate lets go, and turning it off leaves nothing hanging.
+    auto p = engine(Instrument::DrawbarOrgan); p->setArp(0, arp(ArpSetting::Up, 0, 1, 25)); p->post(note(0, 60));
+    auto b = run(*p, 24000); CHECK(rms(b, 2000, 5000) > 0.01); CHECK(rms(b, 18000, 23000) < 1e-3);
+    p->setArp(0, 0); run(*p, 24000); b = run(*p, 24000); CHECK(rms(b, 0, 24000) < 1e-4);
+    p->post(note(0, 60)); b = run(*p, 24000); CHECK(rms(b, 12000, 24000) > 0.01);  // an ordinary key again
+    p->post({Event::Type::NoteOff, 0, 60}); run(*p, 24000); CHECK(rms(run(*p, 9600), 0, 9600) < 1e-4);
+}
+
 static void controlThreadRacesRender() {  // meaningful under ThreadSanitizer
     auto e = std::make_unique<EngineCore>();
     const auto ir = writeWav("race.wav", {1.f, 0.5f, 0.25f}, 48000);
@@ -437,7 +618,7 @@ static void controlThreadRacesRender() {  // meaningful under ThreadSanitizer
         for (int i = 0; i < 3000; ++i) {
             const int t = i & 3;
             e->post(note(t, 30 + i % 40)); e->setBpm(60 + i % 200); e->setTrackMix(t, 0.5f, 0.1f, i & 4, false);
-            e->setTimeSignature(5 + i % 3, 8); e->setWheel(t, i % kWheels, float(i % 5) * 0.25f); e->takePeak(t); (void)e->position(); e->setInstrument(t, i % 7);
+            e->setTimeSignature(5 + i % 3, 8); e->setWheel(t, i % kWheels, float(i % 5) * 0.25f); e->takePeak(t); (void)e->position(); (void)e->reduction(t, i % kNumFx); e->setArp(t, i & 16 ? arp(i % 6, i % 7, 1 + i % 4) : 0); e->setInstrument(t, i % 7);
             e->setFxChain(t, i & 8 ? allFx() : 0); e->setFxParam(t, i % kNumFx, i % kFxParams, float(i % 10));
             e->setSequence({{0, 1, 0, 60, Articulation::Open, 1.f}, {i % 5 * 0.1, 2, 1, 40, Articulation::Open, 1.f}});
             e->setLoop(i & 1, 0, 1);
@@ -1246,6 +1427,8 @@ int main() {
     pinchSquealsMuteDeepensStrokesDiffer();
     sequencedSlideIsContinuous();
     malformedTechniquesAreRefused();
+    limiterHoldsItsCeiling(); bandsAreTamedApart(); movementFollowsTheSong(); colourAndWidth(); limiterOwnsTheOutput();
+    arpeggiatorStepsExactly();
     controlThreadRacesRender();
 
     // Everything about notes must hold for the recordings as well.

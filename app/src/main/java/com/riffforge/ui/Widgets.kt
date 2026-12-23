@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.riffforge.R
 import com.riffforge.audio.ParamRange
 import com.riffforge.model.Instrument
@@ -72,6 +73,17 @@ fun StudioButton(
             .alpha(if (enabled) 1f else 0.35f),
         contentAlignment = Alignment.Center,
     ) { Icon(painterResource(icon), null, Modifier.size(size * 0.55f), tint = if (on) Color.Black else Studio.Text) }
+}
+
+/** A button with its name under the picture. */
+@Composable
+fun NamedButton(@DrawableRes icon: Int, name: String, enabled: Boolean, onClick: () -> Unit) = Column(
+    Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Studio.Raised).clickable(enabled, role = Role.Button, onClick = onClick)
+        .clearAndSetSemantics { contentDescription = name; role = Role.Button; if (enabled) onClick { onClick(); true } else disabled() }.alpha(if (enabled) 1f else 0.4f),
+    Arrangement.Center, Alignment.CenterHorizontally,
+) {
+    Icon(painterResource(icon), null, Modifier.size(20.dp), tint = Studio.Text)
+    Text(name, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp), color = Studio.Text, maxLines = 1)
 }
 
 @Composable

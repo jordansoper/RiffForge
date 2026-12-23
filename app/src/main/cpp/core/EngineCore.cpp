@@ -127,6 +127,9 @@ void EngineCore::setWheel(int t, int wheel, float v) noexcept {
     mParams[t].wheelMoves[wheel].fetch_add(1, std::memory_order_release);
 }
 
+void EngineCore::setArp(int t, uint32_t packed) noexcept { if (validTrack(t)) mParams[t].arp.store(packed, kRelaxed); }
+float EngineCore::reduction(int c, int fx) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx ? mChannels[c].fx.reduction(static_cast<FxType>(fx)) : 0.f; }
+
 void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
     if (!validTrack(t)) return;
     mParams[t].bus.store(bus >= 0 && bus < kBuses ? bus : -1, kRelaxed);
@@ -179,6 +182,117 @@ void EngineCore::chokeAll() noexcept {
             if (v.active()) v.choke();
     for (auto& p : mPlayers) p.fade(mSampleRate * 0.004f);
     mNumHeld = 0;
+    for (auto& a : mArps) a.ringing = 0;
+}
+
+// --- Arpeggiator --------------------------------------------------------------------
+
+void EngineCore::arpPlay(int t, const Arp::Key& key, int octave, double end) noexcept {
+    auto& a = mArps[t];
+    const int note = key.note + 12 * octave > 127 ? key.note : key.note + 12 * octave;
+    Technique technique = key.technique;
+    if (octave) technique.string = kAnyString;
+    noteOn(t, note, key.velocity, key.articulation, technique);
+    if (a.ringing < static_cast<int>(a.ring.size())) a.ring[a.ringing++] = {static_cast<uint8_t>(note), end};
+}
+
+void EngineCore::arpOn(int t, const Event& e) noexcept {
+    auto& a = mArps[t];
+    const Arp::Key key{e.note, e.velocity, e.articulation, e.technique};
+    for (int i = 0; i < a.count; ++i) if (a.keys[i].note == e.note) { a.keys[i] = key; return; }
+    if (a.count == static_cast<int>(a.keys.size())) return;
+    a.keys[a.count++] = key;
+    if (a.count == 1) {
+        a.step = 0;
+        if (!mTransport.playing()) { hushArp(t); a.clock = 0.0; a.tick = 0; return; }
+        // Just behind a step counts as on it, and otherwise the next one is waited for.
+        const double now = mTransport.position();
+        a.tick = a.set.next(now);
+        if (now - a.set.at(a.tick - 1) <= a.set.step * 0.25) --a.tick;
+    } else if (a.set.order == ArpSetting::Chord && a.step > 0 && arpBeat(t) - a.fired <= a.set.step * 0.25) {
+        arpPlay(t, key, a.octave, a.end);  // fingers never land together
+    }
+}
+
+bool EngineCore::arpOff(int t, int note) noexcept {
+    auto& a = mArps[t];
+    for (int i = 0; i < a.count; ++i) if (a.keys[i].note == note) {
+        std::move(a.keys.begin() + i + 1, a.keys.begin() + a.count, a.keys.begin() + i);
+        --a.count;
+        return true;
+    }
+    return false;
+}
+
+void EngineCore::hushArp(int t) noexcept {
+    auto& a = mArps[t];
+    for (int i = 0; i < a.ringing; ++i) noteOff(t, a.ring[i].note);
+    a.ringing = 0;
+}
+
+// The song has jumped: whatever is held goes on from there.
+void EngineCore::realignArps() noexcept {
+    for (int t = 0; t < kMaxTracks; ++t) {
+        hushArp(t);
+        mArps[t].tick = mArps[t].set.next(arpBeat(t));
+        mArps[t].fired = -1e18;
+    }
+}
+
+// Plays the steps due on this frame, and returns how many frames may pass before the next.
+int EngineCore::runArps(int maxFrames) noexcept {
+    double next = maxFrames;
+    for (int t = 0; t < kMaxTracks; ++t) {
+        auto& a = mArps[t];
+        const uint32_t packed = mParams[t].arp.load(kRelaxed);
+        if (packed != a.packed) {
+            a.packed = packed;
+            a.set = ArpSetting::decode(packed);
+            hushArp(t);
+            if (!a.set.on) a.count = 0;
+            a.tick = a.set.next(arpBeat(t));
+        }
+        if (!a.count && !a.ringing) continue;
+        const double now = arpBeat(t), inc = mTransport.increment();
+        const auto due = [&](double beat) {
+            const double f = std::ceil((beat - now) / inc - 1e-4);
+            if (f <= 0.0) return true;
+            next = std::min(next, f);
+            return false;
+        };
+        const auto end = [&] {
+            for (int i = 0; i < a.ringing;) {
+                if (due(a.ring[i].end)) { noteOff(t, a.ring[i].note); a.ring[i] = a.ring[--a.ringing]; } else ++i;
+            }
+        };
+        end();
+        if (a.count && due(a.set.at(a.tick))) {
+            hushArp(t);
+            const double at = a.set.at(a.tick), length = a.set.at(a.tick + 1) - at;
+            a.fired = now;
+            a.end = std::max(at + a.set.gate * length, now + 0.05 * length);
+            if (a.set.order == ArpSetting::Chord) {
+                a.octave = static_cast<int>(a.step % a.set.octaves);
+                for (int i = 0; i < a.count; ++i) arpPlay(t, a.keys[i], a.octave, a.end);
+            } else {
+                const int k = a.set.pick(a.count * a.set.octaves, a.step, a.tick);
+                int which = k % a.count;
+                if (a.set.order != ArpSetting::AsPlayed)  // the key with that many below it
+                    for (int i = 0; i < a.count; ++i) {
+                        int below = 0;
+                        for (int j = 0; j < a.count; ++j) below += a.keys[j].note < a.keys[i].note;
+                        if (below == k % a.count) { which = i; break; }
+                    }
+                arpPlay(t, a.keys[which], k / a.count, a.end);
+            }
+            ++a.step; ++a.tick;
+            due(a.set.at(a.tick));
+            end();
+        }
+    }
+    const int n = std::max(1, static_cast<int>(next));
+    if (!mTransport.playing()) for (auto& a : mArps) if (a.count || a.ringing) a.clock += n * mTransport.increment();
+    return n;
 }
 
 // --- Transport and sequencer -----------------------------------------------------
@@ -290,9 +404,11 @@ void EngineCore::handle(const Event& e) noexcept {
     if (e.type == Event::Type::Play || e.type == Event::Type::Seek || e.type == Event::Type::Stop) { ++mJumps; if (e.type != Event::Type::Stop) mClockStart = e.position; }
     switch (e.type) {
         case Event::Type::NoteOn:
-            if (validTrack(e.track)) noteOn(e.track, e.note, e.velocity, e.articulation, e.technique);
+            if (!validTrack(e.track)) break;
+            if (ArpSetting::decode(mParams[e.track].arp.load(kRelaxed)).on) { mArps[e.track].set = ArpSetting::decode(mArps[e.track].packed = mParams[e.track].arp.load(kRelaxed)); arpOn(e.track, e); }
+            else noteOn(e.track, e.note, e.velocity, e.articulation, e.technique);
             break;
-        case Event::Type::NoteOff: if (validTrack(e.track)) noteOff(e.track, e.note); break;
+        case Event::Type::NoteOff: if (validTrack(e.track) && !arpOff(e.track, e.note)) noteOff(e.track, e.note); break;
         case Event::Type::Play:
             chokeAll();
             releaseWheels();
@@ -303,14 +419,16 @@ void EngineCore::handle(const Event& e) noexcept {
             mRecordFrom = e.recordFrom < 0.0 ? e.position : e.recordFrom;
             mRecordTo = e.recordTo;
             mCapturing = false;
+            realignArps();
             break;
         case Event::Type::Seek:
             if (mTransport.playing()) chokeAll();
             locate(e.position, e.position);
             mCountInEnd = -1e18;
+            if (mTransport.playing()) realignArps();
             break;
-        case Event::Type::Stop: mTransport.stop(); chokeAll(); mRecording = mCapturing = false; break;
-        case Event::Type::AllNotesOff: chokeAll(); break;
+        case Event::Type::Stop: mTransport.stop(); chokeAll(); for (auto& a : mArps) a.count = 0; mRecording = mCapturing = false; break;
+        case Event::Type::AllNotesOff: chokeAll(); for (auto& a : mArps) a.count = 0; break;
     }
 }
 
@@ -397,6 +515,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
             mCountInEnd = -1e18;
             locate(start, start);
             releaseWheels();
+            realignArps();
             ++mLaps;
         }
     }
@@ -544,7 +663,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
     // Once voices and effect tails have died away, an idle channel costs nothing. The next sound finds
     // its levels already there, not on their way from what they were.
-    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) { ch.asleep = true; return; }
+    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) { if (!ch.asleep) ch.fx.rest(); ch.asleep = true; return; }
     if (ch.asleep) {
         ch.asleep = false;
         ch.gainL = goalL; ch.gainR = goalR;
@@ -552,7 +671,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     }
 
     const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
-    ch.fx.process(p.chain.load(kRelaxed), ch.values, mTransport.increment() * 60.0 * mSampleRate,
+    ch.fx.process(p.chain.load(kRelaxed), ch.values, mFxTime,
                   validTrack(source) ? mKeys[source].data() : nullptr, ch.left.data(), ch.right.data(), frames);
 
     float peak = 0.f, raw = 0.f;
@@ -594,7 +713,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         std::fill_n(c.right.begin(), frames, 0.f);
     }
     for (int pos = 0; pos < frames;) {
-        const int n = mTransport.playing() ? runDueEvents(frames - pos) : frames - pos;
+        const int n = runArps(mTransport.playing() ? runDueEvents(frames - pos) : frames - pos);
         turnWheels(mTransport.position(), n);
         for (int t = 0; t < kMaxTracks; ++t)
             for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
@@ -634,15 +753,22 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         if (keyed & (2u << t)) for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
 
     auto& master = mChannels[kMasterChannel];
+    const double inc = mTransport.increment();
+    mFxTime = {inc * 60.0 * mSampleRate, mTransport.position() - inc * frames, mTransport.playing()};
     for (int c = 0; c < kMasterChannel; ++c) processChannel(c, frames, master.left.data(), master.right.data());
     const int key = static_cast<int>(master.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
-    master.fx.process(mParams[kMasterChannel].chain.load(kRelaxed), master.values, mTransport.increment() * 60.0 * mSampleRate,
+    const uint64_t chain = mParams[kMasterChannel].chain.load(kRelaxed);
+    master.fx.process(chain, master.values, mFxTime,
                       validTrack(key) ? mKeys[key].data() : nullptr, master.left.data(), master.right.data(), frames);
 
+    // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.
+    bool limited = false;
+    for (int s = 0; s < kFxSlots; ++s) limited |= static_cast<uint8_t>(chain >> (8 * s)) == static_cast<int>(FxType::Limiter) + 1;
+    const auto tame = [&](float x) { return limited ? std::clamp(x, -1.f, 1.f) : softClip(x); };
     float peakL = 0.f, peakR = 0.f;
     for (int i = 0; i < frames; ++i) {
         mMaster += (mGain[kMasterChannel] - mMaster) * mGainSmooth;
-        const float l = softClip(master.left[i] * mMaster + mClick[i]), r = softClip(master.right[i] * mMaster + mClick[i]);
+        const float l = tame(master.left[i] * mMaster + mClick[i]), r = tame(master.right[i] * mMaster + mClick[i]);
         peakL = std::max(peakL, std::fabs(l)); peakR = std::max(peakR, std::fabs(r));
         if (channels == 1) out[i] = 0.5f * (l + r);
         else {

@@ -54,6 +54,11 @@ struct Biquad {
         const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q);
         set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
     }
+    // What the two halves of a Crossover add up to.
+    void allPass(float hz, float q, float sr) {
+        const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q);
+        set(1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al);
+    }
     void peak(float hz, float q, float db, float sr) {
         const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q), A = std::pow(10.f, db / 40);
         set(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
@@ -64,6 +69,15 @@ struct Biquad {
         set(A * ((A + 1) - (A - 1) * c + k), s * 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - k),
             (A + 1) + (A - 1) * c + k, s * -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - k);
     }
+};
+
+// Splits a signal in two (Linkwitz-Riley, 24 dB an octave). The halves add up to it, shifted only in phase.
+struct Crossover {
+    Biquad lp[2], hp[2];
+    void design(float hz, float sr) { for (auto& f : lp) f.lowPass(hz, 0.70710678f, sr); for (auto& f : hp) f.highPass(hz, 0.70710678f, sr); }
+    float low(float x, int ch) { return lp[1].tick(lp[0].tick(x, ch), ch); }
+    float high(float x, int ch) { return hp[1].tick(hp[0].tick(x, ch), ch); }
+    void clear() { for (int i = 0; i < 2; ++i) { lp[i].clear(); hp[i].clear(); } }
 };
 
 // Polyphase IIR half-band filter (about 69 dB rejection) for 2x up/down-sampling.

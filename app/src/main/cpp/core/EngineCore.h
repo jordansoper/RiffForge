@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "Arp.h"
 #include "Arrangement.h"
 #include "Fx.h"
 #include "SampleRing.h"
@@ -66,6 +67,8 @@ public:
     // A keyboard's wheel or pedal (Lane::Bend and so on). It takes over from what the song has for it, until
     // playback next starts or goes round the cycle.
     void setWheel(int track, int wheel, float value) noexcept;
+    // Plays the keys held on a track one after another; `packed` is as ArpSetting reads it. The song's notes come arpeggiated.
+    void setArp(int track, uint32_t packed) noexcept;
     // Where a track goes: a bus, or -1 for the stereo output, plus a post-fader level to each bus.
     void setRouting(int track, int bus, const std::array<float, kBuses>& sends) noexcept;
 
@@ -83,6 +86,8 @@ public:
     Clock clock() const noexcept;
     // Peak since the last call. Indexed by channel; the master has two, left and right.
     float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
+    // How far a compressor, limiter or the like turns a channel down, in dB.
+    float reduction(int channel, int fx) const noexcept;
     static constexpr int kMeters = kChannels + 1;
     // What a channel gave in the last block, after its fader. Only for whoever calls render().
     const float* left(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].left.data(); }
@@ -121,6 +126,7 @@ private:
         std::atomic<float> gain{0.7f}, pan{0.f};
         std::atomic<bool> mute{false}, solo{false};
         std::atomic<uint64_t> chain{0};
+        std::atomic<uint32_t> arp{0};
         std::array<std::atomic<float>, kWheels> wheels{0.f, 0.f, 1.f, 0.f};
         std::array<std::atomic<uint32_t>, kWheels> wheelMoves{};
         std::array<std::atomic<NeuralUnit*>, NeuralUnit::KindCount> neural{};
@@ -131,6 +137,26 @@ private:
     void handle(const Event& e) noexcept;
     void noteOn(int track, int note, float velocity, Articulation art, const Technique& technique) noexcept;
     void noteOff(int track, int note, int string = kAnyString) noexcept;
+    struct Arp {
+        struct Key { uint8_t note = 0; float velocity = 0.f; Articulation articulation{}; Technique technique{}; };
+        struct Ring { uint8_t note; double end; };
+        uint32_t packed = 0;
+        ArpSetting set{};
+        std::array<Key, kVoicesPerTrack> keys{};  // in the order they went down
+        int count = 0, ringing = 0;
+        std::array<Ring, kVoicesPerTrack> ring{};
+        int64_t step = 0, tick = 0;  // since the keys went down; the next one of the song
+        double clock = 0.0;          // beats since then, for when the song stands still
+        double fired = -1e18, end = 0.0;
+        int octave = 0;
+    };
+    void arpOn(int t, const Event& e) noexcept;
+    bool arpOff(int t, int note) noexcept;
+    void arpPlay(int t, const Arp::Key& key, int octave, double end) noexcept;
+    void hushArp(int t) noexcept;
+    void realignArps() noexcept;
+    int runArps(int maxFrames) noexcept;
+    double arpBeat(int t) const noexcept { return mTransport.playing() ? mTransport.position() : mArps[t].clock; }
     void chokeAll() noexcept;
     void locate(double position, double firstNote) noexcept;
     bool playSample(Instrument type, int track, int note, float velocity) noexcept;
@@ -188,6 +214,7 @@ private:
         double speed = 1.0;   // of a sample, as bent
     };
     std::array<Wheels, kMaxTracks> mWheels{};
+    std::array<Arp, kMaxTracks> mArps{};
     Transport mTransport;
     Arrangement* mSong;
     size_t mCursor = 0, mClipCursor = 0, mTempoCursor = 0, mMeterCursor = 0;
@@ -205,6 +232,7 @@ private:
     double mMeterStart = 0.0;
     int64_t mNextClick = 0;
     double mCountInEnd = -1e18;
+    FxTime mFxTime{};
     float mSampleRate = 48000.f, mGainSmooth = 0.f, mMaster = 0.f;
     float mClickPhase = 0.f, mClickInc = 0.f, mClickEnv = 0.f, mClickDecay = 1.f;
     uint32_t mAge = 0;

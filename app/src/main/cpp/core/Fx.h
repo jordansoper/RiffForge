@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <vector>
 
 #include "Dsp.h"
@@ -12,7 +13,8 @@ constexpr int kFxParams = 8;
 constexpr int kFxSlots = 8;
 
 // Ordinals and parameter order are shared with Kotlin (model/Effects.kt). Append only.
-enum class FxType : uint8_t { Gate, Compressor, Overdrive, Amp, Eq, Chorus, Delay, Reverb, Neural, Count };
+enum class FxType : uint8_t { Gate, Compressor, Overdrive, Amp, Eq, Chorus, Delay, Reverb, Neural,
+                              Limiter, Multiband, DeEsser, Phaser, Flanger, Tremolo, Filter, Crusher, Image, Count };
 constexpr int kNumFx = static_cast<int>(FxType::Count);
 
 struct FxRange { float min, max, def; };
@@ -21,15 +23,22 @@ extern const FxRange kFxRanges[kNumFx][kFxParams];
 
 using FxValues = std::array<float, kFxParams>;
 
+// Where a block begins, so that what moves in time with the song starts each bar the same way.
+struct FxTime { double bpm = 120.0, beat = 0.0; bool playing = false; };
+
 // One track's effects: at most one instance of each type, run in a user-defined order.
 class FxRack {
 public:
     void prepare(float sampleRate);  // allocates; never call from the audio thread
-    // `chain` holds one byte per slot: type + 1 in the low nibble, 0x80 = bypassed, 0 = empty.
+    // `chain` holds one byte per slot: type + 1 in the low seven bits, 0x80 = bypassed, 0 = empty.
     // What the Neural effect runs. Null or empty passes audio through. Audio thread.
     void setNeural(NeuralUnit* capture, NeuralUnit* impulse) { mCapture = capture; mImpulse = impulse; mNeural.fade = 0.f; }
     // `key` is what a sidechained compressor listens to, or null.
-    void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, double bpm, const float* key, float* l, float* r, int n);
+    void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const float* key, float* l, float* r, int n);
+
+    // How far a dynamics effect is turning the level down, in dB. Any thread.
+    float reduction(FxType t) const { return mReduction[static_cast<size_t>(t)].load(std::memory_order_relaxed); }
+    void rest() { for (auto& r : mReduction) r.store(0.f, std::memory_order_relaxed); }
 
 private:
     // Circular delay that reads as silence until written, so "clearing" it is free.
@@ -75,6 +84,18 @@ private:
     void delay(const FxValues&, double bpm, float*, float*, int);
     void reverb(const FxValues&, float*, float*, int);
     void neural(const FxValues&, float*, float*, int);
+    void limiter(const FxValues&, float*, float*, int);
+    void multiband(const FxValues&, float*, float*, int);
+    void deEsser(const FxValues&, float*, float*, int);
+    void phaser(const FxValues&, float*, float*, int);
+    void flanger(const FxValues&, float*, float*, int);
+    void tremolo(const FxValues&, const FxTime&, float*, float*, int);
+    void filter(const FxValues&, const FxTime&, float*, float*, int);
+    void crusher(const FxValues&, float*, float*, int);
+    void image(const FxValues&, float*, float*, int);
+    void reduced(FxType t, float db) { mReduction[static_cast<size_t>(t)].store(db, std::memory_order_relaxed); }
+    // Turns `phase` into where the block begins and returns how far it goes in a sample. `sync` 0 runs at `hz`.
+    float sweep(double& phase, float sync, float hz, const FxTime& time) const;
 
     float mSr = 48000.f;
     uint32_t mEnabled = 0;
@@ -97,6 +118,27 @@ private:
     Line mDelay[2]; float mDelayLp[2]{}, mDelaySamples = 0.f;
     static constexpr int kLines = 8;
     Line mPre; std::array<Line, kLines> mFdn; std::array<int, kLines> mFdnLen{}; std::array<float, kLines> mFdnLp{};
+
+    std::array<std::atomic<float>, kNumFx> mReduction{};
+    // Looks ahead: the gain is already down when a peak arrives. `need` is what each sample asks for, `least` the
+    // positions of the lowest still in the window, and `gain` the eased result, whose average is applied.
+    struct {
+        std::vector<float> x[2], need, gain;
+        std::vector<int64_t> least;
+        int64_t n = 0, head = 0, tail = 0;
+        int size = 0, mask = 0;
+        double sum = 0.0;
+        float env = 1.f, drive = 0.f;
+        std::array<std::array<float, 12>, 3> between{};  // for the peaks between samples
+    } mLim;
+    struct { dsp::Crossover low, high; dsp::Biquad align; std::array<float, 3> gain{}; } mMulti;
+    struct { dsp::Crossover split; float gain = 0.f, env = 0.f; } mDeEss;
+    struct { std::array<std::array<float, 12>, 2> z{}; float last[2]{}, lfo = 0.f; } mPhaser;
+    Line mFlange[2]; float mFlangeLfo = 0.f;
+    struct { double phase = 0.0; float gain[2]{1.f, 1.f}; } mTrem;
+    struct { double phase = 0.0; float a[2]{}, b[2]{}, env = 0.f; } mFilter;
+    struct { float held[2]{}, count = 1.f; } mCrush;
+    struct { Line line; dsp::Biquad cut; } mImage;
 };
 
 }  // namespace riff

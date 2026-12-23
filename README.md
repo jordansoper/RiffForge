@@ -2,14 +2,14 @@
 
 A music studio for Android foldables that works the way Logic Pro does. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 10.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.6.** Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 18 plug-ins with up to eight per channel, an arpeggiator, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 31 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Regions with Flex edits hold a second copy of their part. Imports are limited to 15 minutes.
-- **MIDI clock** on external MIDI tracks.
+- **MIDI clock** on external MIDI tracks, and arpeggiating keys played by hand on them. Their regions are arpeggiated.
 - **Punching in by hand.** The range has to be set before recording starts.
 - **Crossfades between takes.** Inside a take folder, parts are joined with a fixed fade of 4 ms.
 - **All of Live Loops.** Audio cannot be recorded straight into a cell, cells all share one start setting, and a cell either loops or plays once.
@@ -17,6 +17,17 @@ Not built:
 - **All controllers on MIDI import.** Pitch bend, mod wheel, expression and channel pressure come in; the others do not.
 - **Per-note bends (MPE) and polyphonic aftertouch** from a keyboard.
 - **A Write mode for automation,** which would erase everything it passes. Use Latch.
+
+## Options, undo and redo
+
+- **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there.
+- **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
+
+## Arpeggiator and plug-ins
+
+- **Arpeggiator:** add it with *+* on the plug-ins page, or turn on *Arp* beside the keys. It has seven rates, six orders, one to four octaves, note length and swing. *Latch* keeps a chord going when you let go. Regions keep the chords, and *Write notes into regions* turns what you hear into ordinary notes. MIDI export has it as heard.
+- **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms, which is not made up for on the others, so it is best on the main output or a bus.
+- **Also** a multiband compressor, de-esser, phaser, flanger, tremolo and auto-pan, auto filter, bitcrusher and stereo image. Tremolo and Auto Filter can run in time with the song. Plug-ins that turn the level down show by how much.
 
 ## Wheels and recorded automation
 

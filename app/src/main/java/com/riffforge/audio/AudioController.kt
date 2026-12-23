@@ -109,6 +109,9 @@ object AudioController {
     val position: Double get() = NativeEngine.position()
     fun takePeaks(out: FloatArray) = NativeEngine.takePeaks(out)
 
+    /** How far an effect that levels is turning a channel down, in dB. */
+    fun reduction(slot: Int, type: EffectType) = NativeEngine.reduction(slot, type.ordinal)
+
     private val live = EngineLink(0)
 
     /** The project as last sent, with its stacks worked in. */

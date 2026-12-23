@@ -98,7 +98,7 @@ private fun SceneHeader(vm: DawViewModel, s: Scene) {
     var renaming by remember { mutableStateOf(false) }
     Row(
         Modifier.width(CellWidth).fillMaxHeight().padding(2.dp).clip(RoundedCornerShape(6.dp)).background(Studio.Raised)
-            .clickable(role = Role.Button) { vm.launchScene(s.id) }.semantics { contentDescription = "Launch ${s.name}" },
+            .holdable("Scene options", Role.Button, { menu = true }) { vm.launchScene(s.id) }.semantics { contentDescription = "Launch ${s.name}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_play), null, Modifier.padding(start = 6.dp).size(14.dp), tint = Studio.Play)
@@ -108,7 +108,8 @@ private fun SceneHeader(vm: DawViewModel, s: Scene) {
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true })
                 DropdownMenuItem({ Text("Duplicate scene") }, { menu = false; vm.edit { it.duplicateScene(s.id) } }, enabled = vm.project.scenes.size < MaxScenes)
-                DropdownMenuItem({ Text("Delete scene") }, { menu = false; vm.edit { it.deleteScene(s.id) } }, enabled = vm.project.scenes.size > 1)
+                DeleteItem("Delete scene", vm.project.scenes.size > 1) { menu = false; vm.deleteScene(s) }
+                UndoItems(vm) { menu = false }
             }
         }
     }

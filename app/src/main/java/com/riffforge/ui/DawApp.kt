@@ -43,6 +43,7 @@ fun DawApp(vm: DawViewModel = viewModel()) {
             HorizontalDivider(color = Studio.Line)
             if (split) SplitWorkspace(vm) else SinglePane(vm)
         }
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.BottomCenter) { DeletedBar(vm, Modifier.padding(bottom = 56.dp)) }
         if (vm.fading != null) FadeDialog(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
         if (vm.addingTrack) NewTrackDialog(vm) { vm.addingTrack = false }

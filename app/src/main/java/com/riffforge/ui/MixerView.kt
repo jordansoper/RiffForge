@@ -67,10 +67,12 @@ private val StripModifier = Modifier.width(92.dp).fillMaxHeight().padding(end = 
 @Composable
 private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: () -> Unit, stack: Stack? = null) {
     val selected = t.id == vm.trackId
+    var menu by remember { mutableStateOf(false) }
     Column(
-        StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).clickable { vm.selectTrack(t.id) }.padding(4.dp),
+        StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).holdable("Channel options", onHold = { vm.selectTrack(t.id); menu = true }) { vm.selectTrack(t.id) }.padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (stack != null) StackMenu(vm, stack, menu) { menu = false } else TrackMenu(vm, t, menu) { menu = false }
         if (inserts) {
             if (t.instrument.hasAudio) Inserts(vm, t, onOpenPlugins, 112.dp)
             else Box(Modifier.height(112.dp)) { InsertSlot("MIDI ch ${t.midiOut.channel + 1}", t.midiOut.device != null) { vm.selectTrack(t.id); onOpenPlugins() } }
@@ -100,19 +102,24 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
 @Composable
 private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, height: androidx.compose.ui.unit.Dp) =
     Column(Modifier.fillMaxWidth().height(height).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; onOpenPlugins() } }
+        t.arp?.let { InsertSlot("Arpeggiator", it.on) { vm.selectTrack(t.id); vm.arpOpen = true; onOpenPlugins() } }
+        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; onOpenPlugins() } }
         if (t.effects.size < MaxInserts) InsertSlot("+ Insert", false) { vm.selectTrack(t.id); onOpenPlugins() }
     }
 
 /** A folder stack's fader works on its tracks' own, so there is nothing to insert or pan. */
 @Composable
-private fun FolderStrip(vm: DawViewModel, s: Stack, inserts: Boolean) = Column(
-    StripModifier.background(Color(0xFF2A2A2E)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+private fun FolderStrip(vm: DawViewModel, s: Stack, inserts: Boolean) {
+  var menu by remember { mutableStateOf(false) }
+  Column(
+    StripModifier.background(Color(0xFF2A2A2E)).holdable("Stack options", onHold = { menu = true }) {}.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
 ) {
+    StackMenu(vm, s, menu) { menu = false }
     if (inserts) Box(Modifier.height(112.dp), Alignment.Center) { Text(s.kind.label, style = MaterialTheme.typography.labelSmall, color = Studio.Dim) }
     Fader(s.gain, "${s.name} volume", vm.live, vm.project.members(s).map { it.slot }.toIntArray(), Modifier.weight(1f), false, joined = true) { vm.setStackGain(s, it) }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { StackMuteSolo(vm, s) }
     StackName(vm, s)
+}
 }
 
 @Composable

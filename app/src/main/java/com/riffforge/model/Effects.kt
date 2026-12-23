@@ -48,7 +48,31 @@ enum class EffectType(val label: String, val params: List<ParamSpec>) {
         ParamSpec("Input", "dB"), ParamSpec("Bass"), ParamSpec("Mid"), ParamSpec("Treble"), ParamSpec("Presence"), ParamSpec("Level", "dB"),
         ParamSpec("Image", choices = listOf("Mono", "Stereo")), ParamSpec("Cabinet", choices = listOf("Off", "4x12", "IR file")),
     )),
+    Limiter("Limiter", listOf(ParamSpec("Gain", "dB"), ParamSpec("Ceiling", "dB"), ParamSpec("Release", "ms", log = true))),
+    Multiband("Multiband Comp", listOf(
+        ParamSpec("Low thresh.", "dB"), ParamSpec("Mid thresh.", "dB"), ParamSpec("High thresh.", "dB"), ParamSpec("Ratio", ":1", log = true),
+        ParamSpec("Low to mid", "Hz", log = true), ParamSpec("Mid to high", "Hz", log = true), ParamSpec("Make-up", "dB"), ParamSpec("Mix", "%"),
+    )),
+    DeEsser("De-esser", listOf(ParamSpec("Frequency", "Hz", log = true), ParamSpec("Threshold", "dB"), ParamSpec("Range", "dB"), ParamSpec("Hear", choices = listOf("Result", "What is cut")))),
+    Phaser("Phaser", listOf(ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Feedback", "%"), ParamSpec("Mix", "%"), ParamSpec("Stages", choices = listOf("4", "6", "8", "12")))),
+    Flanger("Flanger", listOf(ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Feedback", "%"), ParamSpec("Mix", "%"))),
+    Tremolo("Tremolo", listOf(
+        ParamSpec("Rate", "Hz", log = true), ParamSpec("Depth", "%"), ParamSpec("Sync", choices = Sweeps),
+        ParamSpec("Shape", choices = listOf("Sine", "Triangle", "Square", "Ramp")), ParamSpec("Image", choices = listOf("Together", "Side to side")),
+    )),
+    Filter("Auto Filter", listOf(
+        ParamSpec("Cutoff", "Hz", log = true), ParamSpec("Resonance", "%"), ParamSpec("Envelope", "%"), ParamSpec("LFO depth", "%"), ParamSpec("Rate", "Hz", log = true), ParamSpec("Mix", "%"),
+        ParamSpec("Sync", choices = Sweeps), ParamSpec("Type", choices = listOf("Low pass", "Band pass", "High pass")),
+    )),
+    Crusher("Bitcrusher", listOf(ParamSpec("Drive", "dB"), ParamSpec("Bits"), ParamSpec("Downsample", "×", log = true), ParamSpec("Mix", "%"))),
+    Image("Stereo Image", listOf(ParamSpec("Width", "%"), ParamSpec("Spread", "%"), ParamSpec("Mono below", "Hz", log = true)));
+
+    /** Whether it turns the level down, by an amount worth showing. */
+    val reduces get() = this == Compressor || this == Limiter || this == Multiband || this == DeEsser
 }
+
+/** How long an effect takes for one sweep; the knob is used if it is free. */
+private val Sweeps get() = listOf("Free", "1/1", "1/2", "1/4", "1/8", "1/8 T", "1/16")
 
 /** The engine packs a chain into 64 bits, one byte per insert. */
 const val MaxInserts = 8
@@ -132,6 +156,19 @@ val ChainPresets = listOf(
     ChainPreset("Shared Reverb", Mixing, listOf(fx(EffectType.Eq, 0 to 200, 7 to 9000), fx(EffectType.Reverb, 0 to 60, 3 to 100))),
     ChainPreset("Parallel Crush", Mixing, listOf(fx(EffectType.Compressor, 0 to -34, 1 to 10, 2 to 2, 3 to 80, 4 to 10))),
     ChainPreset("Mix Glue", Mixing, listOf(fx(EffectType.Compressor, 0 to -14, 1 to 2, 2 to 30, 3 to 150, 4 to 1.5), fx(EffectType.Eq, 0 to 28, 6 to 1))),
+    ChainPreset("Loud and Clean", setOf(Instrument.Master), listOf(
+        fx(EffectType.Eq, 0 to 28), fx(EffectType.Multiband, 0 to -22, 1 to -20, 2 to -22, 3 to 1.8, 6 to 1), fx(EffectType.Limiter, 0 to 5, 1 to -1),
+    )),
+    ChainPreset("Safety Limiter", Mixing, listOf(fx(EffectType.Limiter))),
+    ChainPreset("Clear Vocal", setOf(Instrument.Audio), listOf(
+        fx(EffectType.Eq, 0 to 90, 4 to 3500, 5 to 1.5, 6 to 1.5), fx(EffectType.Compressor, 0 to -24, 1 to 3, 2 to 8, 4 to 4), fx(EffectType.DeEsser), fx(EffectType.Reverb, 0 to 45, 2 to 25, 3 to 12),
+    )),
+    ChainPreset("Lo-fi", Kits + Pianos + Synths, listOf(fx(EffectType.Crusher, 1 to 10, 2 to 3, 3 to 60), fx(EffectType.Filter, 0 to 4500, 1 to 10, 3 to 0), fx(EffectType.Compressor, 0 to -22, 1 to 4, 4 to 2))),
+    ChainPreset("Pulsing Synth", Synths, listOf(fx(EffectType.Filter, 0 to 900, 3 to 55, 6 to 4), fx(EffectType.Tremolo, 1 to 45, 2 to 4), fx(EffectType.Delay, 0 to 3, 3 to 22), fx(EffectType.Image))),
+    ChainPreset("Auto Wah", setOf(Instrument.Guitar, Instrument.ElectricPiano, Instrument.Bass, Instrument.SynthBass), listOf(
+        fx(EffectType.Filter, 0 to 350, 1 to 65, 2 to 60, 3 to 0, 7 to 1), fx(EffectType.Compressor, 4 to 4),
+    )),
+    ChainPreset("Seventies Phase", setOf(Instrument.Guitar, Instrument.ElectricPiano, Instrument.DrawbarOrgan), listOf(fx(EffectType.Phaser), fx(EffectType.Reverb, 0 to 45, 3 to 16))),
     ChainPreset("Dark Cinematic", Pianos + Synths + Orchestra, listOf(
         fx(EffectType.Eq, 6 to -8, 7 to 5000), fx(EffectType.Delay, 0 to 4, 3 to 20), fx(EffectType.Reverb, 0 to 80, 3 to 40),
     )),

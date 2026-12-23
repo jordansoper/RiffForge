@@ -93,10 +93,9 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
     val on = sum != null && sum.id == vm.trackId
     val color = stackColor(s)
     var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp).background(if (on) Color(0xFF48484D) else Color(0xFF2A2A2E))
-            .clickable { if (sum != null) vm.selectTrack(sum.id) else vm.toggleStack(s) }
+            .holdable("Stack options", onHold = { menu = true }) { if (sum != null) vm.selectTrack(sum.id) else vm.toggleStack(s) }
             .semantics { selected = on; contentDescription = "${s.name} stack" },
     ) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(color))
@@ -108,18 +107,7 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
                     Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) {
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
-                    DropdownMenu(menu, { menu = false }) {
-                        val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
-                        item("Rename") { renaming = true }
-                        if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.pane = Pane.Plugins }
-                        val other = if (sum == null) StackKind.Summing else StackKind.Folder
-                        item("Change to ${other.label}") { vm.convertStack(s, other) }
-                        item("Move up") { vm.edit { it.moveLine(s.id, -1) } }
-                        item("Move down") { vm.edit { it.moveLine(s.id, 1) } }
-                        HorizontalDivider()
-                        item("Flatten stack") { vm.edit { it.flattenStack(s.id) } }
-                        item("Delete stack and its tracks") { vm.edit { it.deleteStack(s.id) } }
-                    }
+                    StackMenu(vm, s, menu) { menu = false }
                 }
             }
             if (vm.automating && sum != null) AutomationTarget(vm, sum, Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp))
@@ -130,5 +118,4 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
             }
         }
     }
-    if (renaming) NameDialog("Rename stack", s.name, { renaming = false }) { n -> vm.edit { it.renameStack(s.id, n) } }
 }

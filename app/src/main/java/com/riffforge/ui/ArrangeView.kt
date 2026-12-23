@@ -20,13 +20,16 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.audio.AudioController
@@ -93,13 +96,10 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
     val selected = t.id == vm.trackId
     val color = Studio.track(t.slot)
     var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    var sampling by remember { mutableStateOf(false) }
-    var stacking by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(RowHeight).padding(bottom = 1.dp)
             .background(if (selected) Color(0xFF48484D) else Studio.Panel)
-            .clickable { vm.selectTrack(t.id) }
+            .holdable("Track options", onHold = { if (t.instrument.isTrack) { vm.selectTrack(t.id); menu = true } }) { vm.selectTrack(t.id) }
             .semantics { this.selected = selected; contentDescription = "${t.name} track" },
     ) {
         if (inside) Box(Modifier.width(10.dp).fillMaxHeight().background(vm.project.stackOf(t)?.let(::stackColor)?.copy(alpha = 0.45f) ?: Studio.Panel))
@@ -115,27 +115,7 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
                     Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
-                    DropdownMenu(menu, { menu = false }) {
-                        val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
-                        if (t.instrument.hasNotes && t.instrument.hasAudio) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
-                        item("Rename") { renaming = true }
-                        item("Duplicate") { vm.duplicateTrack(t.id) }
-                        item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.pane = Pane.Plugins }
-                        item("Delete") { vm.deleteTrack(t.id) }
-                        if (t.instrument.isKit || t.instrument == Instrument.Sampler) item("Samples") { sampling = true }
-                        HorizontalDivider()
-                        item("New track stack…") { stacking = true }
-                        vm.project.stacks.filter { it.id != t.stack }.forEach { s -> item("Move into ${s.name}") { vm.edit { it.moveToStack(t.id, s.id) } } }
-                        if (t.stack != null) item("Take out of stack") { vm.edit { it.moveToStack(t.id, null) } }
-                        item("Move up") { vm.edit { it.moveLine(t.id, -1) } }
-                        item("Move down") { vm.edit { it.moveLine(t.id, 1) } }
-                        if (t.instrument.hasNotes) {
-                            HorizontalDivider()
-                            RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k ->
-                                item("${if (k == t.regionKind) "✓ " else ""}New regions: ${k.label}") { vm.setTrack(null, t.id) { it.copy(regionKind = k) } }
-                            }
-                        }
-                    }
+                    TrackMenu(vm, t, menu) { menu = false }
                 }
             }
             if (vm.automating) AutomationTarget(vm, t, Modifier.fillMaxWidth().padding(end = 6.dp))
@@ -148,9 +128,6 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
             }
         }
     }
-    if (stacking) StackDialog(vm, t) { stacking = false }
-    if (sampling) SamplesDialog(vm, t) { sampling = false }
-    if (renaming) NameDialog("Rename track", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }
 
 @Composable
@@ -206,6 +183,7 @@ private fun Ruler(vm: DawViewModel, view: TimeViewport, modifier: Modifier) {
     }
 }
 
+private class Held(val at: Offset, val beat: Double, val region: Boolean)
 private enum class Drag { Pending, Pan, Move, Resize, Transform, FadeIn, FadeOut }
 
 @Composable
@@ -215,8 +193,20 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
     val open by rememberUpdatedState(onOpenRegion)
     var draft by remember { mutableStateOf<Region?>(null) }
     val waves by AudioController.waveforms.collectAsState()
+    val haptic = LocalHapticFeedback.current
+    // What a held finger was on.
+    var held by remember { mutableStateOf<Held?>(null) }
+    held?.let { h ->
+        val close = { held = null }
+        Box(Modifier.offset { IntOffset(h.at.x.toInt(), h.at.y.toInt()) }.size(1.dp)) {
+            DropdownMenu(true, close) {
+                if (h.region) { RegionItems(vm, close) } else if (vm.track?.instrument?.hasNotes == true) MenuItem("New region here") { close(); vm.track?.let { vm.newRegionAt(it.id, h.beat) } }
+                UndoItems(vm, close)
+            }
+        }
+    }
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Arrangement. Double-tap an empty lane to add a region." }.pointerInput(Unit) {
+        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Arrangement. Double-tap an empty lane to add a region. Hold a region for its options." }.pointerInput(Unit) {
             var lastTap = 0L
             var lastTapAt = Offset.Zero
             awaitEachGesture {
@@ -231,8 +221,18 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     if (min(a, b) > 20.dp.toPx()) null else r to if (a <= b) Drag.FadeIn else Drag.FadeOut
                 }
                 var mode = Drag.Pending
+                var time = down.uptimeMillis
                 while (true) {
-                    val e = awaitPointerEvent()
+                    val e = if (mode != Drag.Pending) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                    if (e == null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (hit != null) vm.selectRegion(hit.id) else { vm.selectTrack(track.id); vm.selectRegion(null) }
+                        held = Held(down.position, beat, hit != null)
+                        // The rest of the touch does nothing.
+                        do { val rest = awaitPointerEvent(); rest.changes.forEach { it.consume() } } while (rest.changes.any { it.pressed })
+                        return@awaitEachGesture
+                    }
+                    time = e.changes[0].uptimeMillis
                     val pressed = e.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
                     if (pressed.size > 1) { mode = Drag.Transform; draft = null }

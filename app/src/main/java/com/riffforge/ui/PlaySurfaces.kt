@@ -118,6 +118,7 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
             TextToggle("Oct −", "Octave down", false, { octave = max(0, octave - 1) }, height = 36.dp)
             Text("C$octave", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge)
             TextToggle("Oct +", "Octave up", false, { octave = minOf(7, octave + 1) }, height = 36.dp)
+            ArpButton(vm, track)
             WheelButtons(vm, track)
             if (track.instrument.isStringed) ArticulationButtons(vm, track)
         }
@@ -182,6 +183,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
             extra()
             TuningMenu(vm, track)
             ArticulationButtons(vm, track)
+            ArpButton(vm, track)
             WheelButtons(vm, track)
             if (!bass) TextToggle("Power chord", "Power chord", chord, { vm.powerChord = !vm.powerChord }, height = 36.dp)
         }

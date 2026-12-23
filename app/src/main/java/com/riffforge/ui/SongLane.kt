@@ -117,14 +117,14 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
     val item = @Composable { text: String, on: Boolean, f: () -> Unit -> DropdownMenuItem({ Text(text) }, { close(); f() }, enabled = on) }
     if (r == null) { DropdownMenuItem({ Text("Tap a region to select it first") }, close, enabled = false); return }
     if (vm.cell != null) {
-        item("Delete cell", true, vm::deleteRegion)
+        DeleteItem("Delete cell") { close(); vm.deleteRegion() }
         if (r.generated) { HorizontalDivider(); ConvertItems(vm, r, close) }
         return
     }
+    DeleteItem("Delete region") { close(); vm.deleteRegion() }
     item("Split region at playhead", vm.canSplit, vm::splitRegion)
     item("Join with next region", vm.project.joinable(r.id) != null, vm::joinRegion)
     item("Duplicate region", true, vm::duplicateRegion)
-    item("Delete region", true, vm::deleteRegion)
     item("Copy to Live Loops", true, vm::regionToGrid)
     if (r.isFolder) {
         HorizontalDivider()

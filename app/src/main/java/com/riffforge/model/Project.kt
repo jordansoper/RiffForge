@@ -150,6 +150,8 @@ data class Track(
     val autoMode: AutoMode = AutoMode.Read,
     /** How far the pitch wheel goes, in semitones either way. */
     val bendRange: Int = 2,
+    /** Null if the track has none. */
+    val arp: Arpeggiator? = null,
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

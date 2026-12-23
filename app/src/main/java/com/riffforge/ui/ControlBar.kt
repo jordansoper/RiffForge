@@ -40,8 +40,8 @@ fun ControlBar(vm: DawViewModel, compact: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioButton(R.drawable.ic_metronome, "Metronome", vm::toggleMetronome, on = vm.metronome, active = Studio.Click)
             TextToggle("1234", "Count-in", vm.countIn, { vm.countIn = !vm.countIn }, active = Studio.Click, height = 40.dp)
-            StudioButton(R.drawable.ic_undo, "Undo", vm::undo, enabled = vm.canUndo)
-            StudioButton(R.drawable.ic_redo, "Redo", vm::redo, enabled = vm.canRedo)
+            NamedButton(R.drawable.ic_undo, "Undo", vm.canUndo, vm::undo)
+            NamedButton(R.drawable.ic_redo, "Redo", vm.canRedo, vm::redo)
         }
     }
     if (compact) Column(Modifier.fillMaxWidth().background(Studio.Panel).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

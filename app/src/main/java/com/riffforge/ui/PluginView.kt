@@ -35,6 +35,9 @@ private val EffectType.color: Color
         EffectType.Gate -> Color(0xFF8E9BAA); EffectType.Compressor -> Color(0xFF55A7F0); EffectType.Overdrive -> Color(0xFF5FC46B)
         EffectType.Amp -> Color(0xFFE5703F); EffectType.Eq -> Color(0xFF4CC3C0); EffectType.Chorus -> Color(0xFF8D83F2)
         EffectType.Delay -> Color(0xFFD9A92F); EffectType.Reverb -> Color(0xFFC07BE0); EffectType.Neural -> Color(0xFFF0605A)
+        EffectType.Limiter -> Color(0xFFFF8A65); EffectType.Multiband -> Color(0xFF4F9BE8); EffectType.DeEsser -> Color(0xFF7FB6D9)
+        EffectType.Phaser -> Color(0xFFB48CF5); EffectType.Flanger -> Color(0xFF7C9CF7); EffectType.Tremolo -> Color(0xFFE88BB4)
+        EffectType.Filter -> Color(0xFF63C7A2); EffectType.Crusher -> Color(0xFFE0605F); EffectType.Image -> Color(0xFF56C2DC)
     }
 
 /** The selected track's signal chain, left to right, with the chosen plug-in open below. */
@@ -44,6 +47,7 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (track == null) { EmptyHint("Add a track to give it plug-ins."); return }
     if (!track.instrument.hasAudio) { MidiOutPanel(vm, track, modifier); return }
     val slot = track.effects.find { it.type == vm.effect } ?: track.effects.find { it.type == EffectType.Neural || it.type == EffectType.Amp } ?: track.effects.firstOrNull()
+    val arp = track.arp != null && (vm.arpOpen || slot == null)
     Column(modifier.background(Studio.Window)) {
         Row(
             Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp),
@@ -51,16 +55,17 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
         ) {
             if (track.instrument.hasNotes) TextToggle("Sounds", "Change sound", false, { vm.browsing = true }, height = 40.dp)
             PresetMenu(vm, track)
+            ArpChip(vm, track, arp)
             track.effects.forEach { e ->
                 key(e.type) {
-                    ChainChip(e, e.type == slot?.type, { vm.effect = e.type }) {
+                    ChainChip(e, !arp && e.type == slot?.type, { vm.effect = e.type; vm.arpOpen = false }) {
                         vm.setEffects(track.id) { l -> l.map { if (it.type == e.type) it.copy(bypassed = !it.bypassed) else it } }
                     }
                 }
             }
             AddEffect(vm, track)
         }
-        if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
+        if (arp) ArpPanel(vm, track) else if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
     }
 }
 
@@ -71,7 +76,7 @@ private fun PresetMenu(vm: DawViewModel, track: Track) {
         TextToggle("Presets", "Chain presets", false, { open = true }, height = 40.dp)
         DropdownMenu(open, { open = false }) {
             ChainPresets.filter { track.instrument in it.instruments }.forEach { p ->
-                DropdownMenuItem({ Text(p.name) }, { open = false; vm.effect = null; vm.setEffects(track.id) { p.effects } })
+                DropdownMenuItem({ Text(p.name) }, { open = false; vm.effect = null; vm.arpOpen = false; vm.setEffects(track.id) { p.effects } })
             }
         }
     }
@@ -81,10 +86,12 @@ private fun PresetMenu(vm: DawViewModel, track: Track) {
 private fun AddEffect(vm: DawViewModel, track: Track) {
     var open by remember { mutableStateOf(false) }
     val missing = if (track.effects.size >= MaxInserts) emptyList() else EffectType.entries.filter { t -> track.effects.none { it.type == t } }
+    val arp = track.instrument.hasNotes && track.arp == null
     Box {
-        StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty())
+        StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty() || arp)
         DropdownMenu(open, { open = false }) {
-            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.setEffects(track.id) { it + newEffect(t) } }) }
+            if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
+            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
         }
     }
 }
@@ -133,6 +140,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
             StudioButton(R.drawable.ic_delete, "Remove ${type.label}", { vm.effect = null; vm.setEffects(track.id) { l -> l.filter { it.type != type } } }, size = 36.dp)
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (type.reduces) Reduction(vm, track.slot, type)
             if (type == EffectType.Eq) EqCurve(type.color, value)
             if (type == EffectType.Neural) NeuralFiles(vm, track, slot)
             if (type == EffectType.Compressor) Sidechain(vm, track, value(SidechainParam).roundToInt()) { set(SidechainParam, it.toFloat()) }
@@ -154,6 +162,20 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
                 }
             }
         }
+    }
+}
+
+/** How far the level is being turned down right now. */
+@Composable
+private fun Reduction(vm: DawViewModel, slot: Int, type: EffectType) {
+    DisposableEffect(slot, type) { vm.live.watched = slot to type; onDispose { vm.live.watched = null } }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Reduction", Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+        Canvas(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF101214)).semantics { contentDescription = "Gain reduction" }) {
+            for (db in listOf(3, 6, 12)) drawLine(Color(0x44FFFFFF), Offset(size.width * db / 24, 0f), Offset(size.width * db / 24, size.height))
+            drawRect(type.color, size = androidx.compose.ui.geometry.Size(size.width * (vm.live.reduction / 24).coerceIn(0f, 1f), size.height))
+        }
+        Text("%.1f dB".format(-vm.live.reduction).replace("-0.0", "0.0"), Modifier.width(60.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -19,6 +19,8 @@ internal class EngineLink(private val target: Long) {
     }
 
     private fun sendChannel(slot: Int, before: Track?, now: Track?, neural: (Int, EffectSlot?) -> Unit) {
+        // Only the live engine is played by hand.
+        if (target == 0L && before?.arping != now?.arping) NativeEngine.setArp(slot, now?.arping?.encode() ?: 0)
         if (now == null) {
             neural(slot, null)
             NativeEngine.setFxChain(target, slot, 0)
@@ -42,7 +44,7 @@ internal class EngineLink(private val target: Long) {
 
     /** Bends and slides are timed in seconds, so a new tempo needs the notes worked out again. */
     fun sameArrangement(a: Project, b: Project): Boolean {
-        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.cells, it.strings, it.instrument.isStringed, it.heardAutomation, it.samples, it.bendRange) } }
+        val parts = { p: Project -> p.channels.map { listOf(it.slot, it.regions, it.cells, it.strings, it.instrument.isStringed, it.heardAutomation, it.samples, it.bendRange, it.arping) } }
         return a.bpm == b.bpm && a.timeSignature == b.timeSignature && a.tempoChanges == b.tempoChanges && a.meterChanges == b.meterChanges &&
             ((a.tracks === b.tracks && a.buses === b.buses && a.master === b.master) || parts(a) == parts(b))
     }
