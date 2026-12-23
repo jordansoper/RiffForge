@@ -1,5 +1,7 @@
 package com.riffforge.audio
 
+import java.nio.ByteBuffer
+
 /** Raw JNI surface. Signatures are checked at load time against cpp/jni/jni_bridge.cpp. */
 internal object NativeEngine {
     init {
@@ -44,6 +46,8 @@ internal object NativeEngine {
 
     /** [kind]: 0 amp capture, 1 cabinet impulse. An empty path unloads. */
     external fun loadNeural(target: Long, channel: Int, kind: Int, path: String): String?
+    /** Decodes a pack of recordings from a direct buffer. The instrument is synthesised until then. */
+    external fun loadInstrument(instrument: Int, pack: ByteBuffer): String?
     /** Holds a WAV file in memory for arrangements to use. */
     external fun loadSample(path: String): String?
     external fun dropSample(path: String)

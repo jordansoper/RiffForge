@@ -98,7 +98,7 @@ val ChainPresets = listOf(
     )),
     ChainPreset("Clean Bass", setOf(Instrument.Bass), listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
     ChainPreset("Punchy Metal Kit", setOf(Instrument.Drums), listOf(
-        fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -4, 4 to 3500, 5 to 3, 6 to 3),
+        fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -2, 4 to 3500, 5 to 1.5, 6 to 1),
         fx(EffectType.Reverb, 0 to 30, 1 to 45, 3 to 10),
     )),
     ChainPreset("Huge Room Kit", setOf(Instrument.Drums), listOf(

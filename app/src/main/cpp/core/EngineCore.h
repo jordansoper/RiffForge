@@ -145,6 +145,7 @@ private:
     // Audio-thread state.
     std::vector<float> mStringMemory;
     std::array<std::array<Voice, kVoicesPerTrack>, kMaxTracks> mVoices;
+    std::array<std::array<uint8_t, 128>, kMaxTracks> mTakes{};  // times each note was played
     std::array<Player, kPlayers> mPlayers{};
     std::array<Channel, kChannels> mChannels;
     std::array<float, kChannels> mGain{}, mPan{};  // after automation

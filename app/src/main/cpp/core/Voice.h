@@ -2,6 +2,7 @@
 #include <array>
 
 #include "Dsp.h"
+#include "Instruments.h"
 #include "Types.h"
 
 namespace riff {
@@ -65,12 +66,14 @@ public:
 
     void attach(float* lines);
     void seed(uint32_t s) { mRng.s = s | 1u; }
+    // `take` counts the times this note has been played, so repeats use different recordings.
     void start(Instrument type, int note, float velocity, Articulation art, const Technique& technique,
-               float sampleRate, uint32_t age);
+               float sampleRate, uint32_t age, unsigned take = 0);
     // Moves a ringing string to a new note without picking it again.
-    void slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age);
+    void slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age, unsigned take = 0);
     void release();  // note-off
     void choke();    // ~4 ms fade, used on retrigger and stop
+    void damp();     // the same drum struck again, or a hand on the hats: quick, but not cut dead
     void kill() { mActive = false; }
     void render(float* left, float* right, int frames);  // adds into the buffers
 
@@ -99,6 +102,22 @@ private:
     void renderDrum(float*, float*, int);
     void renderPiano(float*, float*, int);
     void renderSynth(float*, float*, int);
+    // Recorded instruments: up to two takes sounding, two more fading out after a slur, and
+    // the fretted note under a pinch harmonic.
+    struct Take {
+        const Recording* recording = nullptr;  // null when silent
+        double pos = 0.0;
+        float root = 0.f, shift = 0.f;  // the note it sounds; semitones to add to the voice's pitch
+        float step = 1.f, stepInc = 0.f, gain = 0.f, env = 1.f, envInc = 0.f;
+        int wait = 0;  // frames
+    };
+    static constexpr int kTakes = 5, kUnder = 4;
+    void startRecorded(Articulation art, unsigned take);
+    void slurRecorded(Articulation art, unsigned take, float seconds);
+    void setTake(int slot, const InstrumentPack::Pick& pick, float gain, float shift);
+    void steer(int frames);
+    template <int Channels> bool readTake(Take& t, float* left, float* right, int frames);
+    void renderRecorded(float*, float*, int);
     float decay(float t60) const { return dsp::decayCoef(t60, mSampleRate); }
 
     Instrument mType = Instrument::Guitar;
@@ -124,6 +143,12 @@ private:
     int mControlLeft = 0, mPoint = 0;
     float mRatio = 1.f, mDetune = 1.f;       // harmonic number, second take's tuning
     float mClock = 0.f, mGlide = 0.f, mGlideStep = 0.f, mPitch = 0.f, mVibrato = 0.f;
+
+    const InstrumentPack* mPack = nullptr;  // null for a synthesised voice
+    std::array<Take, kTakes> mTakes{};
+    bool mTracks = false, mDark = false;    // follows pitch; filtered
+    float mPower = 0.f;                     // how loud the voice is now, squared
+    float mShade[4]{}, mShadeCut = 1.f, mShadeFloor = 1.f, mShadeDecay = 1.f;
 
     std::array<Partial, kPartials> mPartials{};
     int mNumPartials = 0;

@@ -13,6 +13,12 @@ enum class Instrument(val label: String) {
     val isStringed get() = this == Guitar || this == Bass
     val hasNotes get() = this < Audio
     val isTrack get() = this < Bus
+
+    /** The bundled recordings it plays, in assets/instruments. The rest are synthesised. */
+    val pack get() = when (this) {
+        Guitar -> "guitar"; Bass -> "bass"; Drums -> "drums"; Piano -> "piano"; ElectricPiano -> "rhodes"
+        else -> null
+    }
 }
 
 /** Ordinals are shared with cpp/core/Types.h. Append only. */

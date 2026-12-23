@@ -10,7 +10,7 @@ include(../nam.cmake)
 enable_testing()
 
 function(add_engine_test name sanitizer)
-  add_executable(${name} engine_tests.cpp ../core/Arrangement.cpp ../core/EngineCore.cpp ../core/Offline.cpp ../core/Recorder.cpp ../core/Sample.cpp ../core/Voice.cpp ../core/Fx.cpp ../core/Neural.cpp)
+  add_executable(${name} engine_tests.cpp ../core/Arrangement.cpp ../core/EngineCore.cpp ../core/Instruments.cpp ../core/Offline.cpp ../core/Recorder.cpp ../core/Sample.cpp ../core/Voice.cpp ../core/Fx.cpp ../core/Neural.cpp)
   add_nam(${name}_nam)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
   target_link_libraries(${name} PRIVATE ${name}_nam Threads::Threads)

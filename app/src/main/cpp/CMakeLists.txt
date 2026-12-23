@@ -17,6 +17,7 @@ add_library(riffforge SHARED
     audio/AudioEngine.cpp
     core/Arrangement.cpp
     core/EngineCore.cpp
+    core/Instruments.cpp
     core/Offline.cpp
     core/Recorder.cpp
     core/Sample.cpp

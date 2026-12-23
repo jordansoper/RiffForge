@@ -1,4 +1,28 @@
-RiffForge includes the open-source software below. Its synthesis and other effects are original.
+RiffForge includes the recordings and open-source software below. Its synthesis and other effects are original.
+
+INSTRUMENT RECORDINGS
+All were trimmed, levelled and converted for RiffForge; the drums were also equalised, and the guitar and bass retuned.
+
+Grand Piano: Salamander Grand Piano by Alexander Holm.
+https://github.com/sfzinstruments/SalamanderGrandPiano
+Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+
+Electric Piano: samples are from jRhodes3c and jRhodes3d by Jeffrey Learman, a 1977 Rhodes Mark I Stage 73.
+https://github.com/sfzinstruments/jlearman.jRhodes3c
+https://github.com/sfzinstruments/jlearman.jRhodes3d
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Metal Guitar: Electric Guitar FSBS (direct) by FreePats, CC0.
+https://github.com/freepats/electric-guitar-FSBS-direct
+
+Bass Guitar, Drum Kit, muted strings and pick scrapes: Growlybass, Big Rusty Drums and Emilyguitar by Karoryfer Samples, CC0.
+https://github.com/sfzinstruments
+
+
+DR_FLAC
+https://github.com/mackron/dr_libs
+By David Reid. Public domain.
+
 
 NEURAL AMP MODELER CORE
 https://github.com/sdatkinson/NeuralAmpModelerCore

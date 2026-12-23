@@ -8,7 +8,7 @@ constexpr int kMaxTracks = 16;
 constexpr int kBuses = 4;
 // Mixer channels: the tracks, then the buses, then the stereo output.
 constexpr int kFirstBus = kMaxTracks, kMasterChannel = kFirstBus + kBuses, kChannels = kMasterChannel + 1;
-constexpr int kVoicesPerTrack = 10;
+constexpr int kVoicesPerTrack = 16;
 constexpr int kMaxBlock = 256;  // internal processing block, callbacks are split to fit
 
 // Ordinals are shared with Kotlin (model/Project.kt). Append only.

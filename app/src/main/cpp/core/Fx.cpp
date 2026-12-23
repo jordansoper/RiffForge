@@ -58,11 +58,14 @@ void FxRack::ToneStack::design(const FxValues& v, float sr) {
     mid.peak(620.f, 0.8f, (v[2] - 5.f) * 2.4f, sr);
     treble.shelf(true, 2600.f, (v[3] - 5.f) * 2.2f, sr);
     presence.peak(4200.f, 0.9f, (v[4] - 5.f) * 1.8f, sr);
-    cab[0].highPass(78.f, 0.9f, sr);  // approximates a close-miked closed-back 4x12
-    cab[1].peak(120.f, 1.0f, 6.f, sr);
-    cab[2].peak(430.f, 0.9f, -3.f, sr);
-    cab[3].peak(2300.f, 1.0f, 1.5f, sr);
-    cab[4].lowPass(4000.f, 0.75f, sr);
+    // A close-miked closed-back 4x12, shaped after real reamped guitar: cone thump, scooped
+    // mids, bite around 3 kHz, then a steep fall that hides the fizz of a clipped signal.
+    cab[0].highPass(60.f, 0.9f, sr);
+    cab[1].peak(95.f, 0.8f, 6.5f, sr);
+    cab[2].peak(900.f, 0.55f, -9.f, sr);
+    cab[3].peak(2750.f, 1.4f, 7.f, sr);
+    cab[4].lowPass(5000.f, 0.7f, sr);
+    cab[5].lowPass(5200.f, 0.6f, sr);
 }
 
 // Recomputes filter coefficients, only when a knob actually moved.

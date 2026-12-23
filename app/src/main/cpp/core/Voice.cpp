@@ -89,7 +89,7 @@ void Voice::attach(float* lines) {
     mStrings[1].attach(lines + PluckedString::kLineSize);
 }
 
-void Voice::start(Instrument type, int note, float velocity, Articulation art, const Technique& technique, float sr, uint32_t age) {
+void Voice::start(Instrument type, int note, float velocity, Articulation art, const Technique& technique, float sr, uint32_t age, unsigned take) {
     mTechnique = technique; mChoked = mScrape = mMoving = false;
     mRatio = mDetune = 1.f; mClock = mGlide = mGlideStep = mPitch = mVibrato = 0.f; mPoint = mControlLeft = 0;
     mType = type; mNote = note; mAge = age; mSampleRate = sr; mVelocity = velocity;
@@ -99,6 +99,8 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mGate = 1.f; mGateDecay = 1.f;
     mNoise = 0.f; mNoiseDecay = 1.f; mHpState = 0.f;
     mPanL = mPanR = 1.f;
+    mPack = InstrumentPack::get(type);
+    if (mPack) { startRecorded(art, take); return; }
     switch (type) {
         case Instrument::Guitar: startString(false, art); break;
         case Instrument::Bass: startString(true, art); break;
@@ -114,7 +116,8 @@ void Voice::release() {
     float t = 0.25f;
     if (mType == Instrument::Guitar || mType == Instrument::Bass) t = 0.08f;  // fretting hand lifts
     if (mType == Instrument::Pad) t = 1.4f;
-    mGateDecay = decay(t);
+    if (mPack && mType == Instrument::Piano) t = 0.45f;  // felt meets a real string less abruptly
+    mGateDecay = std::min(mGateDecay, decay(t));
 }
 
 void Voice::choke() {
@@ -123,9 +126,16 @@ void Voice::choke() {
     mGateDecay = std::min(mGateDecay, decay(0.004f));
 }
 
+void Voice::damp() {
+    if (!mPack || mType != Instrument::Drums) { choke(); return; }
+    mReleasing = true;
+    mGateDecay = std::min(mGateDecay, decay(0.12f));
+}
+
 void Voice::render(float* l, float* r, int frames) {
     if (!mActive) return;
-    switch (mType) {
+    if (mPack) renderRecorded(l, r, frames);
+    else switch (mType) {
         case Instrument::Guitar:
         case Instrument::Bass: renderString(l, r, frames); break;
         case Instrument::Drums: renderDrum(l, r, frames); break;
@@ -197,7 +207,7 @@ void Voice::startString(bool bass, Articulation art) {
     mAttackInc = 1.f / (0.0006f * mSampleRate);
 }
 
-void Voice::slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age) {
+void Voice::slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age, unsigned take) {
     const float from = 12.f * std::log2(mHz * mRatio) + mPitch;
     mNote = note; mAge = age; mTechnique = technique;
     mHz = midiToHz(note);
@@ -210,6 +220,12 @@ void Voice::slur(int note, float velocity, Articulation art, const Technique& te
     const float seconds = art == Articulation::Slide ? 0.03f + 0.008f * std::min(12.f, std::fabs(mGlide)) : 0.003f;
     mGlideStep = mGlide / std::max(1.f, seconds * mSampleRate / kControl);
 
+    mReleasing = mChoked = false;
+    mGateDecay = 1.f;
+    mGate = std::max(mGate, 0.9f);  // the finger was barely off the string
+    mVelocity = std::max(mVelocity, velocity);
+    if (mPack) { slurRecorded(art, take, seconds); return; }
+
     const bool bass = mType == Instrument::Bass;
     const float t60 = bass ? 9.f : 7.f, damping = bass ? 0.22f : 0.10f;
     const float energy = art == Articulation::Slide ? 0.06f : art == Articulation::Tap ? 0.55f : 0.32f;
@@ -218,9 +234,6 @@ void Voice::slur(int note, float velocity, Articulation art, const Technique& te
         mStrings[i].setDecay(t60);
         mStrings[i].strike(0.35f, 0.3f + 0.3f * velocity, energy * velocity, mRng);
     }
-    mReleasing = mChoked = false;
-    mGateDecay = 1.f;
-    mGate = std::max(mGate, 0.9f);  // the finger was barely off the string
     mNoise = art == Articulation::Slide ? 0.f : 0.03f; mNoiseDecay = decay(0.006f);
     mBody = 0.f;
     mAmp = std::max(mAmp, velocity); mAmpDecay = decay(t60 * 1.5f);
@@ -250,7 +263,7 @@ void Voice::updatePitch() {
     mPitch = bendAt(mClock) + vibrato + mGlide;
     const float hz = mHz * std::exp2(mPitch / 12.f);
     mInc[0] = hz / mSampleRate;
-    if (mScrape) return;
+    if (mScrape || mPack) return;
     mStrings[0].glide(hz * mRatio, mSampleRate, kControl);
     if (mDouble) mStrings[1].glide(hz * mRatio * mDetune, mSampleRate, kControl);
 }
@@ -300,6 +313,197 @@ void Voice::renderString(float* l, float* r, int frames) {
         mNoise *= mNoiseDecay; mBody *= mBodyDecay; mAmp *= mAmpDecay; mGate *= mGateDecay;
     }
     if (mAmp < kSilence) mActive = false;
+}
+
+// --- Recorded instruments ---------------------------------------------------------
+
+void Voice::setTake(int slot, const InstrumentPack::Pick& pick, float gain, float shift) {
+    auto& t = mTakes[static_cast<size_t>(slot)];
+    t = {};
+    t.recording = pick.recording;
+    if (!pick.recording) return;
+    t.root = pick.pitch;
+    t.shift = shift;
+    t.gain = gain * pick.recording->gain;
+}
+
+void Voice::startRecorded(Articulation art, unsigned take) {
+    using Pack = InstrumentPack;
+    const bool guitar = mType == Instrument::Guitar, strings = guitar || mType == Instrument::Bass;
+    mTakes.fill({});
+    mDouble = guitar;
+    mDark = false;
+    mTracks = true;
+    mPower = 0.f;
+    std::fill(std::begin(mShade), std::end(mShade), 0.f);
+    mAttack = 1.f;
+    if (!strings) {
+        const float level = mType == Instrument::Drums ? mVelocity : std::pow(mVelocity, 1.4f);
+        setTake(0, mPack->pick(Pack::Note, mNote, mVelocity, take), level * (mType == Instrument::Drums ? 1.f : mType == Instrument::Piano ? 2.6f : 2.f), 0.f);
+        if (mType == Instrument::ElectricPiano) mGateDecay = decay(16.f);  // the recordings loop before they die away
+        steer(0);
+        return;
+    }
+    mMoving = mTechnique.moves();
+    mPitch = mMoving ? bendAt(0.f) : 0.f;
+    float level = (guitar ? 1.25f : 2.f) * mVelocity, shift = 0.f, tone = mVelocity;
+    auto kind = Pack::Note;
+    switch (art) {
+        case Articulation::PalmMute: {  // the palm soaks up highs fast and leaves a low thump
+            const float depth = mTechnique.muteDepth;
+            mDark = true;
+            mShadeCut = onePole(9000.f - 4000.f * depth, mSampleRate);
+            mShadeFloor = onePole(2200.f - 1400.f * depth, mSampleRate);
+            mShadeDecay = decay(0.30f - 0.15f * depth);
+            mGateDecay = decay(0.95f * std::pow(0.3f, depth));
+            level *= 1.5f;
+            break;
+        }
+        case Articulation::Harmonic:  // touching the 7th fret leaves the third harmonic ringing, almost pure
+            shift = 19.02f;
+            mDark = true;
+            mShadeCut = mShadeFloor = onePole(9.f * mHz, mSampleRate);
+            level *= 2.f;
+            break;
+        case Articulation::Dead: kind = Pack::Dead; level *= 0.55f; break;
+        case Articulation::Pinch: {
+            // The thumb kills all but one high partial; players aim for a squeal around 1.5 kHz.
+            float n = std::clamp(std::round(1500.f / mHz), 3.f, 8.f);
+            if (n == 7.f) n = 6.f;  // the seventh sounds out of tune
+            shift = 12.f * std::log2(n);
+            // Some of the fretted note survives, and growls against it.
+            setTake(kUnder, mPack->pick(Pack::Note, mNote, mVelocity, take + 1), 0.6f * level, 0.f);
+            break;
+        }
+        case Articulation::Scrape:
+            kind = Pack::Scrape;
+            mScrape = mMoving = true;
+            mPitch = bendAt(0.f);
+            break;
+        case Articulation::Legato: case Articulation::Slide: case Articulation::Tap:
+            tone *= 0.6f; level *= art == Articulation::Tap ? 0.85f : 0.6f;  // nothing was ringing to slur from
+            break;
+        default: break;
+    }
+    // Upstrokes hit the string less hard.
+    if (mTechnique.stroke == Technique::Up) { level *= 0.86f; tone *= 0.9f; }
+    else if (mTechnique.stroke == Technique::Down) level *= 1.04f;
+    mTracks = kind == Pack::Note;
+    const int note = kind == Pack::Scrape ? 60 : static_cast<int>(std::lround(static_cast<float>(mNote) + shift));
+    for (int i = 0; i < (mDouble ? 2 : 1); ++i) {
+        // The second take is another recording, picked slightly late and never quite in tune.
+        const auto pick = mPack->pick(kind, note, tone, take + (i ? 2u : 0u));
+        setTake(i, pick, level, shift + (i ? 0.03f + 0.02f * mRng.bipolar() : 0.f));
+        if (i) mTakes[1].wait = static_cast<int>((0.004f + 0.007f * mRng.unipolar()) * mSampleRate);
+    }
+    steer(0);
+}
+
+// The ringing recording hands over to one of the new note, joined after its pick attack.
+void Voice::slurRecorded(Articulation art, unsigned take, float seconds) {
+    const bool slide = art == Articulation::Slide;
+    const float now = std::sqrt(mPower), floor = (slide ? 0.10f : 0.25f) * mVelocity;
+    mTracks = true;
+    mTakes[kUnder].envInc = -1.f / (0.02f * mSampleRate);
+    for (int i = 0; i < (mDouble ? 2 : 1); ++i) {
+        auto& old = mTakes[static_cast<size_t>(i + 2)];
+        old = mTakes[static_cast<size_t>(i)];
+        const float fade = (slide ? std::max(0.012f, 0.7f * seconds) : 0.008f) * mSampleRate;
+        old.envInc = -1.f / fade;
+        old.shift = old.shift > 1.f ? 0.f : old.shift;  // a harmonic turns into the plain string
+        const auto pick = mPack->pick(InstrumentPack::Note, mNote, 0.8f * mVelocity, take + (i ? 2u : 0u));
+        if (!pick.recording) continue;
+        const float match = std::max(now, floor * 0.1f) / std::max(1e-5f, pick.recording->settled);
+        setTake(i, pick, std::clamp(match, 0.05f, 2.f * mVelocity), i ? 0.03f + 0.02f * mRng.bipolar() : 0.f);
+        auto& t = mTakes[static_cast<size_t>(i)];
+        t.pos = Recording::kSettled * pick.recording->rate;
+        t.env = 0.f;
+        t.envInc = 1.f / fade;
+    }
+    if (mDark) mShadeFloor = 1.f;  // the palm or the finger is off
+    mShadeCut = 1.f;
+    mDark = false;
+    steer(0);
+}
+
+// Aims every take at the voice's pitch, reaching it in `frames`; at once if that is 0.
+void Voice::steer(int frames) {
+    for (auto& t : mTakes) {
+        if (!t.recording) continue;
+        const float semitones = mTracks ? static_cast<float>(mNote) + mPitch + t.shift - t.root : mScrape ? mPitch : 0.f;
+        const float step = std::exp2(semitones / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
+        if (mType == Instrument::Drums) t.step = std::exp2((static_cast<float>(mNote) - t.root) / 12.f) * static_cast<float>(t.recording->rate) / mSampleRate;
+        else if (frames == 0) t.step = step;
+        t.stepInc = frames ? (step - t.step) / static_cast<float>(frames) : 0.f;
+    }
+}
+
+// Adds a take to the buffers. Returns false once it has nothing more to play.
+template <int Channels>
+bool Voice::readTake(Take& t, float* l, float* r, int n) {
+    const auto& rec = *t.recording;
+    const int16_t* pcm = rec.pcm.data();
+    int i = 0;
+    if (t.wait > 0) { i = std::min(n, t.wait); t.wait -= i; }
+    for (; i < n; ++i) {
+        const auto k = static_cast<int64_t>(t.pos);
+        if (k >= rec.frames) return false;
+        const auto f = static_cast<float>(t.pos - static_cast<double>(k));
+        const int16_t* p = pcm + k * Channels;
+        const auto at = [&](int c) {  // four-point Hermite
+            const float a = k > 0 ? p[c - Channels] : 0.f, b = p[c], d = p[c + Channels], e = p[c + 2 * Channels];
+            const float c1 = 0.5f * (d - a), c2 = a - 2.5f * b + 2.f * d - 0.5f * e, c3 = 0.5f * (e - a) + 1.5f * (b - d);
+            return ((c3 * f + c2) * f + c1) * f + b;
+        };
+        const float g = t.gain * t.env;
+        const float x = at(0) * g;
+        l[i] += x;
+        r[i] += Channels == 2 ? at(Channels - 1) * g : x;
+        t.pos += t.step;
+        t.step += t.stepInc;
+        if (rec.loopEnd && t.pos >= static_cast<double>(rec.loopEnd)) t.pos -= static_cast<double>(rec.loopEnd - rec.loopStart);
+        t.env += t.envInc;
+        if (t.env >= 1.f) { t.env = 1.f; t.envInc = 0.f; }
+        if (t.env <= 0.f && t.envInc < 0.f) return false;
+    }
+    return true;
+}
+
+void Voice::renderRecorded(float* l, float* r, int frames) {
+    const float follow = 1.f - std::exp(-1.f / (0.02f * mSampleRate));
+    for (int from = 0; from < frames;) {
+        int n = std::min(frames - from, kControl);
+        if (mMoving) {
+            if (mControlLeft <= 0) { updatePitch(); steer(kControl); mControlLeft = kControl; }
+            n = std::min(n, mControlLeft);
+            mControlLeft -= n;
+        }
+        // Pinches and slurs overlap takes; a double-tracked pair stays on its own sides.
+        float a[kControl]{}, b[kControl]{}, unused[kControl];
+        bool sounding = false;
+        for (int i = 0; i < kTakes; ++i) {
+            auto& t = mTakes[static_cast<size_t>(i)];
+            if (!t.recording) continue;
+            float *left = a, *right = b;
+            if (mDouble && i < kUnder) (i & 1 ? left : right) = unused;
+            if (left == unused || right == unused) std::fill_n(unused, n, 0.f);
+            const bool more = t.recording->channels == 2 ? readTake<2>(t, left, right, n) : readTake<1>(t, left, right, n);
+            if (more) sounding = true; else t.recording = nullptr;
+        }
+        for (int i = 0; i < n; ++i) {
+            if (mDark) {
+                mShade[0] += (a[i] - mShade[0]) * mShadeCut; mShade[1] += (mShade[0] - mShade[1]) * mShadeCut;
+                mShade[2] += (b[i] - mShade[2]) * mShadeCut; mShade[3] += (mShade[2] - mShade[3]) * mShadeCut;
+                a[i] = mShade[1]; b[i] = mShade[3];
+                mShadeCut = mShadeFloor + (mShadeCut - mShadeFloor) * mShadeDecay;
+            }
+            mPower += (a[i] * a[i] - mPower) * follow;
+            l[from + i] += a[i] * mGate; r[from + i] += b[i] * mGate;
+            mGate *= mGateDecay;
+        }
+        if (!sounding) { mActive = false; return; }
+        from += n;
+    }
 }
 
 // --- Drums ----------------------------------------------------------------------

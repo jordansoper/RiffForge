@@ -2,7 +2,7 @@
 
 Metal-focused MIDI sketchpad for Android foldables. Kotlin/Compose UI, C++20 engine on Oboe/AAudio.
 
-**Status: 0.5 beta 1.** Multiple projects, regions, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The built-in sounds are all synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.5 beta 2.** Multiple projects, regions, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, automation, swing and humanize, mixer with four buses, sends and sidechain, up to eight plug-ins per channel, a sampler, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export. The guitar, bass, drums, grand piano and electric piano are recordings of real instruments (see [Instruments](#instruments)); the synth lead and pad are synthesised. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -36,7 +36,8 @@ app/src/main/
 │   │   ├── SpscQueue.h       Wait-free ring buffer
 │   │   ├── Transport.h       Drift-free musical clock
 │   │   ├── Dsp.h             Filters, saturation, oversampling
-│   │   ├── Voice.*           String model, drum kit, piano, synths
+│   │   ├── Voice.*           Plays recordings with bends, slides and mutes; synths; synthesised fallbacks
+│   │   ├── Instruments.*     Decodes the bundled recordings, picks layer and take
 │   │   ├── Fx.*              The nine plug-ins and their parameter ranges
 │   │   ├── Neural.*          Loads .nam captures and .wav impulse responses
 │   │   ├── Sample.*          WAV reading and writing
@@ -46,7 +47,7 @@ app/src/main/
 │   │   └── EngineCore.*      Sequencer, cycle, automation, buses, metering
 │   ├── audio/AudioEngine.*   Oboe stream, latency tuning, route-change recovery
 │   ├── jni/jni_bridge.cpp
-│   ├── third_party/          NAM core, Eigen, JSON (versions and licences in its README)
+│   ├── third_party/          NAM core, Eigen, JSON, dr_flac (versions and licences in its README)
 │   └── tests/
 └── java/com/riffforge/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards
@@ -54,6 +55,20 @@ app/src/main/
     ├── storage/              Projects, audio library, capture library
     └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TabEditor, PlaySurfaces, MixerView, PluginView, ControlBar
 ```
+
+## Instruments
+
+| Instrument | Recordings | Licence |
+|---|---|---|
+| Metal Guitar | [FreePats FSBS](https://github.com/freepats/electric-guitar-FSBS-direct), a Fender recorded direct, down to a real low C | CC0 |
+| Bass Guitar | [Karoryfer Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | CC0 |
+| Drum Kit | [Karoryfer Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | CC0 |
+| Grand Piano | [Salamander](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm | CC BY 3.0 |
+| Electric Piano | [jRhodes3](https://github.com/sfzinstruments/jlearman.jRhodes3c) by Jeffrey Learman | CC BY 4.0 |
+
+Muted strings come from Karoryfer Emilyguitar and pick scrapes from Growlybass. Palm mutes, harmonics and pinch harmonics are made from open notes, because no openly licensed set of them was found.
+
+Notes choose between velocity layers, and between takes so repeats never sound alike. `tools/build_instruments.py` builds the packs in `assets/instruments`; its header lists what it needs. The amp's cabinet curve was fitted to the same guitar takes as reamped by FreePats.
 
 ## How edits reach the audio thread
 

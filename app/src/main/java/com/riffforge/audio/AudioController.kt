@@ -2,6 +2,7 @@ package com.riffforge.audio
 
 import com.riffforge.model.Articulation
 import com.riffforge.model.EffectType
+import com.riffforge.model.Instrument
 import com.riffforge.model.MasterSlot
 import com.riffforge.model.Project
 import com.riffforge.model.Technique
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 data class StreamStats(
@@ -88,11 +91,34 @@ object AudioController {
             want(slot, NeuralFile.Capture, neural?.capture)
             want(slot, NeuralFile.Impulse, neural?.impulse)
         }
+        val played = new.tracks.mapTo(HashSet()) { it.instrument }
+        if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         if (old != null && live.sameArrangement(old, new)) return
         current = new
         live.sendArrangement(new, audioDir)
         val files = new.audioFiles()
         if (files != wantedFiles) { wantedFiles = files; loadAudio() }
+    }
+
+    // --- Instruments ---------------------------------------------------------------------
+
+    /** Maps a file of assets/instruments. Set before the first [sync]. */
+    lateinit var openPack: (String) -> ByteBuffer
+    /** Why an instrument is not playing its recordings. */
+    val instrumentError: StateFlow<String?> get() = packError
+    private val packError = MutableStateFlow<String?>(null)
+    private val requested = HashSet<Instrument>()  // main thread only
+    private val loadedInstruments = HashSet<Instrument>()
+
+    /** Slow the first time an instrument is used; it then stays in memory. Returns an error message or null. */
+    @Synchronized private fun loadInstruments(wanted: Collection<Instrument>): String? {
+        for (i in wanted.toSet() - loadedInstruments) {
+            val pack = i.pack ?: continue
+            val error = try { NativeEngine.loadInstrument(i.ordinal, openPack(pack)) } catch (e: IOException) { e.message.orEmpty() }
+            if (error != null) return "The ${i.label} recordings could not be loaded. $error"
+            loadedInstruments += i
+        }
+        return null
     }
 
     // --- Audio files ---------------------------------------------------------------------
@@ -165,6 +191,7 @@ object AudioController {
                     }
                 }
                 project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path)?.let { error = "$name: $it" } }
+                if (error == null) error = loadInstruments(project.tracks.map { it.instrument })
                 if (error != null) return error
                 link.sendArrangement(project, audioDir)
                 return NativeEngine.renderOffline(h, file.path, from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits)

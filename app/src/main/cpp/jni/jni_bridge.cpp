@@ -173,6 +173,16 @@ jstring loadNeural(JNIEnv* env, jobject, jlong h, jint channel, jint kind, jstri
     });
 }
 
+jstring loadInstrument(JNIEnv* env, jobject, jint instrument, jobject pack) {
+    const auto* data = static_cast<const uint8_t*>(env->GetDirectBufferAddress(pack));
+    const jlong size = env->GetDirectBufferCapacity(pack);
+    return attempt(env, [&] {
+        if (!data || size <= 0 || instrument < 0 || instrument >= static_cast<int>(riff::Instrument::Count)) throw std::invalid_argument("Not an instrument.");
+        const auto type = static_cast<riff::Instrument>(instrument);
+        if (!riff::InstrumentPack::get(type)) riff::InstrumentPack::publish(type, riff::InstrumentPack::load(data, static_cast<size_t>(size), type));
+    });
+}
+
 // --- Audio files ----------------------------------------------------------------------
 
 jstring loadSample(JNIEnv* env, jobject, jstring path) {
@@ -260,6 +270,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(setTrackMix, "(JIFFZZ)V"), METHOD(setRouting, "(JII[F)V"),
     METHOD(setFxChain, "(JIJ)V"), METHOD(setFxParam, "(JIIIF)V"),
     METHOD(fxRanges, "([F)V"), METHOD(loadNeural, "(JIILjava/lang/String;)Ljava/lang/String;"),
+    METHOD(loadInstrument, "(ILjava/nio/ByteBuffer;)Ljava/lang/String;"),
     METHOD(loadSample, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(dropSample, "(Ljava/lang/String;)V"),
     METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"), METHOD(setMonitor, "(I)V"),
     METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),

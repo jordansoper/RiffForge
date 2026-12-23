@@ -58,10 +58,10 @@ private:
 
     // Amp controls shared by the modelled and neural amps, which use the same parameter order.
     struct ToneStack {
-        dsp::Biquad bass, mid, treble, presence, cab[5];
+        dsp::Biquad bass, mid, treble, presence, cab[6];
         void design(const FxValues& v, float sr);
         float eq(float x, int c) { return presence.tick(treble.tick(mid.tick(bass.tick(x, c), c), c), c); }
-        float cabinet(float x, int c) { for (auto& f : cab) x = f.tick(x, c); return x; }
+        float cabinet(float x, int c) { for (auto& f : cab) x = f.tick(x, c); return x * 1.05f; }
     };
 
     void onEnabled(FxType t);

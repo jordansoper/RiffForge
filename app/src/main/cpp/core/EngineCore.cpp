@@ -141,7 +141,7 @@ void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const
         Voice* ringing = nullptr;  // the latest note, on this string if we know which
         for (auto& v : voices)
             if (v.canSlur() && v.string() == string && (!ringing || v.age() > ringing->age())) ringing = &v;
-        if (ringing) { ringing->slur(note, velocity, art, technique, mAge++); return; }
+        if (ringing) { ringing->slur(note, velocity, art, technique, mAge++, mTakes[t][note]++); return; }
     }
 
     Voice* target = nullptr;
@@ -149,14 +149,14 @@ void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const
         if (!v.active()) { if (!target) target = &v; continue; }
         // Restriking a string (or closing the hat) damps what was ringing.
         const bool same = string == kAnyString || v.string() == kAnyString ? v.note() == note : v.string() == string;
-        if (same || (closedHat && v.note() == 46)) v.choke();
+        if (same || (closedHat && v.note() == 46)) v.damp();
     }
     if (!target) {  // steal: prefer releasing voices, then the oldest
         target = &voices[0];
         for (auto& v : voices)
             if (v.releasing() != target->releasing() ? v.releasing() : v.age() < target->age()) target = &v;
     }
-    target->start(type, note, velocity, art, technique, mSampleRate, mAge++);
+    target->start(type, note, velocity, art, technique, mSampleRate, mAge++, mTakes[t][note]++);
     mChannels[t].idleFrames = 0;
 }
 

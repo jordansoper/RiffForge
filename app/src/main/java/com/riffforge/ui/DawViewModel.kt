@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -127,6 +128,12 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     init {
         AudioController.captureDir = captures.dir
         AudioController.audioDir = audio.dir
+        AudioController.openPack = { name ->
+            app.assets.openFd("instruments/$name.pack").use { f ->
+                f.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, f.startOffset, f.length) }
+            }
+        }
+        viewModelScope.launch { AudioController.instrumentError.collect { if (it != null) message = it } }
         store.current = projectId
         AudioController.setMetronome(metronome)
         // Starter captures must be on disk before a project can refer to them.
