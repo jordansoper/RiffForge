@@ -249,7 +249,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
-        cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; picked = null
+        cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         monitor(null)
         project = p
         trackId = p.tracks.firstOrNull()?.id
@@ -828,9 +828,9 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         if (ids.isNotEmpty()) edit(key) { it.deleteNotes(r, ids) }
     }
 
-    fun quantize() {
+    fun quantize(grid: Double = step) {
         val r = region ?: return
-        edit { it.quantize(r.id, notes.ifEmpty { r.notes.map { n -> n.id }.toSet() }, if (snap == Snap.Off) 0.25 else snap.beats) }
+        edit { it.quantize(r.id, chosenNotes, grid) }
     }
 
     private val chosenNotes get() = notes.ifEmpty { region?.notes?.map { it.id }?.toSet().orEmpty() }
@@ -852,20 +852,62 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     fun alternateStrokes() { regionId?.let { r -> edit { it.alternateStrokes(r, notes) } } }
 
-    fun copyNotes() { clipboard = region?.notes?.filter { it.id in notes }.orEmpty() }
-
-    fun paste(clip: List<Note> = clipboard, atPlayhead: Boolean = true) {
-        val r = region ?: return
+    /** The dialog that is open about the selected notes. */
+    var noteDialog by mutableStateOf<NoteDialog?>(null)
+    private val notesName get() = if (notes.size == 1) "a note" else "${notes.size} notes"
+    fun copyNotes() {
+        clipboard = region?.notes?.filter { it.id in notes }.orEmpty()
+        if (clipboard.isNotEmpty()) message = "${if (clipboard.size == 1) "Note" else "${clipboard.size} notes"} copied. Hold an empty place to paste."
+    }
+    fun cutNotes() { copyNotes(); message = message?.replace("copied", "cut"); deleteNotes() }
+    fun deleteChosenNotes() { val r = regionId ?: return; val ids = notes; if (ids.isNotEmpty()) delete(notesName) { it.deleteNotes(r, ids) } }
+    fun selectNotes(which: (Note) -> Boolean) { notes = region?.notes?.filter(which)?.map { it.id }?.toSet().orEmpty() }
+    /** Makes copies, and selects them. */
+    private fun copies(f: (Project, Long) -> Pair<Project, Set<Long>>): Boolean {
+        val r = regionId ?: return false
+        var new = emptySet<Long>()
+        edit { p -> f(p, r).also { new = it.second }.first }
+        if (new.isNotEmpty()) notes = new
+        return new.isNotEmpty()
+    }
+    fun repeatNotes(times: Int, every: Double) { val ids = notes; copies { p, r -> p.repeatNotes(r, ids, times, every) } }
+    private val usualSpacing get() = region?.let { project.spacing(it.id, notes, it.usualSpacing(notes), step) } ?: 1.0
+    fun duplicateNotes() = repeatNotes(1, usualSpacing)
+    fun fillWithNotes() { val ids = notes; val every = usualSpacing; if (!copies { p, r -> p.fillWithNotes(r, ids, every) }) message = "There is no room left in this region." }
+    private fun onNotes(f: (Project, Long, Set<Long>) -> Project) { val r = regionId ?: return; val ids = notes; if (ids.isNotEmpty()) edit { f(it, r, ids) } }
+    fun muteNotes(on: Boolean) = onNotes { p, r, ids -> p.muteNotes(r, ids, on) }
+    fun stretchNotes(by: Double) = onNotes { p, r, ids -> p.stretchNotes(r, ids, by) }
+    fun reverseNotes() = onNotes { p, r, ids -> p.reverseNotes(r, ids) }
+    fun joinNotes() = onNotes { p, r, ids -> p.joinNotes(r, ids) }
+    private val cutAt get() = head.beat - (region?.start ?: 0.0)
+    val canSplitNotes get() = region?.splittable(notes, cutAt)?.isNotEmpty() == true
+    fun splitNotes() { val at = cutAt; onNotes { p, r, ids -> p.splitNotes(r, ids, at) } }
+    fun cycleNotes() { val r = region ?: return; r.spanOf(notes)?.let { s -> edit { it.copy(loopOn = true, loopStart = r.start + s.start, loopEnd = r.start + s.endInclusive) } } }
+    /** Pastes where a finger was, in song time: into the region there, or a new one if there is none. */
+    fun pasteAt(beat: Double) {
+        val clip = clipboard; val t = trackId ?: return
         if (clip.isEmpty()) return
-        val grid = snap.beats.takeIf { it > 0 } ?: 0.25
-        // Duplicates land in the next whole beat after the selection.
-        val at = if (atPlayhead) max(0.0, snap(head.beat - r.start, grid)) else kotlin.math.ceil(clip.maxOf { it.end } - 1e-6)
+        val at = max(0.0, snapDown(beat, step))
+        val home = if (cell != null) region else sheet.findLast { at >= it.start - 1e-6 && at < it.end - 1e-6 && !it.generated && !it.isAudio }
+        if (home == null && sheet.any { at >= it.start - 1e-6 && at < it.end - 1e-6 }) { message = "Convert this region to MIDI to paste notes into it."; return }
+        var id = home?.id ?: 0L; var pasted = emptySet<Long>()
+        edit { p ->
+            val with = if (home != null) p else { id = p.nextId; val from = p.bars.down(at); p.addRegion(t, from, p.bars.barLength(from)) }
+            with.pasteNotes(id, clip, at - with.regionOf(id)!!.start).also { pasted = it.second }.first
+        }
+        selectRegion(id)
+        notes = pasted
+    }
+
+    fun paste() {
+        val r = region ?: return
+        val clip = clipboard
+        if (clip.isEmpty()) return
+        val at = max(0.0, snap(head.beat - r.start, step))
         var pasted = emptySet<Long>()
         edit { p -> p.pasteNotes(r.id, clip, at).also { pasted = it.second }.first }
         notes = pasted
     }
-
-    fun duplicateNotes() = paste(region?.notes?.filter { it.id in notes }.orEmpty(), atPlayhead = false)
 
     // --- Tab ---------------------------------------------------------------------------------------
 

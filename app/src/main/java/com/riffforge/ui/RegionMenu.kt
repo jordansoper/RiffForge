@@ -157,8 +157,8 @@ fun RegionDialogs(vm: DawViewModel) {
     val name = all[0].let { (t, r) -> r.name ?: t.name }
     when (dialog) {
         RegionDialog.Repeat -> RepeatDialog(vm, close)
-        RegionDialog.Transpose -> TransposeDialog(vm.transposable, all.any { it.second.session != null }, close, vm::transposeRegions)
-        RegionDialog.Quantize -> QuantizeDialog(close, vm::quantizeRegions)
+        RegionDialog.Transpose -> TransposeDialog(vm.transposable, "In semitones. Drums and audio stay as they are." + if (all.any { it.second.session != null }) " A session player's region becomes a MIDI region, as its player would play the old notes again." else "", close, vm::transposeRegions)
+        RegionDialog.Quantize -> QuantizeDialog("Moves the start of every note to the nearest of these. Recordings are quantized with Flex, in their editor.", close, vm::quantizeRegions)
         RegionDialog.Humanize -> HumanizeDialog(close, vm::humanizeRegions)
         RegionDialog.Velocity -> VelocityDialog(close, vm::scaleVelocity)
         RegionDialog.Rename -> NameDialog(if (all.size == 1) "Rename region" else "Rename ${all.size} regions", name, close, onDone = vm::nameRegions)
@@ -169,18 +169,24 @@ fun RegionDialogs(vm: DawViewModel) {
 }
 
 @Composable
-private fun Ask(title: String, done: String, onClose: () -> Unit, enabled: Boolean = true, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) = AlertDialog(
+internal fun Ask(title: String, done: String, onClose: () -> Unit, enabled: Boolean = true, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) = AlertDialog(
     onClose, title = { Text(title) }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content) },
     confirmButton = { TextButton({ onClose(); onDone() }, enabled = enabled) { Text(done) } },
     dismissButton = { TextButton(onClose) { Text("Cancel") } },
 )
 
 @Composable
-private fun Hint(text: String) = Text(text, color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
+internal fun Hint(text: String) = Text(text, color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
 
 private const val MaxRepeats = 64
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TimesPicker(times: Int, onChange: (Int) -> Unit) {
+    Stepper("$times", "Fewer", "More", { if (times > 1) onChange(times - 1) }) { if (times < MaxRepeats) onChange(times + 1) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1, 3, 7, 15, 31).forEach { n -> TextToggle("$n", "Repeat $n times", times == n, { onChange(n) }, height = 40.dp, padding = 14.dp) } }
+}
+
 @Composable
 private fun RepeatDialog(vm: DawViewModel, onClose: () -> Unit) {
     var times by remember { mutableIntStateOf(1) }
@@ -190,14 +196,13 @@ private fun RepeatDialog(vm: DawViewModel, onClose: () -> Unit) {
     val others = vm.chosenRegions.map { it.first }.distinctBy { it.id }.any { t -> t.regions.any { it.id !in ids && it.start < end - 1e-6 && it.end > span.endInclusive + 1e-6 } }
     Ask(if (ids.size == 1) "Repeat region" else "Repeat ${ids.size} regions", "Repeat", onClose, onDone = { vm.repeatRegions(times) }) {
         Text("How many more times?", color = Studio.Dim)
-        Stepper("$times", "Fewer", "More", { if (times > 1) times-- }) { if (times < MaxRepeats) times++ }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1, 3, 7, 15, 31).forEach { n -> TextToggle("$n", "Repeat $n times", times == n, { times = n }, height = 40.dp, padding = 14.dp) } }
+        TimesPicker(times) { times = it }
         Hint("The last one ends in bar ${vm.project.bars.bar(max(0.0, end - 1e-3)) + 1}." + if (others) " Other regions are in the way, and will sound at the same time." else "")
     }
 }
 
 @Composable
-private fun TransposeDialog(range: IntRange, player: Boolean, onClose: () -> Unit, onDone: (Int) -> Unit) {
+internal fun TransposeDialog(range: IntRange, about: String, onClose: () -> Unit, onDone: (Int) -> Unit) {
     var by by remember { mutableIntStateOf(0) }
     val move = { n: Int -> if (by + n in range) by += n }
     Ask("Transpose notes", "Transpose", onClose, by != 0, { onDone(by) }) {
@@ -206,7 +211,7 @@ private fun TransposeDialog(range: IntRange, player: Boolean, onClose: () -> Uni
             TextToggle("Octave down", "Octave down", false, { move(-12) }, height = 40.dp)
             TextToggle("Octave up", "Octave up", false, { move(12) }, height = 40.dp)
         }
-        Hint("In semitones. Drums and audio stay as they are." + if (player) " A session player's region becomes a MIDI region, as its player would play the old notes again." else "")
+        Hint(about)
     }
 }
 
@@ -214,16 +219,16 @@ private val Grids = listOf("1/4" to 1.0, "1/8" to 0.5, "1/8 triplet" to 1.0 / 3,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuantizeDialog(onClose: () -> Unit, onDone: (Double) -> Unit) {
+internal fun QuantizeDialog(about: String, onClose: () -> Unit, onDone: (Double) -> Unit) {
     var grid by remember { mutableDoubleStateOf(0.25) }
     Ask("Quantize notes", "Quantize", onClose, onDone = { onDone(grid) }) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { Grids.forEach { (name, g) -> TextToggle(name, "Quantize to $name", grid == g, { grid = g }, height = 40.dp, padding = 12.dp) } }
-        Hint("Moves the start of every note to the nearest of these. Recordings are quantized with Flex, in their editor.")
+        Hint(about)
     }
 }
 
 @Composable
-private fun VelocityDialog(onClose: () -> Unit, onDone: (Float) -> Unit) {
+internal fun VelocityDialog(onClose: () -> Unit, onDone: (Float) -> Unit) {
     var percent by remember { mutableFloatStateOf(100f) }
     Ask("Velocity", "Apply", onClose, percent.roundToInt() != 100, { onDone(percent.roundToInt() / 100f) }) {
         Text("${percent.roundToInt()}%", style = MaterialTheme.typography.titleLarge)

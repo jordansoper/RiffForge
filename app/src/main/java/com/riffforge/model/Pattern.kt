@@ -42,7 +42,7 @@ internal fun StepPattern.perform(length: Double): List<Note> = buildList {
 fun Region.toPattern(): StepPattern? {
     val steps = ceil(length * 4 - 1e-6).toInt()
     if (steps > MaxSteps) return null
-    val rows = notes.filter { it.start < length }.groupBy { it.pitch }.toSortedMap(reverseOrder()).map { (pitch, notes) ->
+    val rows = notes.filter { !it.muted && it.start < length }.groupBy { it.pitch }.toSortedMap(reverseOrder()).map { (pitch, notes) ->
         StepRow(pitch, notes.associate { n -> min(steps - 1, (n.start * 4).roundToInt()) to Step(n.velocity, (n.length * 4).toFloat().coerceIn(0.1f, MaxGate)) })
     }
     return StepPattern(steps, rows = rows)

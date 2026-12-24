@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +101,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
 fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.() -> Unit = {}) {
     var snapMenu by remember { mutableStateOf(false) }
     var editMenu by remember { mutableStateOf(false) }
+    var regionPage by remember { mutableStateOf(false) }
     var dialog by remember { mutableIntStateOf(0) }
     if (dialog == 1) SwingDialog(vm) { dialog = 0 }
     if (dialog == 2) HumanizeDialog({ dialog = 0 }, vm::humanize)
@@ -118,25 +121,24 @@ fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.()
             }
         }
         Box {
-            TextToggle("Edit", "Edit notes", false, { editMenu = true }, height = 36.dp)
+            TextToggle("Edit", "Edit notes", false, { editMenu = true; regionPage = false }, height = 36.dp)
             DropdownMenu(editMenu, { editMenu = false }) {
                 val some = vm.notes.isNotEmpty()
                 val item = @Composable { text: String, on: Boolean, f: () -> Unit -> DropdownMenuItem({ Text(text) }, { editMenu = false; f() }, enabled = on) }
-                item("Select all", vm.region != null) { vm.notes = vm.region?.notes?.map { it.id }?.toSet().orEmpty() }
-                item(if (some) "Quantize selection" else "Quantize region", vm.region != null) { vm.quantize() }
-                item("Swing", vm.region != null) { dialog = 1 }
-                item("Humanize", vm.region != null) { dialog = 2 }
-                item("Copy", some) { vm.copyNotes() }
-                item("Paste at playhead", vm.clipboard.isNotEmpty() && vm.region != null) { vm.paste() }
-                item("Duplicate", some) { vm.duplicateNotes() }
-                item("Octave up", some) { vm.changeNotes { it.copy(pitch = it.pitch + 12) } }
-                item("Octave down", some) { vm.changeNotes { it.copy(pitch = it.pitch - 12) } }
-                item("Semitone up", some) { vm.changeNotes { it.copy(pitch = it.pitch + 1) } }
-                item("Semitone down", some) { vm.changeNotes { it.copy(pitch = it.pitch - 1) } }
-                if (track.instrument.isStringed) item("Alternate strokes", some) { vm.alternateStrokes() }
-                item("Delete notes", some) { vm.deleteNotes() }
-                HorizontalDivider()
-                RegionItems(vm) { editMenu = false }
+                if (regionPage) {
+                    MenuItem("‹ Notes") { regionPage = false }; HorizontalDivider()
+                    RegionItems(vm) { editMenu = false }
+                } else {
+                    if (some) NoteItems(vm, track) { editMenu = false } else {
+                        item("Select all", vm.region?.notes?.isNotEmpty() == true) { vm.selectNotes { true } }
+                        item("Paste at playhead", vm.clipboard.isNotEmpty() && vm.region != null) { vm.paste() }
+                        item("Quantize region", vm.region != null) { vm.quantize() }
+                        item("Swing", vm.region != null) { dialog = 1 }
+                        item("Humanize", vm.region != null) { dialog = 2 }
+                    }
+                    HorizontalDivider()
+                    MenuItem("Region  ›", vm.region != null) { regionPage = true }
+                }
             }
         }
         if (track.instrument.isStringed) {
@@ -256,9 +258,12 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
     var draft by remember { mutableStateOf<Map<Long, Note>>(emptyMap()) }  // notes mid-drag, region time
     var created by remember { mutableStateOf<Note?>(null) }                 // new note, song time
     var marquee by remember { mutableStateOf<Rect?>(null) }
+    val haptic = LocalHapticFeedback.current
+    var held by remember { mutableStateOf<HeldNote?>(null) }
+    HeldNoteMenu(vm, track, held) { held = null }
 
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Note grid" }.pointerInput(track.id) {
+        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Note grid. Hold a note for its options." }.pointerInput(track.id) {
             fun hit(at: Offset): Placed? {
                 val b = view.beat(at.x); val p = pitches.pitch(at.y); val pad = 6.dp.toPx() / view.pxPerBeat
                 val all = vm.sheet.flatMap { r -> r.notes.filter { it.pitch == p && it.start < r.length }.map { Placed(r, it) } }
@@ -277,6 +282,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
                 val before = vm.notes
                 var mode = NoteDrag.Pending
                 var sounding: Int? = null
+                var time = down.uptimeMillis
                 val say = { pitch: Int, v: Float, a: Articulation ->
                     if (sounding != pitch) { sounding?.let(::hush); audition(pitch, v, a, target?.note?.expression ?: vm.expression); sounding = pitch }
                 }
@@ -291,7 +297,16 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
                         if (!vm.live.playing) say(target.note.pitch, target.note.velocity, target.note.articulation)
                     }
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = if (mode != NoteDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                        if (e == null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            sounding?.let(::hush); sounding = null
+                            held = HeldNote(at, view.beat(at.x), target != null)
+                            // The rest of the touch does nothing.
+                            do { val rest = awaitPointerEvent(); rest.changes.forEach { it.consume() } } while (rest.changes.any { it.pressed })
+                            return@awaitEachGesture
+                        }
+                        time = e.changes[0].uptimeMillis
                         val pressed = e.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         if (pressed.size > 1) { mode = NoteDrag.Transform; created = null; draft = emptyMap(); marquee = null; sounding?.let(::hush); sounding = null }
@@ -396,6 +411,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
             // Velocity shades the fill; muted techniques get a darker body, as if damped.
             var fill = lerp(lerp(color, Color.Black, 0.45f), lerp(color, Color.White, 0.25f), n.velocity)
             if (n.articulation == Articulation.PalmMute || n.articulation == Articulation.Dead) fill = lerp(fill, Color.Black, 0.35f)
+            if (n.muted) fill = Color(0xFF55555A)
             if (dim) fill = fill.copy(alpha = 0.45f)
             val radius = CornerRadius(3.dp.toPx())
             drawRoundRect(fill, Offset(x, y + 1f), Size(w, row - 2f), radius)

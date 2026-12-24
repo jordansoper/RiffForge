@@ -80,6 +80,8 @@ data class Note(
     val string: Int? = null,
     /** Guitar and bass only. */
     val expression: Expression = Expression(),
+    /** Stays where it is without being played. */
+    val muted: Boolean = false,
 ) {
     val end get() = start + length
 }

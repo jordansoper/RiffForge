@@ -15,7 +15,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -101,9 +103,12 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
     val at by rememberUpdatedState(placed)
     var draft by remember { mutableStateOf<Map<Long, Note>>(emptyMap()) }
     var marquee by remember { mutableStateOf<Rect?>(null) }
+    val haptic = LocalHapticFeedback.current
+    var held by remember { mutableStateOf<HeldNote?>(null) }
+    HeldNoteMenu(vm, track, held) { held = null }
 
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Tab staff" }.pointerInput(track.id, strings) {
+        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Tab staff. Hold a note for its options." }.pointerInput(track.id, strings) {
             fun hit(p: Offset): Pair<Region, Note>? {
                 val rows = Rows(size.height.toFloat(), strings.size, this)
                 val s = rows.string(p.y)
@@ -125,6 +130,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                 val nearEnd = target != null && noteWidth > 40.dp.toPx() && view.x(target.first.start + target.second.end) - from.x < 14.dp.toPx()
                 var mode = TabDrag.Pending
                 var sounding = false
+                var time = down.uptimeMillis
                 val slot = track.slot
                 try {
                     if (vm.tool != Tool.Erase && target != null) {
@@ -134,7 +140,16 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                         if (!vm.live.playing) { AudioController.noteOn(slot, n.pitch, n.velocity, n.articulation, n.liveTechnique()); sounding = true }
                     }
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = if (mode != TabDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                        if (e == null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (sounding) target?.let { AudioController.noteOff(slot, it.second.pitch) }; sounding = false
+                            held = HeldNote(from, view.beat(from.x), target != null)
+                            // The rest of the touch does nothing.
+                            do { val rest = awaitPointerEvent(); rest.changes.forEach { it.consume() } } while (rest.changes.any { it.pressed })
+                            return@awaitEachGesture
+                        }
+                        time = e.changes[0].uptimeMillis
                         val pressed = e.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         if (pressed.size > 1) { mode = TabDrag.Transform; draft = emptyMap(); marquee = null }
@@ -255,7 +270,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                     else -> "$shown"
                 }
                 val box = Size(min(max(w - 2f, 14.dp.toPx()), if (text.length > 2) head * 1.5f else head), head)
-                val fill = lerp(color, Color.Black, if (n.articulation == Articulation.PalmMute) 0.45f else 0.15f).copy(alpha = if (dim) 0.5f else 1f)
+                val fill = lerp(if (n.muted) Color(0xFF6B6B70) else color, Color.Black, if (n.articulation == Articulation.PalmMute) 0.45f else 0.15f).copy(alpha = if (dim) 0.5f else 1f)
                 if (w > box.width) drawRoundRect(fill.copy(alpha = 0.45f), Offset(x, y - 4.dp.toPx()), Size(w - 2f, 8.dp.toPx()), CornerRadius(4.dp.toPx()))
                 drawRoundRect(fill, Offset(x, y - head / 2), box, CornerRadius(5.dp.toPx()))
                 if (n.id in vm.notes) drawRoundRect(Color.White, Offset(x, y - head / 2), box, CornerRadius(5.dp.toPx()), style = Stroke(2.dp.toPx()))

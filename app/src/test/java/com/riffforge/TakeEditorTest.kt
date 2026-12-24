@@ -39,7 +39,7 @@ class TakeEditorTest : AppTest() {
         }
         settle()
         if (size != "folded") { assertEquals(listOf(60, 61, 66, 67), heard); picture("unfolded-takes") } else { assertEquals("a tap chooses that part", listOf(64, 65, 66, 67), heard); picture("folded-takes") }
-        tap("Edit notes of the comp"); app.onNodeWithContentDescription("Note grid").assertExists()
+        tap("Edit notes of the comp"); app.onNodeWithContentDescription("Note grid", substring = true).assertExists()
         press("‹ Takes")
         tap("Take 3 options"); press("Delete take"); assertEquals(2, folder.takes.size)
         val before = heard
