@@ -1,8 +1,6 @@
 package com.riffforge.ui
 
-import android.text.format.DateUtils
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,7 +24,7 @@ import com.riffforge.ui.theme.Studio
 fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
     var renaming by remember { mutableStateOf(false) }
-    val pickMidi = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { onClose(); vm.importMidiFile(uri) } }
+    val pickMidi = rememberOpen(FileKind.Midi) { onClose(); vm.importMidiFile(it) }
     LaunchedEffect(Unit) { vm.listProjects() }
     AlertDialog(
         onClose, title = { Text("Projects") },
@@ -35,7 +33,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp)
                     TextToggle("New from demo", "New project from the demo", false, { onClose(); vm.newDemo() }, height = 36.dp)
-                    TextToggle("Import MIDI", "Import a MIDI file as a new project", false, { pickMidi.launch(arrayOf("audio/midi", "audio/x-midi", "audio/mid", "application/x-midi", "application/octet-stream")) }, height = 36.dp)
+                    TextToggle("Import MIDI", "Import a MIDI file as a new project", false, { pickMidi() }, height = 36.dp)
                     TextToggle("Duplicate", "Duplicate this project", false, { onClose(); vm.duplicateProject() }, height = 36.dp)
                     TextToggle("Rename", "Rename this project", false, { renaming = true }, height = 36.dp)
                 }
@@ -49,7 +47,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (open) "Open now" else "${DateUtils.getRelativeTimeSpanString(p.modified)}", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+                                Text(if (open) "Open now" else timeAgo(p.modified), style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
                             }
                             StudioButton(R.drawable.ic_delete, "Delete ${p.name}", { deleting = p }, size = 36.dp)
                         }
@@ -99,8 +97,8 @@ fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
     var bits by remember { mutableIntStateOf(24) }
     var parts by remember { mutableStateOf<StemKind?>(null) }
     // The save dialog may outlive this screen, but what was asked for must not change under it.
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-wav")) { uri -> if (uri != null) vm.exportAudio(uri, cycle, bits) }
-    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) vm.exportStems(uri, parts ?: StemKind.Tracks, cycle, bits) }
+    val save = rememberSave(FileKind.Wav) { vm.exportAudio(it, cycle, bits) }
+    val folder = rememberFolder { vm.exportStems(it, parts ?: StemKind.Tracks, cycle, bits) }
     if (!visible) return
     AlertDialog(
         onClose, title = { Text("Export audio") },
@@ -121,8 +119,8 @@ fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            if (parts == null) TextButton({ onClose(); save.launch("${vm.project.name.fileName()}.wav") }) { Text("Save") }
-            else TextButton({ onClose(); folder.launch(null) }) { Text("Choose folder") }
+            if (parts == null) TextButton({ onClose(); save("${vm.project.name.fileName()}.wav") }) { Text("Save") }
+            else TextButton({ onClose(); folder() }) { Text("Choose folder") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

@@ -30,5 +30,6 @@ add_library(riffforge SHARED
 # Optimise even in debug builds: an -O0 callback underruns and hides real latency.
 target_compile_options(riffforge PRIVATE -Wall -Wextra -Wno-missing-field-initializers
     -O3 -fno-math-errno -fvisibility=hidden)
+target_include_directories(riffforge PRIVATE audio)
 target_include_directories(riffforge SYSTEM PRIVATE third_party/signalsmith)
 target_link_libraries(riffforge PRIVATE nam oboe::oboe android log)

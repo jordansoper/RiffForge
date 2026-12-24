@@ -1,12 +1,11 @@
 package com.riffforge.ui
 
-import android.widget.Toast
+import com.riffforge.platform.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -15,27 +14,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.window.core.layout.WindowSizeClass
 import com.riffforge.ui.theme.Studio
 
 @Composable
-fun DawApp(vm: DawViewModel = viewModel()) {
-    val window = currentWindowAdaptiveInfoV2().windowSizeClass
+fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewModel(host) }) {
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.let { it.width.toDp() to it.height.toDp() } }
     // Split from Medium width, not Expanded: an unfolded inner screen can be under 840 dp in
     // one orientation. The height test keeps a folded phone in landscape single-pane.
-    val split = window.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) &&
-        window.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
-    val narrow = !window.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
+    val split = window.first >= 600.dp && window.second >= 480.dp
+    val narrow = window.first < 600.dp
 
     LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll(); vm.tick() } }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (vm.recording || vm.performing) vm.stop(); vm.saveNow() }
-    val context = LocalContext.current
-    LaunchedEffect(vm.message) { vm.message?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show(); vm.message = null } }
+    OnLeave { if (vm.recording || vm.performing) vm.stop(); vm.saveNow() }
+    val toast = rememberToast()
+    LaunchedEffect(vm.message) { vm.message?.let { toast(it); vm.message = null } }
 
     Surface(Modifier.fillMaxSize(), color = Studio.Panel, contentColor = Studio.Text) {
         Column(Modifier.safeDrawingPadding()) {

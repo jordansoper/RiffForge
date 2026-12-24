@@ -1,8 +1,6 @@
 package com.riffforge.ui
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,15 +47,13 @@ private fun FileRow(vm: DawViewModel, track: Track, kind: NeuralFile, label: Str
     // The picker can outlive a track change, so remember who asked.
     var target by remember { mutableLongStateOf(track.id) }
     // Neither format has a dependable MIME type; the library checks the contents.
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) vm.importNeural(uri, kind, target, onResult)
-    }
+    val pick = rememberOpen(if (kind == NeuralFile.Capture) FileKind.Capture else FileKind.Impulse) { vm.importNeural(it, kind, target, onResult) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(68.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
         Box(Modifier.weight(1f, fill = false)) {
             TextToggle(current?.removeSuffix(kind.extension) ?: "None", "$label: ${current ?: "none"}", false, { open = true }, height = 36.dp)
             DropdownMenu(open, { open = false }) {
-                DropdownMenuItem({ Text("Import ${kind.extension} file") }, { open = false; onResult(null); target = track.id; pick.launch(arrayOf("*/*")) })
+                DropdownMenuItem({ Text("Import ${kind.extension} file") }, { open = false; onResult(null); target = track.id; pick() })
                 HorizontalDivider()
                 remember(open) { vm.captures.list(kind) }.forEach { name ->
                     DropdownMenuItem({ Text(name.removeSuffix(kind.extension)) }, {

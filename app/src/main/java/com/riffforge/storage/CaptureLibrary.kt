@@ -1,9 +1,8 @@
 package com.riffforge.storage
 
-import android.content.ContentResolver
-import android.content.res.AssetManager
-import android.net.Uri
 import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.platform.FileRef
+import com.riffforge.platform.Host
 import kotlinx.serialization.json.*
 import java.io.File
 import java.io.IOException
@@ -33,16 +32,16 @@ class CaptureLibrary(val dir: File) {
 
     fun info(name: String): CaptureInfo = parseCaptureInfo(File(dir, name).readText())
 
-    fun installStarters(assets: AssetManager) {
+    fun installStarters(host: Host) {
         dir.mkdirs()
-        assets.list("captures").orEmpty().filter { !File(dir, it).exists() }.forEach { name -> store(name) { assets.open("captures/$name") } }
+        host.assets("captures").filter { !File(dir, it).exists() }.forEach { name -> store(name) { host.open("captures/$name") } }
     }
 
     /** Returns the stored file name. Throws with a readable message if the file is unsuitable. */
-    fun import(resolver: ContentResolver, uri: Uri, kind: NeuralFile): String {
-        val base = safeName(displayName(resolver, uri)?.removeSuffix(kind.extension), "Imported")
+    fun import(host: Host, ref: FileRef, kind: NeuralFile): String {
+        val base = safeName(host.name(ref)?.removeSuffix(kind.extension), "Imported")
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) "$base${kind.extension}" else "$base ($it)${kind.extension}" }.first { !File(dir, it).exists() }
-        store(name) { resolver.openInputStream(uri) ?: throw IOException("The file could not be opened.") }
+        store(name) { host.read(ref) }
         try {
             when (kind) {
                 NeuralFile.Capture -> info(name)

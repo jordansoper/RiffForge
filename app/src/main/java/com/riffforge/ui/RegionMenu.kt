@@ -1,8 +1,6 @@
 package com.riffforge.ui
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -151,10 +148,10 @@ fun PickBar(vm: DawViewModel, wide: Boolean) {
 /** Always composed, as the save dialogs need somewhere to return to. */
 @Composable
 fun RegionDialogs(vm: DawViewModel) {
-    val context = LocalContext.current
+    val toast = rememberToast()
     var bits by remember { mutableIntStateOf(24) }
-    val saveAudio = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-wav")) { uri -> if (uri != null) vm.exportRegions(uri, bits) }
-    val saveMidi = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/midi")) { uri -> if (uri != null) vm.exportRegionsMidi(uri) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
+    val saveAudio = rememberSave(FileKind.Wav) { vm.exportRegions(it, bits) }
+    val saveMidi = rememberSave(FileKind.Midi) { vm.exportRegionsMidi(it, toast) }
     val dialog = vm.regionDialog ?: return
     val close = { vm.regionDialog = null }
     val all = vm.chosenRegions
@@ -169,7 +166,7 @@ fun RegionDialogs(vm: DawViewModel) {
         RegionDialog.Rename -> NameDialog(if (all.size == 1) "Rename region" else "Rename ${all.size} regions", name, close, onDone = vm::nameRegions)
         RegionDialog.Colour -> ColourDialog(all.map { it.second.color }.distinct().singleOrNull(), all[0].first, close, vm::colorRegions)
         RegionDialog.Bounce -> BounceDialog(all, close, vm::bounce)
-        RegionDialog.Export -> ExportDialog(all, bits, { bits = it }, close, { saveAudio.launch("${name.fileName()}.wav") }) { saveMidi.launch("${name.fileName()}.mid") }
+        RegionDialog.Export -> ExportDialog(all, bits, { bits = it }, close, { saveAudio("${name.fileName()}.wav") }) { saveMidi("${name.fileName()}.mid") }
     }
 }
 

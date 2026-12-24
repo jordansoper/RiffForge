@@ -1,13 +1,12 @@
 package com.riffforge.ui
 
-import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import com.riffforge.platform.rememberHost
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -36,15 +35,12 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 
 @Composable
 private fun About(onLicences: () -> Unit) {
-    val context = LocalContext.current
+    val host = rememberHost()
     val links = LocalUriHandler.current
-    val app = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
     Text("RiffForge", color = Studio.Text, style = MaterialTheme.typography.titleLarge)
-    Text("A music studio for Android: MIDI and audio tracks, instruments, plug-ins and a mixer.", color = Studio.Dim)
-    Fact("Version", app.versionName.orEmpty() + if (app.versionName.orEmpty().startsWith("0.")) " (beta)" else "")
-    Fact("Build", "${app.longVersionCode}")
-    Fact("Android", Build.VERSION.RELEASE)
-    Fact("Device", "${Build.MANUFACTURER} ${Build.MODEL}")
+    Text("A music studio for ${host.system}: MIDI and audio tracks, instruments, plug-ins and a mixer.", color = Studio.Dim)
+    Fact("Version", host.version + if (host.version.startsWith("0.")) " (beta)" else "")
+    host.facts.forEach { (name, value) -> Fact(name, value) }
     Fact("Licence", "MIT")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // Without a browser there is nothing to open it with.

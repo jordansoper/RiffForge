@@ -1,9 +1,5 @@
 package com.riffforge.ui
 
-import android.app.Application
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -12,7 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -21,6 +17,9 @@ import com.riffforge.audio.AudioController.NeuralFile
 import com.riffforge.audio.MidiInputs
 import com.riffforge.audio.StreamStats
 import com.riffforge.model.*
+import com.riffforge.platform.FileRef
+import com.riffforge.platform.Host
+import com.riffforge.platform.logError
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.CaptureInfo
 import com.riffforge.storage.CaptureLibrary
@@ -30,7 +29,6 @@ import com.riffforge.storage.SavedTuning
 import com.riffforge.storage.SavedPatch
 import com.riffforge.storage.SynthLibrary
 import com.riffforge.storage.TuningLibrary
-import com.riffforge.storage.displayName
 import com.riffforge.storage.readUpTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,7 +40,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
-import java.nio.channels.FileChannel
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -88,10 +85,10 @@ class LiveState : Playhead {
     }
 }
 
-class DawViewModel(app: Application) : AndroidViewModel(app) {
-    private val store = ProjectStore(app.filesDir)
-    val captures = CaptureLibrary(File(app.filesDir, "captures"))
-    val audio = AudioLibrary(File(app.filesDir, "audio"))
+class DawViewModel(private val host: Host) : ViewModel() {
+    private val store = ProjectStore(host.files)
+    val captures = CaptureLibrary(File(host.files, "captures"))
+    val audio = AudioLibrary(File(host.files, "audio"))
     val live = LiveState()
 
     private var projectId = store.current ?: store.newId()
@@ -162,14 +159,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     val shownNote get() = if (notes.isEmpty()) null else region?.notes?.firstOrNull { it.id in notes }
 
     init {
-        AudioController.connectMidi(app)
+        AudioController.connectMidi(host)
         AudioController.captureDir = captures.dir
         AudioController.audioDir = audio.dir
-        AudioController.openPack = { name ->
-            app.assets.openFd("instruments/$name.pack").use { f ->
-                f.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, f.startOffset, f.length) }
-            }
-        }
+        AudioController.openPack = host::pack
         viewModelScope.launch { AudioController.instrumentError.collect { if (it != null) message = it } }
         store.current = projectId
         if (store.restored > 0) message = if (store.restored == 1) "A project that version 0.6 could not open is back in Projects." else "${store.restored} projects that version 0.6 could not open are back in Projects."
@@ -177,7 +170,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         // Starter captures must be on disk before a project can refer to them.
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                runCatching { captures.installStarters(app.assets) }.onFailure { Log.e("RiffForge", "Could not install starter captures", it) }
+                runCatching { captures.installStarters(host) }.onFailure { logError("Could not install starter captures", it) }
             }
             synced = true
             AudioController.sync(project)
@@ -305,14 +298,13 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importMidiFile(uri: Uri) {
+    fun importMidiFile(ref: FileRef) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val resolver = getApplication<Application>().contentResolver
-                    val bytes = resolver.openInputStream(uri)?.use { it.readUpTo(MaxMidiBytes + 1) } ?: throw IOException("The file could not be opened.")
+                    val bytes = host.read(ref).use { it.readUpTo(MaxMidiBytes + 1) }
                     if (bytes.size > MaxMidiBytes) throw IOException("The file is too large.")
-                    importMidi(bytes, displayName(resolver, uri)?.substringBeforeLast('.')?.take(60) ?: "Imported MIDI")
+                    importMidi(bytes, host.name(ref)?.substringBeforeLast('.')?.take(60) ?: "Imported MIDI")
                 }
             }
             result.onSuccess { r ->
@@ -361,14 +353,14 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Tunings -------------------------------------------------------------------------------
 
-    private val tuningLibrary = TuningLibrary(File(app.filesDir, "tunings.json"))
+    private val tuningLibrary = TuningLibrary(File(host.files, "tunings.json"))
     /** Made by the player, for any project. */
     var tunings by mutableStateOf(tuningLibrary.load()); private set
     fun saveTuning(bass: Boolean, t: Tuning) = keepTunings(tunings.filterNot { it.bass == bass && it.tuning.name.equals(t.name, true) } + SavedTuning(bass, t))
     fun forgetTuning(bass: Boolean, t: Tuning) = keepTunings(tunings - SavedTuning(bass, t))
     private fun keepTunings(all: List<SavedTuning>) { tunings = all; if (!tuningLibrary.save(all)) message = "Your tunings could not be saved." }
 
-    private val synthLibrary = SynthLibrary(File(app.filesDir, "synths.json"))
+    private val synthLibrary = SynthLibrary(File(host.files, "synths.json"))
     /** Synthesizer patches made by the player, for any project. */
     var patches by mutableStateOf(synthLibrary.load()); private set
     fun savePatch(name: String, t: Track) = keepPatches((patches.filterNot { it.name.equals(name, true) } + SavedPatch(name, t.synth)).sortedBy { it.name.lowercase() })
@@ -570,8 +562,8 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun exportRegions(uri: Uri, bits: Int) = project.spanOf(chosen)?.let { s -> exportAudio(uri, project.only(chosen), s.start, s.endInclusive, true, bits) }
-    fun exportRegionsMidi(uri: Uri, done: (String) -> Unit) = exportMidi(uri, false, project.excerpt(chosen), done)
+    fun exportRegions(ref: FileRef, bits: Int) = project.spanOf(chosen)?.let { s -> exportAudio(ref, project.only(chosen), s.start, s.endInclusive, true, bits) }
+    fun exportRegionsMidi(ref: FileRef, done: (String) -> Unit) = exportMidi(ref, false, project.excerpt(chosen), done)
 
     fun deleteScene(s: Scene) = delete(s.name) { it.deleteScene(s.id) }
     fun deleteStack(s: Stack) = delete("${s.name} and its tracks") { it.deleteStack(s.id) }
@@ -624,10 +616,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     // --- Audio files -------------------------------------------------------------------------
 
     /** Copies an audio file into the library, then hands its name to [use]. */
-    fun importAudio(uri: Uri, use: (String) -> Unit) {
+    fun importAudio(ref: FileRef, use: (String) -> Unit) {
         busy = true
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { audio.import(getApplication<Application>().contentResolver, uri) } }
+            val result = withContext(Dispatchers.IO) { runCatching { audio.import(host, ref) } }
             busy = false
             result.onSuccess(use).onFailure { message = it.message ?: "The audio file could not be imported." }
         }
@@ -664,10 +656,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setZones(trackId: Long, key: String? = null, f: (List<SampleZone>) -> List<SampleZone>) = setTrack(key, trackId) { it.withZones(f(it.sampleZones)) }
 
-    fun importAudio(uris: List<Uri>, use: (List<String>) -> Unit) {
+    fun importAudio(refs: List<FileRef>, use: (List<String>) -> Unit) {
         busy = true
         viewModelScope.launch {
-            val found = withContext(Dispatchers.IO) { uris.map { runCatching { audio.import(getApplication<Application>().contentResolver, it) } } }
+            val found = withContext(Dispatchers.IO) { refs.map { runCatching { audio.import(host, it) } } }
             busy = false
             found.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { message = it.message ?: "An audio file could not be imported." }
             found.mapNotNull { it.getOrNull() }.distinct().takeIf { it.isNotEmpty() }?.let(use)
@@ -965,12 +957,11 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     // --- Files --------------------------------------------------------------------------------------
 
     /** Both report through [done], on the main thread, with a message for the user or null. */
-    fun exportMidi(uri: Uri, split: Boolean, p: Project = project, done: (String) -> Unit) {
+    fun exportMidi(ref: FileRef, split: Boolean, p: Project = project, done: (String) -> Unit) {
         viewModelScope.launch {
             done(withContext(Dispatchers.IO) {
                 runCatching {
-                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file could not be opened.")
-                    out.use { it.write(p.toMidi(split)) }
+                    host.write(ref).use { it.write(p.toMidi(split)) }
                     "MIDI file saved"
                 }.getOrElse { "Could not save the MIDI file. ${it.message.orEmpty()}" }
             })
@@ -980,34 +971,33 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** The running export, if any. */
     var export by mutableStateOf<AudioController.Export?>(null); private set
 
-    fun exportAudio(uri: Uri, cycle: Boolean, bits: Int) = project.let { p -> if (cycle) exportAudio(uri, p, p.loopStart, p.loopEnd, false, bits) else exportAudio(uri, p, 0.0, p.end, true, bits) }
-    private fun exportAudio(uri: Uri, p: Project, from: Double, to: Double, tail: Boolean, bits: Int) {
+    fun exportAudio(ref: FileRef, cycle: Boolean, bits: Int) = project.let { p -> if (cycle) exportAudio(ref, p, p.loopStart, p.loopEnd, false, bits) else exportAudio(ref, p, 0.0, p.end, true, bits) }
+    private fun exportAudio(ref: FileRef, p: Project, from: Double, to: Double, tail: Boolean, bits: Int) {
         if (export != null) return
         stop()
         val job = AudioController.Export()
         export = job
         viewModelScope.launch {
             message = withContext(Dispatchers.Default) {
-                val app = getApplication<Application>(); val temp = File(app.cacheDir, "export.wav")
+                val temp = File(host.cache, "export.wav")
                 try {
                     val error = job.run(p, temp, from, to, tail, bits)
                     error ?: withContext(Dispatchers.IO) {
-                        val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file could not be opened.")
-                        out.use { o -> temp.inputStream().use { it.copyTo(o) } }
+                        host.write(ref).use { o -> temp.inputStream().use { it.copyTo(o) } }
                         "Audio file saved"
                     }
                 } catch (e: IOException) { "Could not save the audio file. ${e.message.orEmpty()}"
                 } finally { temp.delete() }
             }.also { text ->
                 // The save dialog has already made the file, so a failed export would leave an empty one.
-                if (text != "Audio file saved") withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) } }
+                if (text != "Audio file saved") withContext(Dispatchers.IO) { runCatching { host.delete(ref) } }
             }
             export = null
         }
     }
 
     /** Writes parts of the song to a new folder inside [tree]. */
-    fun exportStems(tree: Uri, kind: StemKind, cycle: Boolean, bits: Int) {
+    fun exportStems(tree: FileRef, kind: StemKind, cycle: Boolean, bits: Int) {
         if (export != null) return
         stop()
         val p = project; val job = AudioController.Export()
@@ -1016,7 +1006,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         export = job
         viewModelScope.launch {
             message = withContext(Dispatchers.Default) {
-                val app = getApplication<Application>(); val temp = File(app.cacheDir, "stems")
+                val temp = File(host.cache, "stems")
                 try {
                     temp.deleteRecursively(); temp.mkdirs()
                     val from = if (cycle) p.loopStart else 0.0; val to = if (cycle) p.loopEnd else p.end
@@ -1026,7 +1016,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
                     job.run(p, null, from, to, !cycle, bits, stems.map { it.slot }, files, peaks)?.let { return@withContext it }
                     val heard = files.filterIndexed { i, _ -> peaks[i] > 1e-5f }
                     if (heard.isEmpty()) return@withContext "Nothing was exported: there is no sound in that range."
-                    withContext(Dispatchers.IO) { saveInto(tree, "${p.name.fileName()} ${if (kind == StemKind.Tracks) "tracks" else "stems"}", heard) }
+                    withContext(Dispatchers.IO) { host.saveInto(tree, "${p.name.fileName()} ${if (kind == StemKind.Tracks) "tracks" else "stems"}", heard) }
                     val loud = if (bits == 32) 0 else peaks.count { it > 1f }
                     (if (heard.size == 1) "1 file saved" else "${heard.size} files saved") + if (loud == 0) "" else ". $loud of them went over full scale and are clipped: lower those tracks, or export as 32-bit."
                 } catch (e: IOException) { "Could not save the files. ${e.message.orEmpty()}"
@@ -1038,24 +1028,10 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Moves files to a new folder in one the user chose. If that fails the folder is taken away again. */
-    private fun saveInto(tree: Uri, name: String, files: List<File>) {
-        val resolver = getApplication<Application>().contentResolver
-        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val folder = DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: throw IOException("The folder could not be made.")
-        try {
-            files.forEach { f ->
-                val to = DocumentsContract.createDocument(resolver, folder, "audio/x-wav", f.name) ?: throw IOException("${f.name} could not be made.")
-                (resolver.openOutputStream(to, "wt") ?: throw IOException("${f.name} could not be opened.")).use { o -> f.inputStream().use { it.copyTo(o) } }
-                f.delete()
-            }
-        } catch (e: Exception) { runCatching { DocumentsContract.deleteDocument(resolver, folder) }; throw e }
-    }
-
-    fun importNeural(uri: Uri, kind: NeuralFile, trackId: Long, done: (String?) -> Unit) {
+    fun importNeural(ref: FileRef, kind: NeuralFile, trackId: Long, done: (String?) -> Unit) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { captures.import(getApplication<Application>().contentResolver, uri, kind).let { it to if (kind == NeuralFile.Capture) captures.info(it) else null } }
+                runCatching { captures.import(host, ref, kind).let { it to if (kind == NeuralFile.Capture) captures.info(it) else null } }
             }
             result.onSuccess { (name, info) -> chooseNeural(trackId, kind, name, info) }
             done(result.exceptionOrNull()?.let { it.message ?: "The file could not be imported." })
@@ -1091,15 +1067,15 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var latencyMs = 0.0  // last known: devices stop reporting it for a moment after an underrun
     private var recordKey = ""
     private var recordRegion: Long? = null
-    private val settings = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
-    private var trackHeight by mutableFloatStateOf(settings.getFloat("trackHeight", RowHeight.value).coerceIn(TrackHeights))
+    private val settings = host.settings
+    private var trackHeight by mutableFloatStateOf(settings.float("trackHeight", RowHeight.value).coerceIn(TrackHeights))
     /** How tall the tracks are in the arrangement. Automation needs room for its controls. */
     val lineHeight: Dp get() = (if (automating) max(trackHeight, RowHeight.value) else trackHeight).dp
     fun resizeTracks(to: Dp) { trackHeight = to.value.coerceIn(TrackHeights) }
-    fun keepTrackHeight() { settings.edit().putFloat("trackHeight", trackHeight).apply() }
+    fun keepTrackHeight() { settings.put("trackHeight", trackHeight) }
     /** Whether MIDI recorded over a region, or round the cycle, makes takes. Otherwise it is added to the region. Audio always makes takes. */
-    var midiTakes by mutableStateOf(settings.getBoolean("midiTakes", true)); private set
-    fun toggleMidiTakes() { midiTakes = !midiTakes; settings.edit().putBoolean("midiTakes", midiTakes).apply() }
+    var midiTakes by mutableStateOf(settings.flag("midiTakes", true)); private set
+    fun toggleMidiTakes() { midiTakes = !midiTakes; settings.put("midiTakes", midiTakes) }
     /** Notes recorded as takes, in song time, by pass of the cycle. Null while they go straight into a region. */
     private var passes: java.util.TreeMap<Int, MutableList<Note>>? = null
     /** Where recording into takes began, and on which track, for showing it as it goes on. */
@@ -1442,21 +1418,20 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     @Volatile private var bent: Track? = null
     private val midiDown = java.util.concurrent.ConcurrentHashMap<Int, Track>()
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     /** Sounds the note straight from the MIDI thread; only the bookkeeping waits for the main one. */
-    private val midi = MidiInputs(app, on = { pitch, velocity ->
+    private val midi = MidiInputs(host, on = { pitch, velocity ->
         track?.takeIf { it.instrument.hasNotes }?.let { t ->
             midiDown[pitch] = t
             val n = liveNote(t, pitch, velocity / 127f, articulation, null)
             val at = heardBeat()
             sound(t, n)
-            main.post { remember(t, n, at, false) }
+            viewModelScope.launch { remember(t, n, at, false) }
         }
     }, off = { pitch ->
         midiDown.remove(pitch)?.let { t ->
             lift(t, pitch)
             val at = heardBeat()
-            main.post { release(t, pitch, at) }
+            viewModelScope.launch { release(t, pitch, at) }
         }
     }, wheel = { number, value ->
         // A bend goes back to the middle on the track it began on, even if another has been chosen since.
@@ -1465,7 +1440,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
             if (number == BendWheel) bent = if (value == 0f) null else t
             AudioController.wheel(t.slot, number, value, t.bendRange)
             val at = heardBeat()
-            main.post { rememberWheel(t, number, value, at) }
+            viewModelScope.launch { rememberWheel(t, number, value, at) }
         }
     })
     val midiDevices get() = midi.devices

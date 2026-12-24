@@ -85,7 +85,7 @@ object AudioController {
 
     /** Other devices to play. Null until [connectMidi]. */
     var midi: MidiOutputs? = null; private set
-    fun connectMidi(context: android.content.Context) { if (midi == null) midi = MidiOutputs(context.applicationContext) }
+    fun connectMidi(host: com.riffforge.platform.Host) { if (midi == null) midi = MidiOutputs(host) }
     private fun external(slot: Int) = sent?.tracks?.find { it.slot == slot && it.instrument == Instrument.ExternalMidi }?.id
 
     /** Null while no stream is open. */

@@ -1,7 +1,6 @@
 package com.riffforge.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -194,8 +193,8 @@ internal fun AddSamplesDialog(vm: DawViewModel, t: Track, onClose: () -> Unit) {
     var each by remember { mutableStateOf(false) }
     var files by remember { mutableStateOf(vm.audio.list()) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) vm.importAudio(uris) { new -> files = vm.audio.list(); chosen = chosen + new }
+    val pick = rememberOpenMany(FileKind.Audio) { refs ->
+        vm.importAudio(refs) { new -> files = vm.audio.list(); chosen = chosen + new }
     }
     AlertDialog(
         onClose, title = { Text("Add samples") },
@@ -206,7 +205,7 @@ internal fun AddSamplesDialog(vm: DawViewModel, t: Track, onClose: () -> Unit) {
                     TextToggle("One key each", "One key each", each, { each = true }, height = 36.dp, active = SynthColor)
                 }
                 Text(if (each) "For drums and effects: a key for each from C2 up, at its own pitch." else "Each goes on the key it was recorded on, by its sound and its name, and covers the keys around.", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
-                FilledTonalButton({ pick.launch(arrayOf("audio/*", "application/ogg")) }, enabled = !vm.busy) { Text(if (vm.busy) "Working…" else "Import files") }
+                FilledTonalButton({ pick() }, enabled = !vm.busy) { Text(if (vm.busy) "Working…" else "Import files") }
                 if (files.isEmpty()) Text("Recordings and imported files will be listed here.", color = Studio.Dim)
                 LazyColumn(Modifier.heightIn(max = 300.dp)) {
                     items(files) { f ->

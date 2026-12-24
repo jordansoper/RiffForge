@@ -1,7 +1,7 @@
 package com.riffforge.storage
 
-import android.util.AtomicFile
-import android.util.Log
+import com.riffforge.platform.AtomicFile
+import com.riffforge.platform.logError
 import com.riffforge.model.Project
 import com.riffforge.model.MasterSlot
 import com.riffforge.model.audioFiles
@@ -64,7 +64,7 @@ class ProjectStore(private val home: File) {
         if (!file(id).exists()) return null
         // Only for what the file is to blame for: an Error is the app's own fault, and must not cost anyone a project.
         return try { decodeProject(AtomicFile(file(id)).readFully().decodeToString()) } catch (it: Exception) {
-            Log.e("RiffForge", "Project file is unreadable; keeping it aside", it)
+            logError("Project file is unreadable; keeping it aside", it)
             file(id).renameTo(File(home, "project-unreadable-${System.currentTimeMillis()}.json"))
             null
         }
@@ -79,7 +79,7 @@ class ProjectStore(private val home: File) {
                 out.write(encodeProject(p).encodeToByteArray())
                 target.finishWrite(out)
             } catch (e: java.io.IOException) { target.failWrite(out); throw e }
-        } catch (e: java.io.IOException) { Log.e("RiffForge", "Autosave failed", e) }
+        } catch (e: java.io.IOException) { logError("Autosave failed", e) }
     }
 
     /** Deletes a project. Returns the audio files that only it used. */

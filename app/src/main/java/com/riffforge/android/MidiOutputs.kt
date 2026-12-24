@@ -1,6 +1,6 @@
 package com.riffforge.audio
 
-import android.content.Context
+import com.riffforge.platform.Host
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiInputPort
@@ -14,11 +14,11 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
 
 /** Finds devices and apps that play MIDI, and plays external MIDI tracks on them, on a thread of its own. */
-class MidiOutputs(context: Context) {
+class MidiOutputs(host: Host) {
     private class Target(val info: MidiDeviceInfo, val port: Int)
     private class Connection(val target: Target, val device: MidiDevice, val port: MidiInputPort)
 
-    private val manager = context.getSystemService(MidiManager::class.java)
+    private val manager = host.context.getSystemService(MidiManager::class.java)
     private val thread = HandlerThread("midi-out", Process.THREAD_PRIORITY_URGENT_AUDIO).apply { start() }
     private val handler = Handler(thread.looper)
     private val infos = ArrayList<MidiDeviceInfo>()

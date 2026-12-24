@@ -1,9 +1,6 @@
 package com.riffforge.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.riffforge.audio.AudioController
@@ -21,18 +17,7 @@ import com.riffforge.ui.theme.Studio
 
 /** Returns a function that runs an action once the app may use the microphone, asking if needed. */
 @Composable
-fun rememberMicrophone(vm: DawViewModel): (() -> Unit) -> Unit {
-    val context = LocalContext.current
-    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) waiting?.invoke() else vm.message = "RiffForge needs microphone access to record. You can allow it in Android's settings."
-        waiting = null
-    }
-    return { action ->
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
-        else { waiting = action; ask.launch(Manifest.permission.RECORD_AUDIO) }
-    }
-}
+fun rememberMicrophone(vm: DawViewModel): (() -> Unit) -> Unit = rememberMicrophoneAccess { vm.message = it }
 
 /** What the note editors show for channels that have no notes. */
 @Composable
@@ -68,13 +53,13 @@ fun AudioInput(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
 /** Chooses a file from the library, or imports one. [current] can be cleared, which gives null. */
 @Composable
 fun AudioPicker(vm: DawViewModel, title: String, current: String?, onClose: () -> Unit, onChosen: (String?) -> Unit) {
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { onClose(); vm.importAudio(uri, onChosen) } }
+    val pick = rememberOpen(FileKind.Audio) { onClose(); vm.importAudio(it, onChosen) }
     val files = remember { vm.audio.list() }
     AlertDialog(
         onClose, title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton({ pick.launch(arrayOf("audio/*", "application/ogg")) }) { Text("Import a file") }
+                FilledTonalButton({ pick() }) { Text("Import a file") }
                 if (files.isEmpty()) Text("Recordings and imported files will be listed here.", color = Studio.Dim)
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(files) { f -> TextButton({ onClose(); onChosen(f) }, Modifier.fillMaxWidth()) { Text(f.removeSuffix(".wav"), Modifier.fillMaxWidth(), color = if (f == current) Studio.Accent else Studio.Text) } }

@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "../audio/AudioEngine.h"
+#include "AudioEngine.h"  // the one of the platform
 #include "../core/Flex.h"
 #include "../core/Offline.h"
 

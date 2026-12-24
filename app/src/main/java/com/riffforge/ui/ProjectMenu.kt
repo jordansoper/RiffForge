@@ -1,8 +1,6 @@
 package com.riffforge.ui
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.riffforge.platform.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
@@ -47,11 +44,9 @@ fun ProjectMenu(vm: DawViewModel) {
 
 @Composable
 private fun ExportDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
-    val context = LocalContext.current
+    val toast = rememberToast()
     var split by rememberSaveable { mutableStateOf(false) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/midi")) { uri ->
-        if (uri != null) vm.exportMidi(uri, split) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-    }
+    val save = rememberSave(FileKind.Midi) { vm.exportMidi(it, split, done = toast) }
     if (!visible) return
     AlertDialog(
         onClose, title = { Text("Export MIDI") },
@@ -70,14 +65,14 @@ private fun ExportDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit
                 }
             }
         },
-        confirmButton = { TextButton({ onClose(); save.launch("${vm.project.name.replace(Regex("[^\\w -]"), "_")}.mid") }) { Text("Save") } },
+        confirmButton = { TextButton({ onClose(); save("${vm.project.name.replace(Regex("[^\\w -]"), "_")}.mid") }) { Text("Save") } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }
 
 @Composable
 internal fun LicencesDialog(onClose: () -> Unit) {
-    val assets = LocalContext.current.assets
+    val assets = rememberHost()
     val lines = remember { assets.open("licences.txt").bufferedReader().use { it.readText() }.split("\n\n") }
     AlertDialog(
         onClose, title = { Text("Open-source licences") },
