@@ -74,6 +74,7 @@ val gather = tasks.register<Sync>("gatherResources") {
 val resources = layout.buildDirectory.dir("appResources/common").get().asFile.path
 
 tasks.test {
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     timeout = Duration.ofMinutes(2)
     dependsOn(gather)
     systemProperty("compose.application.resources.dir", resources)

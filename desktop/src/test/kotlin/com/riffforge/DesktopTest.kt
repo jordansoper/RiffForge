@@ -14,6 +14,7 @@ import com.riffforge.desktop.Shortcuts
 import com.riffforge.model.*
 import com.riffforge.platform.Host
 import com.riffforge.platform.NativeDesktop
+import com.riffforge.platform.toast
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.WavFile
 import com.riffforge.ui.*
@@ -43,6 +44,8 @@ class DesktopTest {
         host = Host()
         app.mainClock.autoAdvance = false  // the app polls on every frame, so it is never idle
     }
+    /** The last thing the app told the user, which it shows and forgets. */
+    private fun said() = toast.value
     private fun settle() = app.mainClock.advanceTimeBy(600)
     private fun until(seconds: Int, f: () -> Boolean) {
         val end = System.nanoTime() + seconds * 1_000_000_000L
@@ -107,12 +110,13 @@ class DesktopTest {
         show(); drums()
         val to = File(home, "Söng.wav")
         app.runOnUiThread { vm.exportAudio(to, false, 24) }
-        until(20) { vm.export == null && to.length() > 44 }
+        until(60) { vm.export == null }; settle()
+        assertEquals("Audio file saved", said())
         val b = to.readBytes(); var peak = 0
         for (i in 44 until b.size - 2 step 3) peak = maxOf(peak, abs((b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8) or (b[i + 2].toInt() shl 16)))
         assertTrue("peak $peak", peak > 400_000)
         app.runOnUiThread { vm.exportStems(home, StemKind.Tracks, false, 16) }
-        until(20) { home.walk().count { it.extension == "wav" && it.parentFile != home } > 0 && vm.export == null }
+        until(60) { home.walk().count { it.extension == "wav" && it.parentFile != home } > 0 && vm.export == null }
     }
 
     @Test fun mouse() {

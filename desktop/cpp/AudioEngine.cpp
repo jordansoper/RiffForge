@@ -101,6 +101,7 @@ bool AudioEngine::openLocked() {
         mCore.prepare(kSampleRate);
     }
     mRendered = 0;
+    mBegan = 0.0;
     mLost = false;
     mClosing = false;
     if (ma_device_start(mDevice.get()) != MA_SUCCESS) { closeLocked(); return false; }
@@ -179,11 +180,12 @@ void AudioEngine::onNotice(const ma_device_notification* n) {
 
 bool AudioEngine::clock(EngineCore::Clock& out, int64_t& heardAt) {
     std::lock_guard lock(mStreamLock);
-    if (!mDevice) return false;
+    const double began = mBegan.load(std::memory_order_relaxed);
+    if (!mDevice || began == 0.0) return false;  // nothing has been rendered yet
     out = mCore.clock();
     const auto& p = mDevice->playback;
     const double delay = 1e6 * milliseconds(p.internalPeriodSizeInFrames, p.internalPeriods, p.internalSampleRate);
-    heardAt = static_cast<int64_t>(mBegan.load(std::memory_order_relaxed) + static_cast<double>(out.frame) * 1e9 / kSampleRate + delay);
+    heardAt = static_cast<int64_t>(began + static_cast<double>(out.frame) * 1e9 / kSampleRate + delay);
     return true;
 }
 
