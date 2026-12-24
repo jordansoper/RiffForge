@@ -78,4 +78,19 @@ class EditingTest {
         (ChainPresets.flatMap { it.effects } + EffectType.entries.map(::newEffect)).forEach { e -> assertTrue(e.values.keys.all { it in e.type.params.indices }) }
         ChainPresets.forEach { c -> assertEquals(c.effects.size, c.effects.map { it.type }.toSet().size) }
     }
+
+    @Test fun `transposing takes in patterns, takes and the ends of the keyboard`() {
+        val p = Project().addTrack(Instrument.Piano).let { it.addNote(it.tracks[0].id, Note(0, 0.0, 1.0, 60)) }.let { it.addNote(it.tracks[0].id, Note(0, 1.0, 1.0, 120)) }
+        val id = p.tracks[0].regions[0].id
+        assertEquals(-60..7, p.regionOf(id)!!.transposable)
+        assertEquals(p, p.transposeRegion(id, 8)); assertEquals(listOf(55, 115), p.transposeRegion(id, -5).regionOf(id)!!.notes.map { it.pitch })
+        val pattern = p.updateRegion(id) { it.copy(pattern = StepPattern(rows = listOf(StepRow(64, mapOf(0 to Step()))))) }.refreshed()
+        val up = pattern.transposeRegion(id, 2).refreshed(pattern).regionOf(id)!!
+        assertEquals(66, up.pattern!!.rows[0].pitch); assertTrue(up.notes.isNotEmpty() && up.notes.all { it.pitch == 66 })
+        val take = { t: Long, pitch: Int -> Take(t, "$t", 0.0, 4.0, listOf(Note(t + 1, 0.0, 1.0, pitch))) }
+        val folder = p.updateRegion(id) { it.copy(takes = listOf(take(100, 60), take(200, 64)), comp = listOf(CompPart(0.0, 100))) }.refreshed()
+        val down = folder.transposeRegion(id, -12).refreshed(folder).regionOf(id)!!
+        assertEquals(listOf(48, 52), down.takes.map { it.notes[0].pitch }); assertEquals(listOf(48), down.notes.map { it.pitch })
+        assertTrue(Region(1, 0.0, 4.0).transposable.isEmpty())
+    }
 }

@@ -36,6 +36,24 @@ abstract class HoldingTests(private val name: String) : AppTest() {
         tap("Undo"); assertEquals(1, vm.project.tracks[0].regions.size)
     }
 
+    @Test fun regionsAreCutCopiedRepeatedAndTransposed() {
+        fresh()
+        val track = { vm.project.tracks[0] }; val first = track().regions[0]
+        val menu = { hold("Arrangement.") { Offset(40f, 60f) } }
+        menu(); tap("Repeat…"); tap("Repeat 3 times"); tap("More"); picture("repeat-$name", app.onNode(isDialog())); press("Repeat")
+        assertEquals(List(5) { first.start + it * first.length }, track().regions.map { it.start })
+        assertEquals(5, track().regions.flatMap { r -> r.notes.map { it.id } }.toSet().size)
+        tap("Undo"); assertEquals(listOf(first), track().regions)
+        menu(); tap("Transpose…"); tap("Octave down"); tap("Semitone up"); picture("transpose-$name", app.onNode(isDialog())); press("Transpose")
+        assertEquals(49, track().regions[0].notes[0].pitch); tap("Undo")
+        menu(); tap("Copy"); hold("Arrangement.") { Offset(it.width - 20f, 60f) }; tap("Paste region here")
+        assertEquals(2, track().regions.size); assertEquals(60, track().regions[1].notes[0].pitch); assertTrue(track().regions[1].start >= first.end); assertEquals(track().regions[1].id, vm.regionId)
+        tap("Undo")
+        menu(); tap("Cut"); assertTrue(track().regions.isEmpty())
+        app.runOnUiThread { vm.pasteRegion(vm.project.tracks[1], 8.0) }; settle()
+        assertEquals(listOf(0.0, 8.0), vm.project.tracks[1].regions.map { it.start })
+    }
+
     @Test fun holdingATrackOffersToDeleteIt() {
         fresh()
         val second = vm.project.tracks[1]
@@ -45,6 +63,15 @@ abstract class HoldingTests(private val name: String) : AppTest() {
         assertEquals(1, vm.project.tracks.size)
         app.mainClock.advanceTimeBy(7000); assertFalse("it goes away", has("UNDO"))
         tap("Undo"); assertEquals(second, vm.project.tracks[1])
+    }
+
+    @Test fun settingsTellTheVersion() {
+        fresh()
+        val info = app.activity.packageManager.getPackageInfo(app.activity.packageName, 0)
+        tap("Project menu"); tap("Settings")
+        app.onNode(hasText("Version") and hasText("${info.versionName} (beta)")).assertExists(); assertTrue(has("Build")); picture("settings-$name", app.onAllNodes(isDialog()).onLast())
+        val dialogs = { app.onAllNodes(isDialog()).fetchSemanticsNodes().size }; val before = dialogs()
+        tap("Open-source licences"); assertEquals(before + 1, dialogs())
     }
 
     @Test fun holdingAnEmptyLaneOffersARegion() {

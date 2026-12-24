@@ -248,7 +248,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
-        cellClipboard = null
+        cellClipboard = null; regionClipboard = null; repeating = null; transposing = null
         monitor(null)
         project = p
         trackId = p.tracks.firstOrNull()?.id
@@ -430,6 +430,17 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         edit { it.splitRegion(r.id, at) }
     }
     fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
+    /** A copied region, for this project. */
+    var regionClipboard by mutableStateOf<Region?>(null); private set
+    fun copyRegion() { region?.let { regionClipboard = it; message = "Region copied. Hold an empty place on a track to paste it." } }
+    fun cutRegion() { val r = region ?: return; regionClipboard = r; edit { it.deleteRegion(r.id) }; message = "Region cut. Hold an empty place on a track to paste it." }
+    fun canPasteRegion(t: Track?) = t != null && regionClipboard?.let { fits(t, it) } == true
+    fun pasteRegion(t: Track, at: Double) { regionClipboard?.takeIf { fits(t, it) }?.let { r -> edit { it.pasteRegion(t.id, r, at) }; showNewest(t.id) } }
+    /** The region a dialog is open for. */
+    var repeating by mutableStateOf<Long?>(null)
+    var transposing by mutableStateOf<Long?>(null)
+    fun repeatRegion(id: Long, times: Int) = edit { it.repeatRegion(id, times) }
+    fun transposeRegion(id: Long, semitones: Int) = edit { it.transposeRegion(id, semitones) }
     fun duplicateRegion() { regionId?.let { id -> edit { it.duplicateRegion(id) } } }
     fun deleteRegion() { regionId?.let { id -> val cell = cell != null; delete(if (cell) "a cell" else "a region of ${track?.name}") { it.deleteRegion(id) } } }
     fun deleteScene(s: Scene) = delete(s.name) { it.deleteScene(s.id) }

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 import kotlin.math.abs
+import kotlin.math.max
 
 val SongLaneHeight = 30.dp
 
@@ -122,6 +123,12 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
         return
     }
     DeleteItem("Delete region") { close(); vm.deleteRegion() }
+    item("Cut", true, vm::cutRegion)
+    item("Copy", true, vm::copyRegion)
+    item("Paste at playhead", vm.canPasteRegion(vm.track)) { vm.track?.let { vm.pasteRegion(it, vm.project.bars.down(max(0.0, vm.live.beat))) } }
+    item("Repeat…", true) { vm.repeating = r.id }
+    if (!r.isAudio && vm.track?.instrument?.isKit != true) item("Transpose…", !r.transposable.isEmpty()) { vm.transposing = r.id }
+    HorizontalDivider()
     item("Split region at playhead", vm.canSplit, vm::splitRegion)
     item("Join with next region", vm.project.joinable(r.id) != null, vm::joinRegion)
     item("Duplicate region", true, vm::duplicateRegion)
@@ -140,6 +147,64 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             MiniFader(clip.gain, Studio.Accent, "Clip level", { g -> vm.edit("clip${r.id}") { p -> p.updateRegion(r.id) { it.copy(clip = clip.copy(gain = g)) } } }, Modifier.fillMaxWidth())
         }
     }
+}
+
+/** How many copies to make, or how far to move the notes, once either has been asked for. */
+@Composable
+fun RegionDialogs(vm: DawViewModel) {
+    vm.repeating?.let { id -> vm.project.regionOf(id)?.let { r -> RepeatDialog(vm, r) { vm.repeating = null } } }
+    vm.transposing?.let { id -> vm.project.regionOf(id)?.let { r -> TransposeDialog(r, { vm.transposing = null }) { vm.transposeRegion(id, it) } } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RepeatDialog(vm: DawViewModel, r: Region, onClose: () -> Unit) {
+    var times by remember { mutableIntStateOf(1) }
+    val end = r.end + times * r.length
+    val others = vm.project.tracks.find { t -> t.regions.any { it.id == r.id } }?.regions.orEmpty().any { it.id != r.id && it.start < end - 1e-6 && it.end > r.end + 1e-6 }
+    AlertDialog(
+        onClose, title = { Text("Repeat region") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("How many more times?", color = Studio.Dim)
+                Stepper("$times", "Fewer", "More", { if (times > 1) times-- }) { if (times < MaxRepeats) times++ }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(1, 3, 7, 15, 31).forEach { n -> TextToggle("$n", "Repeat $n times", times == n, { times = n }, height = 40.dp, padding = 14.dp) } }
+                Text("The last one ends in bar ${vm.project.bars.bar(max(0.0, end - 1e-3)) + 1}." + if (others) " Other regions are in the way, and will sound at the same time." else "", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton({ onClose(); vm.repeatRegion(r.id, times) }) { Text("Repeat") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+private const val MaxRepeats = 64
+
+@Composable
+private fun TransposeDialog(r: Region, onClose: () -> Unit, onDone: (Int) -> Unit) {
+    var by by remember { mutableIntStateOf(0) }
+    val range = r.transposable
+    val move = { n: Int -> if (by + n in range) by += n }
+    AlertDialog(
+        onClose, title = { Text("Transpose region") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Stepper(if (by > 0) "+$by" else "$by", "Semitone down", "Semitone up", { move(-1) }) { move(1) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextToggle("Octave down", "Octave down", false, { move(-12) }, height = 40.dp)
+                    TextToggle("Octave up", "Octave up", false, { move(12) }, height = 40.dp)
+                }
+                Text("In semitones." + if (r.session != null) " This makes it a MIDI region, as its player would play the old notes again." else "", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton({ onClose(); onDone(by) }, enabled = by != 0) { Text("Transpose") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Stepper(value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    TextToggle("−", less, false, onLess, height = 44.dp)
+    Text(value, Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.titleLarge)
+    TextToggle("+", more, false, onMore, height = 44.dp)
 }
 
 // --- Feel ------------------------------------------------------------------------------------------

@@ -80,6 +80,39 @@ fun Project.duplicateRegion(id: Long): Project {
     return updateTrack(t.id) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
 }
 
+/** Puts [times] copies after a region, end to end. */
+fun Project.repeatRegion(id: Long, times: Int): Project {
+    val t = tracks.find { tr -> tr.regions.any { it.id == id } } ?: return this
+    val r = t.regions.first { it.id == id }
+    var next = nextId
+    val copies = (0 until times).map { k -> r.reissued { next++ }.copy(start = r.end + k * r.length) }
+    return updateTrack(t.id) { it.copy(regions = it.regions + copies) }.copy(nextId = next)
+}
+
+/** Puts a copy of a region on a track. */
+fun Project.pasteRegion(trackId: Long, region: Region, start: Double): Project {
+    var next = nextId
+    val copy = region.reissued { next++ }.copy(start = max(0.0, start))
+    return updateTrack(trackId) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
+}
+
+private val Region.pitches get() = pattern?.rows?.map { it.pitch } ?: if (isFolder) takes.flatMap { t -> t.notes.map { it.pitch } } else notes.map { it.pitch }
+
+/** How far a region's notes can be moved with all of them still on the keyboard, in semitones. Empty without notes. */
+val Region.transposable: IntRange get() = pitches.let { if (it.isEmpty()) IntRange.EMPTY else -it.min()..127 - it.max() }
+
+/** Moves everything in a region, all of its takes too. A pattern stays a pattern. Strings are chosen again. */
+fun Project.transposeRegion(id: Long, semitones: Int): Project {
+    val r = regionOf(id) ?: return this
+    if (semitones == 0 || semitones !in r.transposable) return this
+    fun List<Note>.moved() = map { it.copy(pitch = it.pitch + semitones, string = null) }
+    return updateRegion(id) { x ->
+        if (x.pattern != null) x.copy(pattern = x.pattern.copy(rows = x.pattern.rows.map { it.copy(pitch = it.pitch + semitones) }))
+        else if (x.isFolder) x.copy(takes = x.takes.map { t -> t.copy(notes = t.notes.moved()) })
+        else x.copy(notes = x.notes.moved())
+    }
+}
+
 fun Project.deleteRegion(id: Long) = copy(tracks = tracks.map { t -> t.copy(regions = t.regions.filter { it.id != id }, cells = t.cells.filter { it.region.id != id }) })
 
 /**

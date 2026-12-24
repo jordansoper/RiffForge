@@ -200,7 +200,10 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
         val close = { held = null }
         Box(Modifier.offset { IntOffset(h.at.x.toInt(), h.at.y.toInt()) }.size(1.dp)) {
             DropdownMenu(true, close) {
-                if (h.region) { RegionItems(vm, close) } else if (vm.track?.instrument?.hasNotes == true) MenuItem("New region here") { close(); vm.track?.let { vm.newRegionAt(it.id, h.beat) } }
+                if (h.region) { RegionItems(vm, close) } else {
+                    if (vm.track?.instrument?.hasNotes == true) MenuItem("New region here") { close(); vm.track?.let { vm.newRegionAt(it.id, h.beat) } }
+                    MenuItem("Paste region here", vm.canPasteRegion(vm.track)) { close(); vm.track?.let { vm.pasteRegion(it, vm.project.bars.down(max(0.0, h.beat))) } }
+                }
                 UndoItems(vm, close)
             }
         }

@@ -20,7 +20,8 @@ Not built:
 
 ## Options, undo and redo
 
-- **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there.
+- **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there, or paste one. Regions can be cut, copied, repeated as many times as you ask, and transposed.
+- **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
 
 ## Arpeggiator and plug-ins

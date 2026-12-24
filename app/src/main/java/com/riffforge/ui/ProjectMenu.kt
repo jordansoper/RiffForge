@@ -24,7 +24,7 @@ fun ProjectMenu(vm: DawViewModel) {
     var exporting by remember { mutableStateOf(false) }
     var projects by remember { mutableStateOf(false) }
     var audio by remember { mutableStateOf(false) }
-    var licences by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     Box {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
         DropdownMenu(open, { open = false }) {
@@ -34,14 +34,15 @@ fun ProjectMenu(vm: DawViewModel) {
             DropdownMenuItem({ Text("${if (vm.project.punchOn) "✓ " else ""}Punch recording") }, { open = false; vm.edit { it.copy(punchOn = !it.punchOn) } })
             DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
             DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
-            DropdownMenuItem({ Text("Open-source licences") }, { open = false; licences = true })
+            HorizontalDivider()
+            DropdownMenuItem({ Text("Settings") }, { open = false; settings = true })
         }
     }
     // Always composed: the save dialog's result must have somewhere to return to.
     ExportDialog(vm, exporting) { exporting = false }
     ExportAudioDialog(vm, audio) { audio = false }
     if (projects) ProjectsDialog(vm) { projects = false }
-    if (licences) LicencesDialog { licences = false }
+    if (settings) SettingsDialog { settings = false }
 }
 
 @Composable
@@ -75,7 +76,7 @@ private fun ExportDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit
 }
 
 @Composable
-private fun LicencesDialog(onClose: () -> Unit) {
+internal fun LicencesDialog(onClose: () -> Unit) {
     val assets = LocalContext.current.assets
     val lines = remember { assets.open("licences.txt").bufferedReader().use { it.readText() }.split("\n\n") }
     AlertDialog(
