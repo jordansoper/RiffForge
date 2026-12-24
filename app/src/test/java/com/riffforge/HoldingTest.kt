@@ -26,7 +26,7 @@ abstract class HoldingTests(private val name: String) : AppTest() {
         val first = vm.project.tracks[0].regions[0]
         hold("Arrangement.") { Offset(40f, 60f) }
         assertEquals(first.id, vm.regionId)
-        assertTrue(has("Split region at playhead")); picture("hold-region-$name", app.onAllNodes(isRoot()).onLast())
+        assertTrue(has("Split region at playhead"))
         tap("Delete region")
         assertTrue(vm.project.tracks[0].regions.isEmpty()); assertFalse(has("Split region at playhead"))
         picture("deleted-$name")
@@ -58,7 +58,7 @@ abstract class HoldingTests(private val name: String) : AppTest() {
         fresh()
         val second = vm.project.tracks[1]
         hold("${second.name} track") { Offset(it.width * 0.5f, 20f) }
-        assertEquals(second.id, vm.trackId); picture("hold-track-$name", app.onAllNodes(isRoot()).onLast())
+        assertEquals(second.id, vm.trackId)
         tap("Delete track")
         assertEquals(1, vm.project.tracks.size)
         app.mainClock.advanceTimeBy(7000); assertFalse("it goes away", has("UNDO"))

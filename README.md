@@ -20,7 +20,10 @@ Not built:
 
 ## Options, undo and redo
 
-- **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there, or paste one. Regions can be cut, copied, repeated as many times as you ask, and transposed.
+- **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there, or paste one.
+- **Regions** can be cut, copied, repeated (so many times, or to the end of the song), transposed, muted, renamed, coloured, quantized, humanized, made louder or softer, played at half or double speed, and reversed. Audio keeps its pitch at another speed, and goes backwards in a new file. *Set cycle to region* loops it.
+- **Select more regions**, in the same menu, lets you tap several and drag them or use the menu on them all. Everything is one step to undo.
+- **Bounce in place** turns regions into recordings on new tracks, with their plug-ins or without. *Export…* saves them as a WAV or MIDI file.
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
 
@@ -119,7 +122,7 @@ A folder keeps one comp. The logic is in `model/Takes.kt`.
 
 The grid button beside + swaps the Tracks area for a grid with a row for each track and a column for each scene.
 
-- Tap an empty cell to make a MIDI, pattern or session player cell, add an audio file, or copy the selected region there. "Copy to Live Loops" in the Region menu does the last from the Tracks area.
+- Tap an empty cell to make a MIDI, pattern or session player cell, add an audio file, or copy the selected region there. "Copy to Live Loops" in the Region menu, under *Repeat, join and cycle*, does the last from the Tracks area.
 - Tap a cell to launch it, and again to stop it. It starts on the next line of the start setting (1 bar unless changed). Tapping something that is still waiting takes it back.
 - Launching a scene launches its whole column. Tracks without a cell there fall silent.
 - A track that has played a cell leaves its regions out until playback stops, or until you tap the yellow arrow beside it.

@@ -13,7 +13,7 @@ data class Stem(val slot: Int, val file: String)
 fun Project.stems(kind: StemKind): List<Stem> {
     val p = mixed()
     val solo = p.tracks.any { it.soloed }
-    val heard = p.tracks.filter { t -> t.instrument.hasAudio && !t.muted && (!solo || t.soloed) && t.regions.isNotEmpty() }
+    val heard = p.tracks.filter { t -> t.instrument.hasAudio && !t.muted && (!solo || t.soloed) && t.sounding.isNotEmpty() }
     val chosen = if (kind == StemKind.Tracks) heard else {
         val fed = heard.flatMap { t -> listOfNotNull(t.output) + t.sends.filterValues { it > 0f }.keys }.toSet()
         heard.filter { it.output == null } + p.buses.filter { it.slot in fed && !it.muted }

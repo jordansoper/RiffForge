@@ -62,7 +62,7 @@ fun Project.putCell(trackId: Long, scene: Long, region: Region, loop: Boolean = 
 /** Copies a region of the song to a cell. It is made to last whole bars, or it would drift from the others. */
 fun Project.regionToCell(regionId: Long, trackId: Long, scene: Long): Project {
     val r = regionOf(regionId) ?: return this
-    return putCell(trackId, scene, r.copy(length = wholeBars(r.length, r.start)))
+    return putCell(trackId, scene, r.copy(length = wholeBars(r.length, r.start), muted = false))
 }
 
 /** Rounded up, but for the moment by which a recording overshoots the line. */

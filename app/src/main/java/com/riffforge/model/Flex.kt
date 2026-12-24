@@ -106,6 +106,13 @@ internal fun AudioClip.leadsTo(next: AudioClip, tempo: TempoMap, start: Double, 
 
 private fun Project.flexed(id: Long, f: (Region, Flex) -> Flex): Project = updateRegion(id) { r -> r.clip?.flex?.let { r.copy(clip = r.clip.copy(flex = f(r, it))) } ?: r }
 
+/** With Flex, if it had none, and sounding as it did. */
+internal fun AudioClip.flexed(tempo: TempoMap, start: Double, length: Double, mode: FlexMode): AudioClip {
+    if (flex != null) return this
+    val beats = tempo.changesBetween(start, start + length).map { it - start }.filter { it > FlexGap && it < length - FlexGap }
+    return copy(flex = Flex(mode, (listOf(0.0) + beats + length).map { FlexMarker(offset + tempo.seconds(start + it) - tempo.seconds(start), it) }))
+}
+
 /** Turns Flex on, or changes how it works. From then on the region follows the tempo. Null turns it off, and the recording is as it was. */
 fun Project.setFlex(id: Long, mode: FlexMode?): Project = updateRegion(id) { r ->
     val clip = r.clip ?: return@updateRegion r
@@ -116,8 +123,7 @@ fun Project.setFlex(id: Long, mode: FlexMode?): Project = updateRegion(id) { r -
         r.copy(length = max(MinNoteLength, tempo.beat(tempo.seconds(r.start) + f.source(r.length) - from) - r.start), clip = clip.copy(offset = from, flex = null))
     } else if (f != null) r.copy(clip = clip.copy(flex = f.copy(mode = mode)))
     else {
-        val beats = tempo.changesBetween(r.start, r.end).map { it - r.start }.filter { it > FlexGap && it < r.length - FlexGap }
-        r.copy(clip = clip.copy(flex = Flex(mode, (listOf(0.0) + beats + r.length).map { FlexMarker(clip.offset + tempo.seconds(r.start + it) - tempo.seconds(r.start), it) })))
+        r.copy(clip = clip.flexed(tempo, r.start, r.length, mode))
     }
 }
 

@@ -3,6 +3,7 @@ package com.riffforge
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -40,7 +41,7 @@ class SilentEngine {
     /** Only channel 0 makes a sound. */
     @Implementation fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int, channels: IntArray, files: Array<String>, peaks: FloatArray): String? {
         rendered = path to channels.toList()
-        files.forEachIndexed { i, f -> File(f).writeText("$bits"); peaks[i] = if (channels[i] == 0) 1.5f else 0f }
+        files.forEachIndexed { i, f -> File(f).run { if (name == "bounce.part") writeBytes(ByteArray(44 + 3 * 48000 * 8).also { it[22] = 2 }) else writeText("$bits") }; peaks[i] = if (channels[i] == 0) 1.5f else 0f }
         return null
     }
     companion object {
@@ -80,6 +81,12 @@ abstract class AppTest {
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }
+    /** The rows of the menu that is open, which cannot be pictured, and whether all of it fits the screen without scrolling. */
+    protected fun menuRows(): Pair<List<String>, Boolean> {
+        val rows = app.onAllNodes(hasClickAction() and hasAnyAncestor(isPopup())).fetchSemanticsNodes()
+        val text = rows.map { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty() }
+        return text to rows.all { it.boundsInWindow.height >= 44 * app.density.density }
+    }
     protected fun picture(name: String, of: SemanticsNodeInteraction = app.onAllNodes(isRoot())[0]) {
         val file = File("build/screens/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { of.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }

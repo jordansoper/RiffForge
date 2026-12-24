@@ -80,7 +80,18 @@ fun NameDialog(title: String, name: String, onClose: () -> Unit, done: String = 
     )
 }
 
-/** Exporting the mix or its parts: what to save, then progress until it is done. */
+/** How far an export or bounce has got. */
+@Composable
+fun ExportProgress(vm: DawViewModel) {
+    val job = vm.export ?: return
+    val progress by produceState(0f, job) { while (true) { value = job.progress; kotlinx.coroutines.delay(100) } }
+    AlertDialog(
+        {}, title = { Text("Making the audio") }, text = { LinearProgressIndicator({ progress }, Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(job::cancel) { Text("Cancel") } },
+    )
+}
+
+/** Exporting the mix or its parts: what to save. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
@@ -90,13 +101,6 @@ fun ExportAudioDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit) {
     // The save dialog may outlive this screen, but what was asked for must not change under it.
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-wav")) { uri -> if (uri != null) vm.exportAudio(uri, cycle, bits) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) vm.exportStems(uri, parts ?: StemKind.Tracks, cycle, bits) }
-    vm.export?.let { job ->
-        val progress by produceState(0f, job) { while (true) { value = job.progress; kotlinx.coroutines.delay(100) } }
-        AlertDialog(
-            {}, title = { Text("Exporting") }, text = { LinearProgressIndicator({ progress }, Modifier.fillMaxWidth()) },
-            confirmButton = { TextButton(job::cancel) { Text("Cancel") } },
-        )
-    }
     if (!visible) return
     AlertDialog(
         onClose, title = { Text("Export audio") },

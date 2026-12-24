@@ -148,9 +148,9 @@ private const val Linger = 1.0
 
 /** What a track's wheels do over the whole song, for [number]s that any of its regions has. */
 fun Track.wheelsOfSong(): List<Wheel> {
-    val numbers = regions.flatMap { it.wheels.numbers() }.distinct()
+    val numbers = sounding.flatMap { it.wheels.numbers() }.distinct()
     if (numbers.isEmpty()) return emptyList()
-    val sorted = regions.sortedBy { it.start }
+    val sorted = sounding.sortedBy { it.start }
     return numbers.map { n ->
         val rest = wheelRest(n)
         val points = ArrayList<AutomationPoint>()

@@ -99,6 +99,10 @@ data class Region(
     val fadeIn: Fade? = null, val fadeOut: Fade? = null,
     /** Pitch bend and controllers played with the notes; see Curves.kt. */
     val wheels: List<Wheel> = emptyList(),
+    /** Stays where it is without being played. */
+    val muted: Boolean = false,
+    /** Null uses the track's name, and its colour. */
+    val name: String? = null, val color: Int? = null,
 ) {
     val end get() = start + length
 }

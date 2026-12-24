@@ -33,6 +33,7 @@ object Studio {
         Color(0xFFE5703F), Color(0xFF4C8DF0), Color(0xFFD9A92F), Color(0xFF4DB86A),
         Color(0xFF9A6BE8), Color(0xFF35B3B0), Color(0xFFD9588E), Color(0xFF8FAE3C),
     )
+    val regionColors = tracks + listOf(Color(0xFFD94A4A), Color(0xFFB08A6A), Color(0xFFB9BCC4), Color(0xFF5E7CA8))
     fun track(slot: Int) = tracks[slot % tracks.size]
 }
 

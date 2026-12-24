@@ -191,6 +191,16 @@ static void chordsKeepTheirNotes() {
     const auto s = make(2, [&](double t) { double v = 0; for (double f : notes) v += 0.15 * std::sin(2 * kPi * f * t); return v; });
     const auto out = renderFlex(s, plan(FlexPlan::Polyphonic, 2.8, {{0, 0}, {2.8, 2}}), gNever);
     for (double f : notes) NEAR(20 * std::log10(level(out->left, f, 0.5, 2.3) / 0.15), 0, 1);
+    // As far as a region's speed can be changed: a quarter and four times.
+    const auto slow = renderFlex(s, plan(FlexPlan::Polyphonic, 8, {{0, 0}, {8, 2}}), gNever);
+    // Past half speed the stretcher blurs phases on purpose, so a note is itself for a moment at a time, not over seconds.
+    NEAR(20 * std::log10(rms(slow->left, 1, 7) / rms(s.left, 0.2, 1.8)), 0, 1.5);
+    for (double f : notes) {
+        double power = 0; for (int k = 0; k < 20; ++k) power += std::pow(level(slow->left, f, 1 + k * 0.3, 1.1 + k * 0.3), 2) / 20;
+        NEAR(10 * std::log10(power) - 20 * std::log10(0.15), 0, 2.5);
+    }
+    const auto quick = renderFlex(s, plan(FlexPlan::Polyphonic, 0.5, {{0, 0}, {0.5, 2}}), gNever);
+    for (double f : notes) NEAR(20 * std::log10(level(quick->left, f, 0.1, 0.4) / 0.15), 0, 2);
     const auto fast = renderFlex(make(2, [](double t) { return 0.4 * std::sin(2 * kPi * 200 * t) + 0.4 * std::sin(2 * kPi * 15000 * t); }), plan(FlexPlan::Speed, 1, {{0, 0}, {1, 2}}), gNever);
     NEAR(level(fast->left, 400, 0.2, 0.8), 0.4, 0.01);        // an octave up
     CHECK(level(fast->left, 18000, 0.2, 0.8) < 0.004);        // and nothing folded back

@@ -92,7 +92,7 @@ fun Arpeggiator.play(written: List<Note>): List<Note> {
 internal fun Track.arpeggiated(): Track {
     val arp = arping ?: return this
     if (regions.none { it.notes.isNotEmpty() }) return this
-    val held = regions.flatMap { r -> r.notes.filter { it.start < r.length - 1e-6 }.map { it.copy(start = r.start + it.start, length = minOf(it.end, r.length) - it.start) } }
+    val held = sounding.flatMap { r -> r.notes.filter { it.start < r.length - 1e-6 }.map { it.copy(start = r.start + it.start, length = minOf(it.end, r.length) - it.start) } }
     val played = arp.play(held).mapIndexed { i, n -> n.copy(id = i.toLong()) }
     return copy(regions = listOf(Region(0, 0.0, (played.maxOfOrNull { it.end } ?: 0.0) + 1, played)))
 }

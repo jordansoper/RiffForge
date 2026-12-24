@@ -1,0 +1,90 @@
+package com.riffforge
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import com.riffforge.model.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+
+/** The options of one region and of several. */
+abstract class RegionMenuTests(private val name: String) : AppTest() {
+    private fun fresh() {
+        app.runOnUiThread {
+            vm.addingTrack = false
+            vm.edit { Project(name = "Test").addTrack(Instrument.Lead).addTrack(Instrument.Piano).let { p -> p.addNote(p.tracks[0].id, Note(0, 0.0, 2.0, 60, 0.5f)).addNote(p.tracks[1].id, Note(0, 0.1, 2.0, 64, 0.5f)).let { q -> q.addNote(q.tracks[1].id, Note(0, 4.0, 1.0, 67, 0.5f), q.tracks[1].regions[0].id) } } }
+        }
+        settle()
+    }
+    private val lanes get() = app.onAllNodes(hasContentDescription("Arrangement.", substring = true))[0]
+    private fun at(track: Int, x: Float = 40f) = Offset(x, (track * 68 + 40) * app.density.density)
+    private fun hold(track: Int) { lanes.performTouchInput { longClick(at(track)) }; settle() }
+    private fun touch(track: Int) { lanes.performTouchInput { click(at(track)) }; settle() }
+    private fun first(track: Int = 0) = vm.project.tracks[track].regions[0]
+    private fun menu(vararg taps: String) { hold(0); taps.forEach { tap(it) } }
+
+    @Test fun mutedNamedAndColoured() {
+        fresh()
+        menu("Mute"); assertTrue(first().muted); hold(0); tap("Unmute"); assertFalse(first().muted)
+        menu("Colour…"); picture("region-colour-$name", app.onNode(isDialog())); tap("Teal"); assertEquals(5, first().color)
+        app.runOnUiThread { vm.nameRegions("Verse riff"); vm.muteRegions(false) }; settle(); assertEquals("Verse riff", first().name); picture("region-named-$name")
+        app.runOnUiThread { vm.nameRegions(vm.project.tracks[0].name) }; settle(); assertNull(first().name)
+        menu("Colour…", "Same as the track"); assertNull(first().color)
+    }
+
+    @Test fun notesOfAWholeRegion() {
+        fresh()
+        hold(1); assertTrue("Transpose…" in menuRows().first); tap("Notes, speed and reverse  ›"); assertTrue(menuRows().second)
+        tap("Quantize…"); tap("Quantize to 1/8"); picture("region-quantize-$name", app.onNode(isDialog())); press("Quantize"); assertEquals(0.0, first(1).notes[0].start, 0.0)
+        hold(1); tap("Notes, speed and reverse  ›"); tap("Velocity…"); app.onNodeWithContentDescription("Velocity").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(200f) }; settle(); press("Apply"); assertEquals(1f, first(1).notes[0].velocity)
+        hold(1); tap("Notes, speed and reverse  ›"); tap("Half speed"); assertEquals(8.0, first(1).notes[1].start, 0.0)
+        hold(1); tap("Notes, speed and reverse  ›"); tap("Double speed"); assertEquals(4.0, first(1).notes[1].start, 0.0)
+        val length = first(1).length
+        hold(1); tap("Notes, speed and reverse  ›"); tap("Reverse"); assertEquals(length - 5, first(1).notes[0].start, 1e-9)
+        hold(1); tap("Notes, speed and reverse  ›"); tap("‹ Back"); tap("Repeat, join and cycle  ›"); assertTrue(menuRows().second); tap("Set cycle to region"); assertTrue(vm.project.loopOn); assertEquals(length, vm.project.loopEnd, 0.0)
+    }
+
+    @Test fun severalAtOnce() {
+        fresh()
+        menu("Select more regions"); touch(1)
+        assertEquals(2, vm.chosen.size); picture("region-pick-$name")
+        lanes.performTouchInput { down(at(1)); moveBy(Offset(60f, 0f)); moveBy(Offset(120f, 0f)); up() }; settle()
+        val moved = first(0).start; assertTrue(moved > 0); assertEquals(moved, first(1).start, 0.0); assertEquals("still both", 2, vm.chosen.size)
+        tap("Undo"); assertEquals(0.0, first(1).start, 0.0)
+        tap("Options for the selected regions"); assertTrue("Transpose…" in menuRows().first); tap("Mute"); assertTrue(first(0).muted && first(1).muted)
+        tap("Undo"); assertFalse(first(0).muted || first(1).muted)
+        touch(0); assertEquals(listOf(first(1).id), vm.chosen); touch(0)
+        tap("Options for the selected regions"); tap("Copy")
+        app.runOnUiThread { vm.pasteRegion(vm.project.tracks[0], 16.0) }; settle()
+        assertEquals(listOf(2, 2), vm.project.tracks.map { it.regions.size }); assertNull(vm.picked)
+        app.runOnUiThread { vm.startPicking() }; settle(); tap("Select all regions"); assertEquals(4, vm.chosen.size)
+        tap("Options for the selected regions"); tap("Delete regions"); assertTrue(vm.project.tracks.all { it.regions.isEmpty() }); assertNull(vm.picked)
+        tap("Undo deleting 4 regions"); assertEquals(4, vm.project.tracks.sumOf { it.regions.size })
+    }
+
+    @Test fun bouncedToATrackBelow() {
+        fresh()
+        menu("Bounce and export  ›", "Bounce in place…"); picture("region-bounce-$name", app.onNode(isDialog())); press("Bounce")
+        waitFor { vm.export == null && vm.project.tracks.size == 3 }
+        val new = vm.project.tracks[1]
+        assertEquals(Instrument.Audio, new.instrument); assertTrue(first().muted); assertEquals(new.id, vm.trackId); assertEquals("${vm.project.tracks[0].name} bounce", new.name)
+        assertEquals("three seconds less the half that is silence", 5.0, new.regions[0].length, 1e-6); picture("region-bounced-$name")
+        tap("Undo"); assertEquals(2, vm.project.tracks.size); assertFalse(first().muted)
+        menu("Bounce and export  ›", "Export…"); tap("Export as MIDI"); picture("region-export-$name", app.onNode(isDialog())); tap("Cancel")
+    }
+    private fun waitFor(done: () -> Boolean) { repeat(100) { if (done()) return; Thread.sleep(30); ShadowLooper.idleMainLooper(); settle() }; fail("not in time: ${vm.message}") }
+
+    @Test fun reversedRecording() {
+        fresh()
+        val dir = java.io.File(app.activity.filesDir, "audio").apply { mkdirs() }
+        com.riffforge.storage.WavFile(java.io.File(dir, "Hit.wav")).use { it.write(listOf(FloatArray(48000) { i -> i / 48000f })) }
+        app.runOnUiThread { vm.edit { p -> p.addTrack(Instrument.Audio).let { q -> q.addClip(q.tracks[2].id, AudioClip("Hit.wav", 0.25), 0.0, 0.5) } }; vm.selectRegion(vm.project.tracks[2].regions[0].id); vm.reverseRegions() }
+        waitFor { first(2).clip!!.file != "Hit.wav" }
+        assertEquals("Hit reversed.wav", first(2).clip!!.file); assertEquals(0.25, first(2).clip!!.offset, 1e-6)
+    }
+}
+
+class RegionMenuTest : RegionMenuTests("wide")
+@Config(qualifiers = "w384dp-h832dp-xhdpi")
+class FoldedRegionMenuTest : RegionMenuTests("folded")

@@ -80,22 +80,6 @@ fun Project.duplicateRegion(id: Long): Project {
     return updateTrack(t.id) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
 }
 
-/** Puts [times] copies after a region, end to end. */
-fun Project.repeatRegion(id: Long, times: Int): Project {
-    val t = tracks.find { tr -> tr.regions.any { it.id == id } } ?: return this
-    val r = t.regions.first { it.id == id }
-    var next = nextId
-    val copies = (0 until times).map { k -> r.reissued { next++ }.copy(start = r.end + k * r.length) }
-    return updateTrack(t.id) { it.copy(regions = it.regions + copies) }.copy(nextId = next)
-}
-
-/** Puts a copy of a region on a track. */
-fun Project.pasteRegion(trackId: Long, region: Region, start: Double): Project {
-    var next = nextId
-    val copy = region.reissued { next++ }.copy(start = max(0.0, start))
-    return updateTrack(trackId) { it.copy(regions = it.regions + copy) }.copy(nextId = next)
-}
-
 private val Region.pitches get() = pattern?.rows?.map { it.pitch } ?: if (isFolder) takes.flatMap { t -> t.notes.map { it.pitch } } else notes.map { it.pitch }
 
 /** How far a region's notes can be moved with all of them still on the keyboard, in semitones. Empty without notes. */
@@ -220,7 +204,7 @@ fun Project.splitRegion(id: Long, at: Double): Project {
     val first = r.copy(length = cut, fadeOut = null, wheels = r.wheels.cut(0.0, cut), notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })
     val second = Region(
         nextId, at, r.length - cut, after.map { it.copy(start = max(0.0, it.start - cut)) },
-        r.clip?.from(tempo, r.start, at), fadeOut = r.fadeOut, wheels = r.wheels.cut(cut, r.length),
+        r.clip?.from(tempo, r.start, at), fadeOut = r.fadeOut, wheels = r.wheels.cut(cut, r.length), muted = r.muted, name = r.name, color = r.color,
     )
     return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(first, second) else listOf(x) }) }.copy(nextId = nextId + 1)
 }
@@ -229,7 +213,7 @@ fun Project.splitRegion(id: Long, at: Double): Project {
 fun Project.joinable(id: Long): Region? {
     val regions = tracks.find { t -> t.regions.any { it.id == id } }?.regions ?: return null
     val r = regions.first { it.id == id }
-    val next = regions.filter { it.start >= r.end - Eps }.minByOrNull { it.start } ?: return null
+    val next = regions.filter { it.start >= r.end - Eps }.minByOrNull { it.start }?.takeIf { it.muted == r.muted } ?: return null
     if (!r.isAudio && !next.isAudio) return next
     if (r.clip == null || next.clip == null || next.start > r.end + Eps) return null
     return next.takeIf { r.clip.leadsTo(next.clip, tempo, r.start, r.length) }

@@ -93,7 +93,7 @@ private fun Project.barsIn(r: Region) = (bars.bar(r.start)..bars.bar(r.end - 1e-
 
 /** Song times at which a track plays. From drums, only the kick counts. */
 private fun Project.rhythmOf(id: Long): List<Double>? = track(id)?.let { t ->
-    t.regions.flatMap { r -> r.notes.filter { it.start < r.length && (!t.instrument.isKit || it.pitch in 35..36) }.map { r.start + it.start } }.sorted()
+    t.sounding.flatMap { r -> r.notes.filter { it.start < r.length && (!t.instrument.isKit || it.pitch in 35..36) }.map { r.start + it.start } }.sorted()
         .fold(mutableListOf<Double>()) { l, b -> l.apply { if (isEmpty() || b - last() > 0.1) add(b) } }
 }
 

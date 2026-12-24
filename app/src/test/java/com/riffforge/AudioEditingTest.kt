@@ -42,7 +42,7 @@ class AudioEditingTest : AppTest() {
         lanes.performTouchInput { down(beat(0.0, 8f) + Offset(4f, 0f)); repeat(4) { moveBy(Offset(12.dp.toPx(), 0f)) }; up() }; settle()
         assertEquals("the handle was dragged about two beats", 2.2, regions[0].fadeIn!!.length, 0.3)
         assertEquals("and the region stayed", 0.0 to 8.0, regions[0].start to regions[0].end)
-        tap("Region actions"); press("Fades and crossfade…")
+        tap("Region actions"); tap("Fades and crossfade…")
         set("Fade out", 0.5f); tap("Fade out Even power")
         assertEquals(EvenPower, regions[0].fadeOut!!.curve)
         set("Crossfade with the next region", 0.5f); val wide = regions[0].end - regions[1].start

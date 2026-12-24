@@ -42,6 +42,35 @@ class AudioLibrary(val dir: File) {
 
     fun newRecording(): File = free("Recording ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}")
 
+    fun newFile(name: String): File = free(safeName(name, "Audio"))
+
+    /** Writes a library file backwards, after [pad] seconds of silence. Slow. If there already is such a file, that is used. Returns its name. */
+    fun reversed(name: String, pad: Double = 0.0): String {
+        val source = File(dir, name); val base = name.removeSuffix(".wav").removeSuffix(" reversed") + " reversed"
+        val part = File(dir, "$base.part")
+        try {
+            RandomAccessFile(source, "r").use { from ->
+                val channels = from.run { seek(22); read() }.coerceIn(1, 2); val step = channels * 4
+                WavFile(part).use { out ->
+                    val silence = (pad * LibraryRate).toInt()
+                    if (silence > 0) out.write(List(channels) { FloatArray(silence) })
+                    var left = (from.length() - 44) / step
+                    while (left > 0) {
+                        val n = minOf(left, 1L shl 16).toInt(); val bytes = ByteArray(n * step)
+                        left -= n
+                        from.seek(44 + left * step); from.readFully(bytes)
+                        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                        out.write(List(channels) { c -> FloatArray(n) { i -> b.getFloat((n - 1 - i) * step + c * 4) } })
+                    }
+                }
+            }
+            list().find { it != name && sameContents(File(dir, it), part) }?.let { return it }
+            val file = free(base)
+            if (!part.renameTo(file)) throw IOException("The file could not be saved.")
+            return file.name
+        } finally { part.delete() }
+    }
+
     private fun free(base: String) = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.wav" else "$base ($it).wav") }.first { !it.exists() }
 
     /** Decodes any audio format the device can play. Slow. Returns the library name; throws with a readable message. */

@@ -116,7 +116,7 @@ fun Project.flatten(): List<PlayNote> = tracks.map { it.arpeggiated() }.flatMap 
 
 private const val Eps = 1e-6
 
-private fun Track.play() = regions.flatMap { r ->
+private fun Track.play() = sounding.flatMap { r ->
     r.notes.filter { it.start < r.length - Eps }.map {
         PlayNote(slot, r.start + it.start, r.start + min(it.end, r.length), it.pitch, it.velocity, it.articulation)
     }
@@ -127,7 +127,7 @@ private class Struck(val note: Note, val string: Int?, var start: Double, var en
 private fun Project.performStrings(t: Track): List<PlayNote> {
     val open = t.strings
     val beat = { at: Double -> 60f / tempo.bpm(at) }  // seconds: bends are timed by the tempo they start in
-    val takes = t.regions.flatMap { r ->
+    val takes = t.sounding.flatMap { r ->
         val at = fingering(r.notes, open)
         r.notes.filter { it.start < r.length - Eps }.map { Struck(it, at[it.id]?.string, r.start + it.start, r.start + min(it.end, r.length), r.end) }
     }.sortedBy { it.start }

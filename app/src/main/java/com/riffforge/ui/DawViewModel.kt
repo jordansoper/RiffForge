@@ -220,6 +220,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
         if (new.regionOf(regionId) == null) regionId = null
+        picked?.let { p -> val left = p.filterTo(HashSet()) { new.regionOf(it) != null }; if (left.size < p.size) picked = left.ifEmpty { null } }
         val alive = region?.notes?.map { it.id }?.toSet().orEmpty()
         if (!alive.containsAll(notes)) notes = notes intersect alive
         if (monitored != null && new.track(monitored)?.instrument != Instrument.Audio) monitor(null)
@@ -248,7 +249,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
-        cellClipboard = null; regionClipboard = null; repeating = null; transposing = null
+        cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; picked = null
         monitor(null)
         project = p
         trackId = p.tracks.firstOrNull()?.id
@@ -430,19 +431,137 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         edit { it.splitRegion(r.id, at) }
     }
     fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
-    /** A copied region, for this project. */
-    var regionClipboard by mutableStateOf<Region?>(null); private set
-    fun copyRegion() { region?.let { regionClipboard = it; message = "Region copied. Hold an empty place on a track to paste it." } }
-    fun cutRegion() { val r = region ?: return; regionClipboard = r; edit { it.deleteRegion(r.id) }; message = "Region cut. Hold an empty place on a track to paste it." }
-    fun canPasteRegion(t: Track?) = t != null && regionClipboard?.let { fits(t, it) } == true
-    fun pasteRegion(t: Track, at: Double) { regionClipboard?.takeIf { fits(t, it) }?.let { r -> edit { it.pasteRegion(t.id, r, at) }; showNewest(t.id) } }
-    /** The region a dialog is open for. */
-    var repeating by mutableStateOf<Long?>(null)
-    var transposing by mutableStateOf<Long?>(null)
-    fun repeatRegion(id: Long, times: Int) = edit { it.repeatRegion(id, times) }
-    fun transposeRegion(id: Long, semitones: Int) = edit { it.transposeRegion(id, semitones) }
-    fun duplicateRegion() { regionId?.let { id -> edit { it.duplicateRegion(id) } } }
-    fun deleteRegion() { regionId?.let { id -> val cell = cell != null; delete(if (cell) "a cell" else "a region of ${track?.name}") { it.deleteRegion(id) } } }
+    // --- Whole regions, one or several ---------------------------------------------------------------------
+
+    /** While several regions are being selected, those that are. Null otherwise. */
+    var picked by mutableStateOf<Set<Long>?>(null); private set
+    /** What the region menu works on: everything that is selected. */
+    val chosen: List<Long> get() = picked?.takeIf { it.isNotEmpty() }?.let { p -> project.placed(p).map { it.second.id } } ?: listOfNotNull(regionId)
+    val chosenRegions get() = project.placed(chosen)
+    fun startPicking() { picked = setOfNotNull(regionId.takeIf { cell == null }) }
+    fun stopPicking() { picked = null }
+    /** Selects a region along with the others, or [off] if it already is. */
+    fun pick(id: Long, off: Boolean = true) {
+        val now = picked ?: return
+        picked = if (id !in now) now + id else if (off) now - id else now
+        selectRegion(if (id in picked!!) id else picked!!.lastOrNull())
+    }
+    fun pickTrack() { val t = track ?: return; picked = picked.orEmpty() + t.regions.map { it.id } }
+    fun pickAll() { picked = project.tracks.flatMap { t -> t.regions.map { it.id } }.toSet() }
+    private val chosenName get() = if (chosen.size == 1) "a region of ${project.placed(chosen)[0].first.name}" else "${chosen.size} regions"
+
+    /** The dialog that is open about what is [chosen]. */
+    var regionDialog by mutableStateOf<RegionDialog?>(null)
+    private fun each(key: String? = null, f: (Project, Long) -> Project) { val ids = chosen; edit(key) { p -> ids.fold(p, f) } }
+    private fun eachWithNotes(f: (Project, Long) -> Project) { val ids = chosenRegions.filter { !it.second.isAudio }.map { it.second.id }; edit { p -> ids.fold(p, f) } }
+    private fun Project.allNotes(id: Long) = regionOf(id)!!.notes.map { it.id }.toSet()
+
+    /** Copied regions, for this project. */
+    var regionClipboard by mutableStateOf(emptyList<CopiedRegion>()); private set
+    fun copyRegion() { regionClipboard = project.copied(chosen); message = "${if (chosen.size == 1) "Region" else "${chosen.size} regions"} copied. Hold an empty place on a track to paste." }
+    fun cutRegion() { val ids = chosen; copyRegion(); message = message?.replace("copied", "cut"); edit { it.deleteRegions(ids) } }
+    fun canPasteRegion(t: Track?) = t != null && regionClipboard.any { c -> project.tracks.getOrNull(project.tracks.indexOfFirst { it.id == t.id } + c.below)?.fits(c.region) == true }
+    fun pasteRegion(t: Track, at: Double) {
+        if (!canPasteRegion(t)) return
+        val before = project.tracks.sumOf { it.regions.size }
+        edit { it.pasteRegions(t.id, regionClipboard, at) }
+        val left = regionClipboard.size - (project.tracks.sumOf { it.regions.size } - before)
+        if (left > 0) message = "$left of the regions had no track here that can play them."
+        picked = null
+        showNewest(t.id)
+    }
+    fun repeatRegions(times: Int) { val ids = chosen; edit { it.repeatRegions(ids, times) } }
+    fun repeatToEnd() {
+        val ids = chosen; val before = project
+        edit { it.repeatToEnd(ids) }
+        if (project === before) message = "There is nothing to fill: the song ends here, or another region follows."
+    }
+    fun duplicateRegion() = repeatRegions(1)
+    fun deleteRegion() {
+        val ids = chosen; val cell = cell != null
+        delete(if (cell) "a cell" else chosenName) { it.deleteRegions(ids) }
+    }
+    fun muteRegions(on: Boolean) = each { p, id -> p.updateRegion(id) { it.copy(muted = on) } }
+    fun colorRegions(color: Int?) = each { p, id -> p.updateRegion(id) { it.copy(color = color) } }
+    /** By the name of its track a region goes back to having none of its own. */
+    fun nameRegions(name: String) { val at = project.placed(chosen).associate { (t, r) -> r.id to t.name }; each { p, id -> p.updateRegion(id) { it.copy(name = name.takeIf { n -> n != at[id] }) } } }
+    /** By how many semitones everything chosen can be moved. Kits and audio stay out of it. */
+    private val movable get() = chosenRegions.filter { (t, r) -> !r.isAudio && !t.instrument.isKit && !r.transposable.isEmpty() }.map { it.second }
+    val transposable: IntRange get() = movable.map { it.transposable }.let { l -> if (l.isEmpty()) IntRange.EMPTY else l.maxOf { it.first }..l.minOf { it.last } }
+    fun transposeRegions(semitones: Int) { val ids = movable.map { it.id }; edit { p -> ids.fold(p) { q, id -> q.transposeRegion(id, semitones) } } }
+    fun quantizeRegions(grid: Double) = eachWithNotes { p, id -> p.quantize(id, p.allNotes(id), grid) }
+    fun humanizeRegions(milliseconds: Int, velocity: Float) = eachWithNotes { p, id -> p.humanize(id, p.allNotes(id), milliseconds / 1000.0 * p.tempo.bpm(p.regionOf(id)!!.start) / 60, velocity) }
+    fun scaleVelocity(by: Float) = eachWithNotes { p, id -> p.scaleVelocity(id, by) }
+    /** Lasting [by] times as long. */
+    fun stretchRegions(by: Double) {
+        val ids = chosen; val before = project
+        each { p, id -> p.stretchRegion(id, by) }
+        val stuck = ids.count { project.regionOf(it)?.length == before.regionOf(it)?.length }
+        if (stuck > 0) message = if (ids.size == 1) "This region cannot go any ${if (by > 1) "slower" else "faster"}." else "$stuck of the regions cannot go any ${if (by > 1) "slower" else "faster"}."
+    }
+    fun cycleRegions() { project.spanOf(chosen)?.let { s -> edit { it.copy(loopOn = true, loopStart = s.start, loopEnd = s.endInclusive) } } }
+    fun moveRegions(ids: Collection<Long>, by: Double) = edit { it.shiftRegions(ids, by) }
+
+    /** Recordings are written backwards to new files first; the old ones stay. */
+    fun reverseRegions() {
+        val ids = chosen; val p = project
+        val used = ids.flatMap { p.filesOf(it).entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.max() }
+        if (used.isEmpty()) { edit { ids.fold(it) { q, id -> q.reverseRegion(id) } }; return }
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            val made = withContext(Dispatchers.IO) { runCatching { used.mapValues { (file, last) ->
+                // A region may go on past the end of its file, and so has to begin with that silence.
+                val seconds = secondsOf(file); val pad = (last - seconds).takeIf { it > 0.005 } ?: 0.0
+                Backwards(audio.reversed(file, pad), seconds + pad)
+            } } }
+            busy = false
+            // It may have been edited meanwhile, but not to play other files or more of them.
+            made.onSuccess { files -> edit { now -> ids.filter { id -> now.regionOf(id) == p.regionOf(id) }.fold(now) { q, id -> q.reverseRegion(id, files) } } }
+                .onFailure { message = "The recording could not be reversed. ${it.message.orEmpty()}" }
+        }
+    }
+
+    /** Renders what is chosen into recordings, one for each track, on new tracks below. */
+    fun bounce(plugins: Boolean, then: Bounced) {
+        if (export != null) return
+        val p = project
+        val jobs = chosenRegions.filter { it.first.instrument.hasAudio }.groupBy({ it.first }, { it.second })
+        if (jobs.isEmpty()) return
+        if (p.tracks.size + jobs.size > MaxTracks) { message = "There is not enough room: a project holds up to $MaxTracks tracks."; return }
+        stop()
+        val job = AudioController.Export()
+        export = job
+        viewModelScope.launch {
+            val done = ArrayList<(Project) -> Project?>(); var error: String? = null; var silent = 0
+            for ((t, regions) in jobs) {
+                val ids = regions.map { it.id }; val span = p.spanOf(ids)!!; val name = "${regions.singleOrNull()?.name ?: t.name} bounce"
+                val part = File(audio.dir, "bounce.part"); val peak = FloatArray(1)
+                val file = withContext(Dispatchers.Default) {
+                    try {
+                        error = job.run(p.toBounce(t.id, ids, plugins), null, span.start, span.endInclusive, true, 32, listOf(t.slot), listOf(part), peak)
+                        if (error != null || peak[0] <= 1e-5f) null else audio.newFile(name).takeIf { part.renameTo(it) }?.name.also { if (it == null) error = "The file could not be saved." }
+                    } finally { part.delete() }
+                }
+                if (error != null) break
+                if (file == null) { silent++; continue }
+                // The last half second is the silence by which the end was known.
+                val seconds = max(p.tempo.seconds(span.endInclusive) - p.tempo.seconds(span.start), secondsOf(file) - 0.5)
+                done += { it.bounced(t.id, ids, file, span.start, seconds, plugins, then) }
+            }
+            export = null
+            if (error != null) { message = error; return@launch }
+            val before = project.tracks.map { it.id }
+            var full = false
+            edit { now -> done.fold(now) { q, f -> f(q) ?: q.also { full = true } } }
+            project.tracks.lastOrNull { it.id !in before }?.let { t -> picked = null; selectTrack(t.id); regionId = t.regions.firstOrNull()?.id }
+            message = if (full) "Not everything could be placed: the track is gone, or there is no room for another." else if (silent > 0) "${if (done.isEmpty()) "Nothing was bounced: there" else "$silent left out: there"} is no sound in it." else if (done.size == 1) "Bounced to a new track." else "Bounced to ${done.size} new tracks."
+        }
+    }
+
+    fun exportRegions(uri: Uri, bits: Int) = project.spanOf(chosen)?.let { s -> exportAudio(uri, project.only(chosen), s.start, s.endInclusive, true, bits) }
+    fun exportRegionsMidi(uri: Uri, done: (String) -> Unit) = exportMidi(uri, false, project.excerpt(chosen), done)
+
     fun deleteScene(s: Scene) = delete(s.name) { it.deleteScene(s.id) }
     fun deleteStack(s: Stack) = delete("${s.name} and its tracks") { it.deleteStack(s.id) }
 
@@ -793,8 +912,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     // --- Files --------------------------------------------------------------------------------------
 
     /** Both report through [done], on the main thread, with a message for the user or null. */
-    fun exportMidi(uri: Uri, split: Boolean, done: (String) -> Unit) {
-        val p = project
+    fun exportMidi(uri: Uri, split: Boolean, p: Project = project, done: (String) -> Unit) {
         viewModelScope.launch {
             done(withContext(Dispatchers.IO) {
                 runCatching {
@@ -809,16 +927,17 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** The running export, if any. */
     var export by mutableStateOf<AudioController.Export?>(null); private set
 
-    fun exportAudio(uri: Uri, cycle: Boolean, bits: Int) {
+    fun exportAudio(uri: Uri, cycle: Boolean, bits: Int) = project.let { p -> if (cycle) exportAudio(uri, p, p.loopStart, p.loopEnd, false, bits) else exportAudio(uri, p, 0.0, p.end, true, bits) }
+    private fun exportAudio(uri: Uri, p: Project, from: Double, to: Double, tail: Boolean, bits: Int) {
         if (export != null) return
         stop()
-        val p = project; val job = AudioController.Export()
+        val job = AudioController.Export()
         export = job
         viewModelScope.launch {
             message = withContext(Dispatchers.Default) {
                 val app = getApplication<Application>(); val temp = File(app.cacheDir, "export.wav")
                 try {
-                    val error = if (cycle) job.run(p, temp, p.loopStart, p.loopEnd, false, bits) else job.run(p, temp, 0.0, p.end, true, bits)
+                    val error = job.run(p, temp, from, to, tail, bits)
                     error ?: withContext(Dispatchers.IO) {
                         val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file could not be opened.")
                         out.use { o -> temp.inputStream().use { it.copyTo(o) } }
@@ -1118,6 +1237,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the grid in place of the arrangement. */
     var gridShown by mutableStateOf(false); private set
     fun showGrid(on: Boolean) {
+        picked = null
         gridShown = on
         // Beside the song the editors show the song.
         if (!on && cell != null) selectRegion(track?.regions?.let { rs -> (rs.findLast { live.beat >= it.start && live.beat < it.end } ?: rs.firstOrNull())?.id })
@@ -1241,8 +1361,6 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
 
     var cellClipboard by mutableStateOf<Cell?>(null); private set
     fun copyCell(c: Cell) { cellClipboard = c }
-    /** Notes cannot go on an audio track, nor audio on another. */
-    fun fits(t: Track, r: Region) = if (r.isAudio) t.instrument == Instrument.Audio else t.instrument.hasNotes
     fun pasteCell(track: Long, scene: Long) { cellClipboard?.let { c -> edit { it.putCell(track, scene, c.region, c.loop) }; openCell(track, scene) } }
     fun newCell(track: Long, scene: Long, kind: RegionKind) { edit { it.newCell(track, scene, kind) }; openCell(track, scene) }
     private fun openCell(track: Long, scene: Long) { project.track(track)?.cell(scene)?.let { selectRegion(it.region.id) } }

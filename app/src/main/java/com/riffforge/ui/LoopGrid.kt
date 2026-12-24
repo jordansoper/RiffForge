@@ -195,8 +195,8 @@ private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
             val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
             if (t.instrument.hasNotes) RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }
             else item("Add audio file…") { choosing = true }
-            vm.region?.takeIf { vm.cell == null && vm.fits(t, it) }?.let { r -> item("Copy the selected region here") { vm.regionToCell(r.id, t.id, s.id) } }
-            vm.cellClipboard?.takeIf { vm.fits(t, it.region) }?.let { item("Paste") { vm.pasteCell(t.id, s.id) } }
+            vm.region?.takeIf { vm.cell == null && t.fits(it) }?.let { r -> item("Copy the selected region here") { vm.regionToCell(r.id, t.id, s.id) } }
+            vm.cellClipboard?.takeIf { t.fits(it.region) }?.let { item("Paste") { vm.pasteCell(t.id, s.id) } }
         }
     }
     if (choosing) AudioPicker(vm, "Add audio", null, { choosing = false }) { vm.audioToCell(t.id, s.id, it!!) }

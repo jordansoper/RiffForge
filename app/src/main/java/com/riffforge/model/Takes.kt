@@ -159,7 +159,7 @@ internal fun Region.within(tempo: TempoMap, from: Double, to: Double, new: () ->
             new(), from, length - cut, notes.filter { it.start >= cut - Eps }.map { it.copy(start = max(0.0, it.start - cut)) }, clip?.from(tempo, start, from),
             takes = if (audio) takes.map { it.copy(start = it.start - cut) } else emptyList(),
             comp = if (audio) (listOf(CompPart(0.0, comp.at(cut))) + comp.filter { it.from > cut + Eps }.map { it.copy(from = it.from - cut) }).tidy() else emptyList(),
-            fadeOut = fadeOut, wheels = wheels.cut(cut, length),
+            fadeOut = fadeOut, wheels = wheels.cut(cut, length), muted = muted, name = name, color = color,
         )
     }
     if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, wheels = r.wheels.cut(0.0, l), session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
@@ -195,14 +195,17 @@ fun Project.addPerformances(trackId: Long, recorded: List<Performance>, from: Do
         return updateTrack(trackId) { it.copy(regions = it.regions + region) }.copy(nextId = next)
     }
     val start = min(from, under.minOfOrNull { it.start } ?: from); val end = max(to, under.maxOfOrNull { it.end } ?: to)
+    // Something recorded over muted regions is heard.
+    val silent = recorded.isEmpty() && under.all { it.muted }
+    val first = under.minByOrNull { it.start }
     var folder = Region(under.find { it.isFolder }?.id ?: under.firstOrNull()?.id ?: issue(), start, end - start, comp = listOf(CompPart(0.0, null)),
-        fadeIn = under.find { it.start < start + Eps }?.fadeIn, fadeOut = under.find { it.end > end - Eps }?.fadeOut)
+        fadeIn = under.find { it.start < start + Eps }?.fadeIn, fadeOut = under.find { it.end > end - Eps }?.fadeOut, muted = silent, name = first?.name, color = first?.color)
     var number = under.flatMap { it.takes }.maxOfOrNull { it.number } ?: 0
     under.forEach { r ->
         val shift = r.start - start
         val added = if (r.isFolder) r.takes.map { it.copy(start = it.start + shift) } else listOf(Take(issue(), "Take ${++number}", shift, r.length, r.notes, r.clip, r.wheels))
         folder = folder.copy(takes = folder.takes + added)
-        folder = if (r.isFolder) r.compParts().fold(folder) { f, (a, b, t) -> if (t == null) f else f.swipe(t.id, a + shift, b + shift) } else folder.swipe(added[0].id, shift, shift + r.length)
+        folder = if (r.muted && !silent) folder else if (r.isFolder) r.compParts().fold(folder) { f, (a, b, t) -> if (t == null) f else f.swipe(t.id, a + shift, b + shift) } else folder.swipe(added[0].id, shift, shift + r.length)
     }
     val new = recorded.map { p -> Take(issue(), "Take ${++number}", p.start - start, p.length, p.notes.map { it.copy(id = issue()) }, p.clip, p.wheels) }
     folder = folder.copy(takes = folder.takes + new)

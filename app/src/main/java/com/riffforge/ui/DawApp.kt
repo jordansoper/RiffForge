@@ -46,6 +46,7 @@ fun DawApp(vm: DawViewModel = viewModel()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.BottomCenter) { DeletedBar(vm, Modifier.padding(bottom = 56.dp)) }
         if (vm.fading != null) FadeDialog(vm)
         RegionDialogs(vm)
+        ExportProgress(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
         if (vm.addingTrack) NewTrackDialog(vm) { vm.addingTrack = false }
     }

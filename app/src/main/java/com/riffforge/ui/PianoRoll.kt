@@ -101,7 +101,7 @@ fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.()
     var editMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableIntStateOf(0) }
     if (dialog == 1) SwingDialog(vm) { dialog = 0 }
-    if (dialog == 2) HumanizeDialog(vm) { dialog = 0 }
+    if (dialog == 2) HumanizeDialog({ dialog = 0 }, vm::humanize)
     Row(
         Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
