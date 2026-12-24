@@ -27,8 +27,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Ninja
         run: |
-          command -v ninja || case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y ninja-build fakeroot ;;
+          command -v ninja && [ "$RUNNER_OS" != Linux ] || case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y ninja-build fakeroot xvfb ;;
             macOS) brew install ninja ;;
             Windows) choco install ninja -y ;;
           esac
@@ -36,6 +36,19 @@ jobs:
         run: ./gradlew :desktop:test --no-configuration-cache --stacktrace
       - name: Package
         run: ./gradlew :desktop:createDistributable :desktop:${{ matrix.task }} --no-configuration-cache
+      - name: Start it
+        run: |
+          cd desktop/build/compose/binaries/main/app
+          case "$RUNNER_OS" in
+            Windows) app=(RiffForge/RiffForge.exe); home="$APPDATA/RiffForge" ;;
+            macOS) app=(RiffForge.app/Contents/MacOS/RiffForge); home="$HOME/Library/Application Support/RiffForge" ;;
+            Linux) app=(xvfb-run -a RiffForge/bin/RiffForge); home="$HOME/.local/share/riffforge" ;;
+          esac
+          "${app[@]}" > "$RUNNER_TEMP/log" 2>&1 & p=$!
+          # The captures are unpacked once the window is up.
+          for i in $(seq 40); do sleep 2; ls "$home"/captures/*.nam >/dev/null 2>&1 && break; done; sleep 8
+          cat "$RUNNER_TEMP/log"; ls "$home" "$home/captures"
+          kill -0 $p; ! grep "Exception in thread" "$RUNNER_TEMP/log"; kill $p
       - name: Collect
         run: |
           version=$(sed -n 's/^riffforge.version=//p' gradle.properties); out="RiffForge-$version-${{ matrix.name }}"; mkdir out
