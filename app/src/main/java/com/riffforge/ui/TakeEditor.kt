@@ -127,7 +127,7 @@ private fun TakeLanes(vm: DawViewModel, track: Track, folder: Region, shown: Reg
     val now by rememberUpdatedState(folder)
     val color = Studio.track(track.slot)
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Take lanes. Swipe across the parts of each take to use." }.pointerInput(folder.id) {
+        Modifier.fillMaxSize().clipToBounds().wheelTime(view).semantics { contentDescription = "Take lanes. Swipe across the parts of each take to use." }.pointerInput(folder.id) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val r = now

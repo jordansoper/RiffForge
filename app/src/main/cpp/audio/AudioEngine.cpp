@@ -144,7 +144,7 @@ void AudioEngine::setArrangement(Arrangement next) {
     mCore.setArrangement(std::move(next));
 }
 
-void AudioEngine::loadNeural(int track, NeuralUnit::Kind kind, const std::string& path) {
+void AudioEngine::loadNeural(int track, NeuralUnit::Kind kind, const std::filesystem::path& path) {
     auto unit = path.empty() ? std::make_unique<NeuralUnit>()
                              : kind == NeuralUnit::Capture ? NeuralUnit::loadCapture(path, mRate) : NeuralUnit::loadImpulse(path, mRate);
     std::lock_guard lock(mProducerLock);

@@ -15,8 +15,8 @@ android {
         applicationId = "com.riffforge"
         minSdk = 29 // clear of the Android 8.0 AAudio bugs, so forcing AAudio is safe
         targetSdk = 37
-        versionCode = 19
-        versionName = "0.7.2"
+        versionCode = providers.gradleProperty("riffforge.build").get().toInt()
+        versionName = providers.gradleProperty("riffforge.version").get()
 
         externalNativeBuild {
             // Oboe's prefab package links the shared C++ runtime.

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "RiffForge"
-include(":app")
+include(":app", ":desktop")

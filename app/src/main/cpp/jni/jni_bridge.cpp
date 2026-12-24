@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -38,6 +40,9 @@ std::string text(JNIEnv* env, jstring s) {
     env->ReleaseStringUTFChars(s, chars);
     return out;
 }
+
+// Windows would read a plain string in the language of the system.
+std::filesystem::path filePath(const std::string& s) { return std::u8string(s.begin(), s.end()); }
 
 // Runs something that may fail. Returns null on success, otherwise why, for the user to read.
 template <typename F>
@@ -184,10 +189,10 @@ jstring loadNeural(JNIEnv* env, jobject, jlong h, jint channel, jint kind, jstri
     const std::string file = text(env, path);
     const auto k = static_cast<riff::NeuralUnit::Kind>(kind);
     return attempt(env, [&] {
-        if (!h) { engine().loadNeural(channel, k, file); return; }
+        if (!h) { engine().loadNeural(channel, k, filePath(file)); return; }
         constexpr double rate = riff::Offline::kRate;
         target(h).setNeural(channel, k, file.empty() ? std::make_unique<riff::NeuralUnit>()
-            : k == riff::NeuralUnit::Capture ? riff::NeuralUnit::loadCapture(file, rate) : riff::NeuralUnit::loadImpulse(file, rate));
+            : k == riff::NeuralUnit::Capture ? riff::NeuralUnit::loadCapture(filePath(file), rate) : riff::NeuralUnit::loadImpulse(filePath(file), rate));
     });
 }
 
@@ -207,7 +212,7 @@ jstring loadSample(JNIEnv* env, jobject, jstring path) {
     const std::string file = text(env, path);
     return attempt(env, [&] {
         if (sampleAt(file)) return;
-        auto s = riff::Sample::load(file);
+        auto s = riff::Sample::load(filePath(file));
         std::lock_guard lock(gSampleLock);
         gSamples[file] = std::move(s);
     });
@@ -283,7 +288,7 @@ jstring startRecording(JNIEnv* env, jobject, jstring path) {
     return attempt(env, [&] {
         const auto s = engine().stats();
         if (!s.input) throw std::runtime_error("No audio input is available.");
-        engine().recorder().start(text(env, path), s.sampleRate);
+        engine().recorder().start(filePath(text(env, path)), s.sampleRate);
     });
 }
 jstring finishRecording(JNIEnv* env, jobject) { return attempt(env, [&] { engine().recorder().finish(); }); }
@@ -302,10 +307,10 @@ jstring renderOffline(JNIEnv* env, jobject, jlong h, jstring path, jdouble start
             env->GetIntArrayRegion(channels, at, 1, &c);
             if (c < 0 || c >= riff::kChannels) throw std::runtime_error("There is no such channel.");
             const auto name = static_cast<jstring>(env->GetObjectArrayElement(files, at));
-            stems[i] = {c, text(env, name)};
+            stems[i] = {c, filePath(text(env, name))};
             env->DeleteLocalRef(name);
         }
-        offline(h)->render(text(env, path), start, seconds, tail, format, &stems);
+        offline(h)->render(filePath(text(env, path)), start, seconds, tail, format, &stems);
         for (size_t i = 0; i < stems.size(); ++i) env->SetFloatArrayRegion(peaks, static_cast<jsize>(i), 1, &stems[i].peak);
     });
 }
@@ -325,6 +330,12 @@ jboolean readClock(JNIEnv* env, jobject, jdoubleArray out) {
     EngineCore::Clock c;
     int64_t at = 0;
     if (!engine().clock(c, at)) return JNI_FALSE;
+#ifndef __ANDROID__
+    // There the engine's clock is Java's. Elsewhere the two count from different moments.
+    const jclass system = env->FindClass("java/lang/System");
+    const jlong java = env->CallStaticLongMethod(system, env->GetStaticMethodID(system, "nanoTime", "()J"));
+    at += java - std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
     const jdouble v[] = {double(c.playing), c.beat, c.from, double(c.jumps), double(c.laps), double(at)};
     env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
     return JNI_TRUE;
@@ -339,7 +350,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
     env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
 }
 
-#define METHOD(name, sig) {#name, sig, reinterpret_cast<void*>(name)}
+#define METHOD(name, sig) {const_cast<char*>(#name), const_cast<char*>(sig), reinterpret_cast<void*>(name)}
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),

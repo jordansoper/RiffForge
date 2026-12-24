@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun Modifier.holdable(options: String, role: Role? = null, onHold: () -> Unit, onClick: () -> Unit): Modifier {
     val haptic = LocalHapticFeedback.current
-    return combinedClickable(role = role, onLongClickLabel = options, onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }, onClick = onClick)
+    return rightClick(onHold).combinedClickable(role = role, onLongClickLabel = options, onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }, onClick = onClick)
 }
 
 @Composable

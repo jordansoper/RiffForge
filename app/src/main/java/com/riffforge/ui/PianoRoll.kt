@@ -263,7 +263,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
     HeldNoteMenu(vm, track, held) { held = null }
 
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Note grid. Hold a note for its options." }.pointerInput(track.id) {
+        Modifier.fillMaxSize().clipToBounds().wheelTime(view) { pitches.pan(it) }.semantics { contentDescription = "Note grid. Hold a note for its options." }.pointerInput(track.id) {
             fun hit(at: Offset): Placed? {
                 val b = view.beat(at.x); val p = pitches.pitch(at.y); val pad = 6.dp.toPx() / view.pxPerBeat
                 val all = vm.sheet.flatMap { r -> r.notes.filter { it.pitch == p && it.start < r.length }.map { Placed(r, it) } }
@@ -275,7 +275,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
             fun hush(pitch: Int) { vm.track?.let { com.riffforge.audio.AudioController.noteOff(it.slot, pitch) } }
 
             awaitEachGesture {
-                val down = awaitFirstDown()
+                val down = awaitPress()
                 val at = down.position
                 val target = hit(at)
                 val grid = vm.snap.beats
@@ -297,7 +297,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
                         if (!vm.live.playing) say(target.note.pitch, target.note.velocity, target.note.articulation)
                     }
                     while (true) {
-                        val e = if (mode != NoteDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                        val e = if (mode != NoteDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else awaitUnlessHeld(down, time)
                         if (e == null) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             sounding?.let(::hush); sounding = null

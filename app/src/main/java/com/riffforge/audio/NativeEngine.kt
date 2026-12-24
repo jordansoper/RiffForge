@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 /** Raw JNI surface. Signatures are checked at load time against cpp/jni/jni_bridge.cpp. */
 internal object NativeEngine {
     init {
-        System.loadLibrary("riffforge")
+        com.riffforge.platform.loadEngine()
     }
 
     // Stream lifecycle: may block for tens of milliseconds, keep off the main thread.

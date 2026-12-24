@@ -84,7 +84,10 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
         var tall by remember { mutableIntStateOf(0) }
         Row(
             Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "Track list. Pinch sideways to zoom, or up and down for the height of the tracks." }
-                .pinchTracks(vm, view, headerWidth, { scroll.value }) { scrollTo = it }.onSizeChanged { tall = it.height }.verticalScroll(scroll),
+                .pinchTracks(vm, view, headerWidth, { scroll.value }) { scrollTo = it }.wheelTime(view, with(density) { headerWidth.toPx() }, { by, y ->
+                    val line = (scroll.value + y) / with(density) { vm.lineHeight.toPx() }
+                    vm.resizeTracks(vm.lineHeight * by); vm.keepTrackHeight(); scrollTo = line * with(density) { vm.lineHeight.toPx() } - y
+                }).onSizeChanged { tall = it.height }.verticalScroll(scroll),
         ) {
             Column(Modifier.width(headerWidth)) { vm.lines.forEach { l ->
                     key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
@@ -243,10 +246,11 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             var lastTap = 0L
             var lastTapAt = Offset.Zero
             awaitEachGesture {
-                val down = awaitFirstDown()
+                val down = awaitPress()
+                val mouse = down.isMouse; val adding = currentEvent.isAdding
                 val track = vm.lines.getOrNull((down.position.y / vm.lineHeight.toPx()).toInt())?.track
                 val before = vm.picked
-                if (track == null && before == null) return@awaitEachGesture
+                if (track == null && before == null && !mouse) return@awaitEachGesture
                 val beat = view.beat(down.position.x)
                 val hit = track?.regions?.findLast { beat >= it.start && beat < it.end }
                 val edge = hit != null && vm.picked == null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
@@ -258,7 +262,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 var mode = Drag.Pending
                 var time = down.uptimeMillis
                 while (true) {
-                    val e = if (mode != Drag.Pending) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                    val e = if (mode != Drag.Pending) awaitPointerEvent() else awaitUnlessHeld(down, time)
                     if (e == null) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (hit != null) { if (vm.picked != null) vm.pick(hit.id, off = false) else vm.selectRegion(hit.id) } else { if (track == null) return@awaitEachGesture; vm.selectTrack(track.id); vm.selectRegion(null) }
@@ -276,8 +280,8 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     val d = c.position - down.position
                     if (mode == Drag.Pending) {
                         if (d.getDistance() < viewConfiguration.touchSlop) continue
-                        if (abs(d.y) > abs(d.x) && (before == null || hit != null)) return@awaitEachGesture  // let the track list scroll
-                        mode = if (grip != null) grip.second else if (hit == null) (if (before != null) Drag.Box else Drag.Pan) else if (edge) Drag.Resize else Drag.Move
+                        if (!mouse && abs(d.y) > abs(d.x) && (before == null || hit != null)) return@awaitEachGesture  // let the track list scroll
+                        mode = if (grip != null) grip.second else if (hit == null) (if (before != null || mouse) Drag.Box else Drag.Pan) else if (edge) Drag.Resize else Drag.Move
                         if (hit != null && grip == null) { if (vm.picked != null) vm.pick(hit.id, off = false) else vm.selectRegion(hit.id) }
                     }
                     c.consume()
@@ -288,7 +292,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                             val a = down.position; val b = c.position
                             val area = Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)); val h = vm.lineHeight.toPx()
                             box = area
-                            vm.pickThese(before.orEmpty() + vm.lines.flatMapIndexed { i, l ->
+                            vm.pickThese(before.orEmpty().takeIf { !mouse || adding }.orEmpty() + vm.lines.flatMapIndexed { i, l ->
                                 l.track?.regions.orEmpty().filter { area.overlaps(Rect(view.x(it.start), i * h, view.x(it.end), (i + 1) * h)) }.map { it.id }
                             })
                         }
@@ -310,11 +314,15 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 draft?.let { r -> vm.edit { p -> p.updateRegion(r.id) { it.copy(start = r.start, length = r.length, fadeIn = r.fadeIn, fadeOut = r.fadeOut) } } }
                 draft = null
                 if (shift != 0.0) vm.moveRegions(vm.chosen, shift)
+                // A mouse has the wheel to scroll with, so it can always draw boxes; an empty one is as good as none.
+                if (mode == Drag.Box && mouse && vm.picked.isNullOrEmpty()) vm.stopPicking()
                 shift = 0.0; box = null
                 if (mode != Drag.Pending) return@awaitEachGesture
                 val now = System.currentTimeMillis()
                 val double = now - lastTap < 350 && (down.position - lastTapAt).getDistance() < 32.dp.toPx()
                 lastTap = now; lastTapAt = down.position
+                if (mouse && adding && hit != null && vm.picked == null) { vm.pickThese(setOfNotNull(vm.regionId, hit.id)); return@awaitEachGesture }
+                if (mouse && !adding && hit == null && vm.picked != null) { vm.stopPicking(); track?.let { vm.selectTrack(it.id) }; vm.selectRegion(null); return@awaitEachGesture }
                 if (vm.picked != null) {
                     if (hit != null) vm.pick(hit.id) else { track?.let { vm.selectTrack(it.id) }; vm.pickThese(emptySet()) }
                 } else if (hit != null) {

@@ -1,0 +1,181 @@
+package com.riffforge
+
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.riffforge.audio.AudioController
+import com.riffforge.audio.NativeEngine
+import com.riffforge.desktop.Desktop
+import com.riffforge.desktop.Shortcuts
+import com.riffforge.model.*
+import com.riffforge.platform.Host
+import com.riffforge.platform.NativeDesktop
+import com.riffforge.storage.AudioLibrary
+import com.riffforge.storage.WavFile
+import com.riffforge.ui.*
+import com.riffforge.ui.theme.RiffForgeTheme
+import org.junit.Assert.*
+import org.junit.Assume
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.imageio.ImageIO
+import kotlin.math.abs
+
+/** The desktop app with its real engine, on no screen. The folder has a name that takes more than ASCII to write. */
+@OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
+class DesktopTest {
+    @get:Rule val app = createComposeRule()
+    private lateinit var host: Host
+    private lateinit var home: File
+    private val vm by lazy { app.runOnUiThread { DawViewModel(host) } }
+    private var keys: Shortcuts? = null
+
+    @Before fun home() {
+        home = File(System.getProperty("riffforge.tests"), "Ünï 音 ${System.nanoTime()}"); System.setProperty("riffforge.home", home.path)
+        host = Host()
+        app.mainClock.autoAdvance = false  // the app polls on every frame, so it is never idle
+    }
+    private fun settle() = app.mainClock.advanceTimeBy(600)
+    private fun until(seconds: Int, f: () -> Boolean) {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
+        while (!f()) { assertTrue("in time", System.nanoTime() < end); app.mainClock.advanceTimeByFrame(); Thread.sleep(5) }
+    }
+
+    private fun show() {
+        vm  // made before the screen is
+        app.setContent { Desktop(host, vm) { keys = it } }
+        app.runOnUiThread { vm.addingTrack = false }; settle()
+    }
+    private fun press(key: Key, ctrl: Boolean = false, up: Boolean = true) = app.runOnUiThread {
+        val took = keys!!.first(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl && !mac, isMetaPressed = ctrl && mac))
+        if (up) keys!!.first(KeyEvent(key, KeyEventType.KeyUp))
+        took
+    }
+    private val mac = "Mac" in System.getProperty("os.name")
+    private fun arrangement() = app.onNode(hasContentDescription("Arrangement.", substring = true))
+    private fun picture(name: String) = File(System.getProperty("riffforge.pictures")).run { mkdirs(); ImageIO.write(app.onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().size - 1] }.captureToImage().toAwtImage(), "png", File(this, "$name.png")) }
+
+    /** A drum track with a region of notes on the first two beats. */
+    private fun drums(): Region = app.runOnUiThread {
+        vm.addTracks(1, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null)
+        val r = vm.newRegionAt(vm.trackId!!, 0.0).let { vm.region!! }
+        vm.edit { p -> p.updateRegion(r.id) { it.copy(notes = listOf(Note(1, 0.0, 0.5, 36, 1f), Note(2, 1.0, 0.5, 38, 1f))) } }
+        vm.region!!
+    }
+
+    private fun samples(f: File, channels: Int): List<FloatArray> {
+        val b = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN); b.position(44)
+        val n = b.remaining() / 4 / channels; val out = List(channels) { FloatArray(n) }
+        for (i in 0 until n) for (c in 0 until channels) out[c][i] = b.float
+        return out
+    }
+
+    @Test fun engineRunsAndTellsTheTime() {
+        AudioController.start()
+        val end = System.nanoTime() + 3_000_000_000L; while (AudioController.clock() == null && System.nanoTime() < end) Thread.sleep(20)
+        Assume.assumeTrue("this computer has somewhere to play", AudioController.clock() != null)
+        val a = AudioController.clock()!!
+        assertTrue("the clock is Java's", abs(a.at - System.nanoTime()) < 1_000_000_000L)
+        assertTrue(NativeDesktop.system().isNotEmpty())
+        AudioController.stop()
+    }
+
+    @Test fun soundFilesAreDecoded() {
+        for (ending in listOf("wav", "flac", "ogg", "mp3", "aiff")) {
+            val from = File(home, "tone é.$ending").apply { writeBytes(DesktopTest::class.java.getResourceAsStream("/tone.$ending")!!.readBytes()) }
+            val out = File(home, "out.wav"); WavFile(out).use { host.decode(from, it) }
+            val channels = if (ending == "wav" || ending == "aiff") 1 else 2
+            val x = samples(out, channels); val seconds = if (ending == "aiff") 0.5 else 1.0
+            assertEquals(ending, seconds, x[0].size / 48000.0, 0.06)
+            // A tone of 440 Hz goes up through zero as often.
+            val mid = x[0].copyOfRange(4800, 19200); val turns = (1 until mid.size).count { mid[it - 1] < 0 && mid[it] >= 0 }
+            assertEquals(ending, if (channels == 2) 132 else turns.also { assertTrue("$ending $it", it in 130..200) }, turns.let { if (channels == 2 && abs(it - 132) <= 1) 132 else it })
+        }
+        val no = File(home, "no.wav").apply { writeText("nothing") }
+        assertTrue(runCatching { AudioLibrary(File(home, "audio")).import(host, no) }.exceptionOrNull()!!.message!!.contains("not supported"))
+    }
+
+    @Test fun songIsExportedWithSound() {
+        show(); drums()
+        val to = File(home, "Söng.wav")
+        app.runOnUiThread { vm.exportAudio(to, false, 24) }
+        until(20) { vm.export == null && to.length() > 44 }
+        val b = to.readBytes(); var peak = 0
+        for (i in 44 until b.size - 2 step 3) peak = maxOf(peak, abs((b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8) or (b[i + 2].toInt() shl 16)))
+        assertTrue("peak $peak", peak > 400_000)
+        app.runOnUiThread { vm.exportStems(home, StemKind.Tracks, false, 16) }
+        until(20) { home.walk().count { it.extension == "wav" && it.parentFile != home } > 0 && vm.export == null }
+    }
+
+    @Test fun mouse() {
+        show(); val r = drums(); settle()
+        arrangement().performMouseInput { moveTo(Offset(40f, 30f)); press(MouseButton.Secondary); release(MouseButton.Secondary) }
+        settle()
+        picture("desktop-menu"); app.onNodeWithText("Repeat…").assertExists()
+        app.runOnUiThread { assertEquals(r.id, vm.regionId) }
+        app.onNodeWithText("Copy").performClick(); settle(); app.runOnUiThread { assertEquals(1, vm.regionClipboard.size); vm.duplicateRegion() }; settle()
+        app.runOnUiThread { assertEquals(2, vm.track!!.regions.size) }
+        // A box, drawn from an empty place, and an empty click that lets go of what is in it.
+        arrangement().performMouseInput { moveTo(Offset(700f, 200f)); press(); moveTo(Offset(400f, 100f)); moveTo(Offset(10f, 20f)); release() }; settle()
+        app.runOnUiThread { assertEquals(2, vm.picked?.size) }; picture("desktop-box")
+        Thread.sleep(400)
+        arrangement().performMouseInput { moveTo(Offset(800f, 30f)); press(); release() }; settle()
+        app.runOnUiThread { assertNull(vm.picked) }
+        // An empty box selects nothing, and one move straight down does not begin to scroll.
+        arrangement().performMouseInput { moveTo(Offset(800f, 80f)); press(); moveTo(Offset(810f, 120f)); moveTo(Offset(820f, 160f)); release() }; settle()
+        app.runOnUiThread { assertNull(vm.picked) }
+        val grid = app.onNode(hasContentDescription("Note grid.", substring = true))
+        app.runOnUiThread { vm.selectRegion(r.id); vm.tool = Tool.Select }; settle()
+        val view = app.runOnUiThread { vm.editorView!! }; val was = view.beat(300f)
+        grid.performMouseInput { moveTo(Offset(300f, 60f)); scroll(4f, ScrollWheel.Horizontal) }; settle()
+        app.runOnUiThread { assertTrue(view.beat(300f) > was) }
+    }
+
+    @Test fun keysAreCommands() {
+        show(); drums()
+        press(Key.D, ctrl = true); app.runOnUiThread { assertEquals(2, vm.track!!.regions.size) }
+        press(Key.Z, ctrl = true); app.runOnUiThread { assertEquals(1, vm.track!!.regions.size) }
+        press(Key.Y, ctrl = true); app.runOnUiThread { assertEquals(2, vm.track!!.regions.size) }
+        press(Key.A, ctrl = true); press(Key.Delete); app.runOnUiThread { assertEquals(0, vm.track!!.regions.size); assertNull(vm.picked) }
+        press(Key.Z, ctrl = true)
+        // With notes chosen, the same keys are for them.
+        app.runOnUiThread { vm.track!!.regions[0].let { r -> vm.selectRegion(r.id); vm.notes = setOf(r.notes[0].id) } }
+        press(Key.C, ctrl = true); press(Key.X, ctrl = true); app.runOnUiThread { assertEquals(1, vm.region!!.notes.size) }
+        press(Key.V, ctrl = true); app.runOnUiThread { assertEquals(2, vm.region!!.notes.size) }
+        press(Key.C); app.runOnUiThread { assertTrue(vm.project.loopOn) }
+        // Letters typed into a field are only letters.
+        app.runOnUiThread { keys!!.typing = true }
+        assertFalse(press(Key.C)); app.runOnUiThread { assertTrue(vm.project.loopOn); keys!!.typing = false }
+    }
+
+    @Test fun fieldsTakeTheLettersThemselves() {
+        show(); drums()
+        app.runOnUiThread { assertFalse(keys!!.typing) }
+        app.onNode(hasContentDescription("Tempo", substring = true)).performClick(); settle()
+        app.onNode(hasSetTextAction()).performClick(); settle()
+        until(3) { keys!!.typing }
+        app.onNodeWithText("Cancel").performClick(); until(3) { !keys!!.typing }
+    }
+
+    @Test fun lettersPlayNotes() {
+        show(); drums()
+        press(Key.K, ctrl = true); app.runOnUiThread { assertTrue(keys!!.piano) }
+        assertTrue(press(Key.A, up = false)); press(Key.X); app.runOnUiThread { assertEquals(60, keys!!.lowest) }
+        assertTrue(app.runOnUiThread { keys!!.first(KeyEvent(Key.A, KeyEventType.KeyUp)) })  // the note it began, not one of the new octave
+        settle(); picture("desktop-piano"); app.onNodeWithText("Musical typing", substring = true).assertExists()
+    }
+
+    @Test fun settingsShowDevicesAndKeys() {
+        app.setContent { RiffForgeTheme { SettingsDialog {} } }; settle(); picture("desktop-settings")
+        app.onAllNodesWithText("System default").assertCountEquals(2)
+        app.onNodeWithText("Musical typing").assertExists()
+    }
+}

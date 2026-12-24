@@ -5,7 +5,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
-#include <string>
+#include <filesystem>
 #include <vector>
 
 #include "../core/EngineCore.h"
@@ -39,7 +39,7 @@ public:
     Recorder& recorder() { return mRecorder; }
     // Loads a capture or impulse response; an empty path unloads. Slow: call from a worker.
     // Throws std::exception if the file cannot be used.
-    void loadNeural(int channel, NeuralUnit::Kind kind, const std::string& path);
+    void loadNeural(int channel, NeuralUnit::Kind kind, const std::filesystem::path& path);
     EngineCore& core() { return mCore; }
     StreamStats stats();
     // Fills in the song position and when it is heard, in nanoseconds of CLOCK_MONOTONIC. False while no stream runs.

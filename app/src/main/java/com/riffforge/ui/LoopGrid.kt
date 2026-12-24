@@ -144,7 +144,7 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
     val length = if (bars == bars.roundToInt().toDouble()) "${bars.roundToInt()}" else "%.1f".format(bars)
     val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length"
     Box(
-        Modifier.fillMaxSize().combinedClickable(role = Role.Button, onLongClick = { menu = true }) { vm.selectRegion(r.id); vm.tapCell(t.id, c) }.semantics {
+        Modifier.fillMaxSize().rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { vm.selectRegion(r.id); vm.tapCell(t.id, c) }.semantics {
             contentDescription = "${t.name}, ${s.name}"
             selected = chosen
             stateDescription = if (waiting == true) "Starting" else if (playing) (if (waiting == false) "Stopping" else "Playing") else "Stopped"

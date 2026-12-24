@@ -72,6 +72,23 @@ Engine tests run on a desktop, with no device. They cover tuning, timing, loopin
 cmake -S app/src/main/cpp/tests -B build-host && cmake --build build-host && ctest --test-dir build-host --output-on-failure
 ```
 
+## Windows, macOS and Linux
+
+The desktop app is the same app: same screens, sounds and project format, and the same engine playing through WASAPI, Core Audio, or PulseAudio, JACK or ALSA. Its projects are in `%APPDATA%\RiffForge`, `~/Library/Application Support/RiffForge` or `~/.local/share/riffforge`. Projects are not yet passed between a phone and a computer.
+
+What a computer adds: a right click for whatever holding a finger does, the wheel to scroll (sideways with Shift, zoom with Ctrl or ⌘, track height with Alt), boxes drawn with the mouse to select regions, Logic's keys for the common commands, musical typing (Ctrl+K or ⌘K), and a choice of audio devices and buffer size. The keys are listed in the settings.
+
+The packages are not signed, so Windows and macOS warn about them. On Windows choose *More info*, then *Run anyway*. On macOS try to open it once, then allow it in System Settings, Privacy & Security. It needs macOS 12 or later, or a 64-bit Windows 10 or Linux.
+
+The `Desktop` workflow tests and packages it on each system. To build it yourself you need JDK 21, CMake, Ninja and a compiler (on Windows, MinGW-w64):
+
+```
+./gradlew :desktop:test :desktop:run        # test it, start it
+./gradlew :desktop:packageMsi               # or packageDmg, packageDeb; each on its own system
+```
+
+The module `desktop` compiles the sources of `app` as they are, apart from `com/riffforge/android`. That folder and `desktop/src/main/kotlin` each implement what the app needs of its system, under the same names, so nothing else may use Android's own classes. `desktop/cpp` has the counterpart of the Oboe stream, on miniaudio.
+
 ## Layout
 
 ```

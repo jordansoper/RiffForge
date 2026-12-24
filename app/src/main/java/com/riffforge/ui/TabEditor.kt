@@ -108,7 +108,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
     HeldNoteMenu(vm, track, held) { held = null }
 
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Tab staff. Hold a note for its options." }.pointerInput(track.id, strings) {
+        Modifier.fillMaxSize().clipToBounds().wheelTime(view).semantics { contentDescription = "Tab staff. Hold a note for its options." }.pointerInput(track.id, strings) {
             fun hit(p: Offset): Pair<Region, Note>? {
                 val rows = Rows(size.height.toFloat(), strings.size, this)
                 val s = rows.string(p.y)
@@ -118,7 +118,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                     .maxByOrNull { (r, n) -> r.start + n.start }
             }
             awaitEachGesture {
-                val down = awaitFirstDown()
+                val down = awaitPress()
                 val from = down.position
                 val rows = Rows(size.height.toFloat(), strings.size, this)
                 val target = hit(from)
@@ -140,7 +140,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
                         if (!vm.live.playing) { AudioController.noteOn(slot, n.pitch, n.velocity, n.articulation, n.liveTechnique()); sounding = true }
                     }
                     while (true) {
-                        val e = if (mode != TabDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
+                        val e = if (mode != TabDrag.Pending || vm.tool == Tool.Erase) awaitPointerEvent() else awaitUnlessHeld(down, time)
                         if (e == null) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (sounding) target?.let { AudioController.noteOff(slot, it.second.pitch) }; sounding = false

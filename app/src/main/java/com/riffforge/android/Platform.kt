@@ -35,6 +35,9 @@ import java.nio.channels.FileChannel
 typealias FileRef = Uri
 typealias AtomicFile = android.util.AtomicFile
 
+/** Loads the sound engine. Only for NativeEngine. */
+fun loadEngine() = System.loadLibrary("riffforge")
+
 fun logError(what: String, e: Throwable) { Log.e("RiffForge", what, e) }
 
 /** What a file dialog is for. */
@@ -146,6 +149,10 @@ fun rememberMicrophoneAccess(onRefused: (String) -> Unit): (() -> Unit) -> Unit 
         else { waiting = action; ask.launch(Manifest.permission.RECORD_AUDIO) }
     }
 }
+
+/** Settings that only this system has. */
+@Composable
+fun PlatformSettings() {}
 
 // --- The screen ----------------------------------------------------------------------------------------------
 

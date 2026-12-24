@@ -284,3 +284,19 @@ Licensed under the Apache License, Version 2.0, printed below.
    See the License for the specific language governing permissions and
    limitations under the License.
 */
+
+THE DESKTOP APP ALSO INCLUDES
+
+miniaudio by David Reid, and stb_vorbis by Sean Barrett. Public domain.
+https://miniaud.io
+https://github.com/nothings/stb
+
+Compose Multiplatform and Skiko by JetBrains. Apache License 2.0.
+https://github.com/JetBrains/compose-multiplatform
+https://www.apache.org/licenses/LICENSE-2.0
+
+Skia by Google. BSD 3-Clause License.
+https://skia.org
+
+OpenJDK. GNU General Public License, version 2, with the Classpath Exception. Its notices are in the folder "legal" of the runtime.
+https://openjdk.org

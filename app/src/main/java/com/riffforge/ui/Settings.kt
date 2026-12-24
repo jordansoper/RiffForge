@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import com.riffforge.platform.PlatformSettings
 import com.riffforge.platform.rememberHost
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
@@ -15,20 +16,20 @@ import com.riffforge.ui.theme.Studio
 
 private const val SourceAddress = "https://github.com/jordansoper/RiffForge"
 
-/** The app's settings, one [Section] after another. */
+/** The app's settings, one [SettingsSection] after another. */
 @Composable
 fun SettingsDialog(onClose: () -> Unit) {
     var licences by remember { mutableStateOf(false) }
     AlertDialog(
         onClose, title = { Text("Settings") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) { Section("About") { About { licences = true } } } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) { PlatformSettings(); SettingsSection("About") { About { licences = true } } } },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
     if (licences) LicencesDialog { licences = false }
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(title, Modifier.semantics { heading() }, color = Studio.Accent, style = MaterialTheme.typography.titleSmall)
     content()
 }

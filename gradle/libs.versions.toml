@@ -6,6 +6,10 @@ activity = "1.13.1"
 lifecycle = "2.11.1"
 oboe = "1.11.2"
 serialization = "1.12.0"
+# The desktop app. The first two are JetBrains' builds of what the Android app has from Google.
+composeDesktop = "1.13.0"
+lifecycleDesktop = "2.11.0"
+coroutines = "1.11.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
 
@@ -19,11 +23,17 @@ lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-com
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+lifecycle-desktop = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycleDesktop" }
+material3-desktop = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeDesktop" }
+ui-test-desktop = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "composeDesktop" }
+coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+compose-desktop = { id = "org.jetbrains.compose", version.ref = "composeDesktop" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

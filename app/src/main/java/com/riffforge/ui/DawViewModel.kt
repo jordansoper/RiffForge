@@ -1419,7 +1419,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     @Volatile private var bent: Track? = null
     private val midiDown = java.util.concurrent.ConcurrentHashMap<Int, Track>()
     /** Sounds the note straight from the MIDI thread; only the bookkeeping waits for the main one. */
-    private val midi = MidiInputs(host, on = { pitch, velocity ->
+    fun keyDown(pitch: Int, velocity: Int) {
         track?.takeIf { it.instrument.hasNotes }?.let { t ->
             midiDown[pitch] = t
             val n = liveNote(t, pitch, velocity / 127f, articulation, null)
@@ -1427,13 +1427,15 @@ class DawViewModel(private val host: Host) : ViewModel() {
             sound(t, n)
             viewModelScope.launch { remember(t, n, at, false) }
         }
-    }, off = { pitch ->
+    }
+    fun keyUp(pitch: Int) {
         midiDown.remove(pitch)?.let { t ->
             lift(t, pitch)
             val at = heardBeat()
             viewModelScope.launch { release(t, pitch, at) }
         }
-    }, wheel = { number, value ->
+    }
+    private val midi = MidiInputs(host, on = ::keyDown, off = ::keyUp, wheel = { number, value ->
         // A bend goes back to the middle on the track it began on, even if another has been chosen since.
         val t = if (number == BendWheel) bent ?: track else track
         t?.takeIf { it.instrument.hasNotes && (it.instrument == Instrument.ExternalMidi || number in PlayedWheels) }?.let {

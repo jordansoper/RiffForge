@@ -1,0 +1,53 @@
+# Tests the desktop app and packages it. Each system's package can only be made on that system.
+name: Desktop
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "app/src/main/java/com/riffforge/android/**", "app/src/test/**"]
+  workflow_dispatch:
+concurrency: { group: "desktop-${{ github.ref }}", cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, task: packageMsi }
+          - { name: macos-arm64, os: macos-15, task: packageDmg }
+          - { name: macos-x64, os: macos-15-intel, task: packageDmg }
+          - { name: linux-x64, os: ubuntu-22.04, task: packageDeb }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ninja
+        run: |
+          command -v ninja || case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y ninja-build fakeroot ;;
+            macOS) brew install ninja ;;
+            Windows) choco install ninja -y ;;
+          esac
+      - name: Test
+        run: ./gradlew :desktop:test --no-configuration-cache --stacktrace
+      - name: Package
+        run: ./gradlew :desktop:createDistributable :desktop:${{ matrix.task }} --no-configuration-cache
+      - name: Collect
+        run: |
+          version=$(sed -n 's/^riffforge.version=//p' gradle.properties); out="RiffForge-$version-${{ matrix.name }}"; mkdir out
+          for x in msi dmg deb; do for f in desktop/build/compose/binaries/main/$x/*.$x; do [ -f "$f" ] && cp "$f" "out/$out.$x"; done; done
+          cd desktop/build/compose/binaries/main/app
+          case "$RUNNER_OS" in
+            Windows) 7z a -tzip "$GITHUB_WORKSPACE/out/$out-portable.zip" RiffForge >/dev/null ;;
+            Linux) tar czf "$GITHUB_WORKSPACE/out/$out.tar.gz" RiffForge ;;
+          esac
+          cd "$GITHUB_WORKSPACE/out" && (sha256sum * 2>/dev/null || shasum -a 256 *)
+      - uses: actions/upload-artifact@v4
+        with: { name: "RiffForge-${{ matrix.name }}", path: out/*, compression-level: 0, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: "reports-${{ matrix.name }}", path: desktop/build/reports }

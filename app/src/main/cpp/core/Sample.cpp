@@ -62,7 +62,12 @@ std::shared_ptr<const Sample> Sample::load(const std::filesystem::path& file) {
 }
 
 WavWriter::WavWriter(const std::filesystem::path& file, int channels, int rate, Format format)
-    : mFile(std::fopen(file.c_str(), "wb")), mChannels(channels), mRate(rate), mFormat(format) {
+#ifdef _WIN32
+    : mFile(_wfopen(file.c_str(), L"wb"))
+#else
+    : mFile(std::fopen(file.c_str(), "wb"))
+#endif
+    , mChannels(channels), mRate(rate), mFormat(format) {
     if (!mFile) fail("The audio file could not be created.");
     header();
 }
