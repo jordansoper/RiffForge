@@ -43,6 +43,6 @@ if(WIN32)
 elseif(APPLE)
   target_link_libraries(riffforge PRIVATE "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
 else()
-  target_link_options(riffforge PRIVATE -static-libstdc++ -static-libgcc)
+  # The system's C++ library, as Java has it loaded too: a second one of another version breaks reading numbers.
   target_link_libraries(riffforge PRIVATE pthread dl m)
 endif()
