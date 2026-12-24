@@ -93,6 +93,7 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
     val on = sum != null && sum.id == vm.trackId
     val color = stackColor(s)
     var menu by remember { mutableStateOf(false) }
+    val short = height < TwoRows
     Row(
         Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp).background(if (on) Color(0xFF48484D) else Color(0xFF2A2A2E))
             .holdable("Stack options", onHold = { menu = true }) { if (sum != null) vm.selectTrack(sum.id) else vm.toggleStack(s) }
@@ -103,15 +104,16 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Disclosure(vm, s)
                 Text(s.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { StackMuteSolo(vm, s) }
                 Box {
-                    Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) {
+                    if (!short || !compact) Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) {
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
                     StackMenu(vm, s, menu) { menu = false }
                 }
             }
             if (vm.automating && sum != null) AutomationTarget(vm, sum, Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp))
-            else Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            else if (!short) Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 StackMuteSolo(vm, s)
                 if (!compact) MiniFader(sum?.gain ?: s.gain, color, "${s.name} volume", { vm.setStackGain(s, it) }, Modifier.weight(1f).padding(horizontal = 6.dp),
                     shown = { sum?.let { vm.shown(it, null to VolumeParam) } ?: s.gain }, onTouch = { on -> sum?.let { vm.touchControl(it, null to VolumeParam, on) } })

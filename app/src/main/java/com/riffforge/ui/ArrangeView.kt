@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.audio.AudioController
@@ -41,6 +42,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal val RowHeight = 68.dp
+/** How far pinching goes, in dp. */
+internal val TrackHeights = 40f..240f
+/** Shorter tracks have all their controls in one row. */
+internal val TwoRows = 66.dp
 internal val RulerHeight = 38.dp
 private val CycleHeight = 15.dp
 
@@ -64,16 +69,28 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             EmptyHint("Add a track with + to start writing.")
             return@Column
         }
-        Row(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        val scroll = rememberScrollState()
+        // Done again once the list has its new size, as it cannot scroll past its end before.
+        var scrollTo by remember { mutableStateOf<Float?>(null) }
+        LaunchedEffect(scrollTo) {
+            val to = scrollTo ?: return@LaunchedEffect
+            repeat(3) { scroll.scrollTo(max(0f, to).toInt()); withFrameNanos {} }
+            scrollTo = null
+        }
+        val row = vm.lineHeight
+        Row(
+            Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "Track list. Pinch sideways to zoom, or up and down for the height of the tracks." }
+                .pinchTracks(vm, view, headerWidth, { scroll.value }) { scrollTo = it }.verticalScroll(scroll),
+        ) {
             Column(Modifier.width(headerWidth)) { vm.lines.forEach { l ->
-                    key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, RowHeight) else TrackHeader(vm, l.track!!, compact, l.inside) }
+                    key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
                 } }
-            Box(Modifier.weight(1f).height(RowHeight * vm.lines.size)) {
+            Box(Modifier.weight(1f).height(row * vm.lines.size)) {
                 Lanes(vm, view, onOpenRegion) { width = it }
-                if (vm.automating) AutomationLanes(vm, view, RowHeight)
+                if (vm.automating) AutomationLanes(vm, view)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) {
                     vm.takeFrom?.let { (id, from) ->
-                        val i = vm.lines.indexOfFirst { it.id == id }; val x = view.x(from); val h = RowHeight.toPx()
+                        val i = vm.lines.indexOfFirst { it.id == id }; val x = view.x(from); val h = row.toPx()
                         if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(min(vm.live.beat, vm.takeTo)) - x, h - 5f), CornerRadius(6.dp.toPx()))
                     }
                     playhead(view, vm.live, vm.recording)
@@ -94,12 +111,13 @@ internal fun Corner(vm: DawViewModel, modifier: Modifier) = Row(modifier.fillMax
 }
 
 @Composable
-internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean) {
+internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean, height: Dp = RowHeight) {
+    val short = height < TwoRows
     val selected = t.id == vm.trackId
     val color = Studio.track(t.slot)
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().height(RowHeight).padding(bottom = 1.dp)
+        Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp)
             .background(if (selected) Color(0xFF48484D) else Studio.Panel)
             .holdable("Track options", onHold = { if (t.instrument.isTrack) { vm.selectTrack(t.id); menu = true } }) { vm.selectTrack(t.id) }
             .semantics { this.selected = selected; contentDescription = "${t.name} track" },
@@ -108,20 +126,22 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
         Box(Modifier.width(5.dp).fillMaxHeight().background(color))
         Column(Modifier.weight(1f).padding(start = 8.dp, end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = color)
+                if (!short || !compact) Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = color)
                 Text(
-                    t.name, Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.labelLarge,
+                    t.name, Modifier.weight(1f).padding(start = if (short && compact) 0.dp else 6.dp), style = MaterialTheme.typography.labelLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t) }
                 if (t.instrument.isTrack) Box {
-                    Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
+                    // With no room for it, holding the track still opens the menu.
+                    if (!short || !compact) Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
                     TrackMenu(vm, t, menu) { menu = false }
                 }
             }
             if (vm.automating) AutomationTarget(vm, t, Modifier.fillMaxWidth().padding(end = 6.dp))
-            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            else if (!short) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 MuteSolo(vm, t)
                 if (!compact) {
                     MiniFader(t.gain, color, "${t.name} volume", { g -> vm.setControl(t, null to VolumeParam, g, "gain${t.id}") }, Modifier.weight(1f).padding(horizontal = 6.dp),
@@ -186,7 +206,7 @@ private fun Ruler(vm: DawViewModel, view: TimeViewport, modifier: Modifier) {
 }
 
 private class Held(val at: Offset, val beat: Double, val region: Boolean)
-private enum class Drag { Pending, Pan, Move, Resize, Transform, FadeIn, FadeOut }
+private enum class Drag { Pending, Pan, Move, Resize, FadeIn, FadeOut }
 
 @Composable
 private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit, onWidth: (Float) -> Unit) {
@@ -219,12 +239,12 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             var lastTapAt = Offset.Zero
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val track = vm.lines.getOrNull((down.position.y / RowHeight.toPx()).toInt())?.track ?: return@awaitEachGesture
+                val track = vm.lines.getOrNull((down.position.y / vm.lineHeight.toPx()).toInt())?.track ?: return@awaitEachGesture
                 val beat = view.beat(down.position.x)
                 val hit = track.regions.findLast { beat >= it.start && beat < it.end }
                 val edge = hit != null && vm.picked == null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
                 // The handles in the top corners of the selected region.
-                val grip = track.regions.find { vm.picked == null && it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % RowHeight.toPx() < 24.dp.toPx() }?.let { r ->
+                val grip = track.regions.find { vm.picked == null && it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % vm.lineHeight.toPx() < 24.dp.toPx() }?.let { r ->
                     val (a, b) = r.fadeGrips(view).let { (a, b) -> abs(a - down.position.x) to abs(b - down.position.x) }
                     if (min(a, b) > 20.dp.toPx()) null else r to if (a <= b) Drag.FadeIn else Drag.FadeOut
                 }
@@ -241,15 +261,10 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                         return@awaitEachGesture
                     }
                     time = e.changes[0].uptimeMillis
+                    // A second finger came down, and pinches instead.
+                    if (e.changes.any { it.isConsumed }) { draft = null; shift = 0.0; return@awaitEachGesture }
                     val pressed = e.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
-                    if (pressed.size > 1) { mode = Drag.Transform; draft = null; shift = 0.0 }
-                    if (mode == Drag.Transform) {
-                        if (pressed.size > 1) view.zoom(e.calculateZoom(), e.calculateCentroid().x)
-                        view.pan(e.calculatePan().x)
-                        e.changes.forEach { it.consume() }
-                        continue
-                    }
                     val c = pressed[0]
                     val d = c.position - down.position
                     if (mode == Drag.Pending) {
@@ -299,7 +314,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
         },
     ) {
         onWidth(size.width)
-        val h = RowHeight.toPx()
+        val h = vm.lineHeight.toPx()
         vm.lines.forEachIndexed { i, l ->
             drawRect(if (l.stack != null) Studio.Window else if (l.id == vm.trackId) Color(0xFF2C2C30) else if (i % 2 == 0) Studio.Lane else Studio.LaneAlt, Offset(0f, i * h), Size(size.width, h - 1f))
         }

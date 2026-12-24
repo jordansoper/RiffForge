@@ -92,7 +92,7 @@ fun AutoModeMenu(vm: DawViewModel, t: Track, height: Dp, modifier: Modifier = Mo
 
 /** Drawn over the lanes: tap to add a point, drag to move one, tap one to remove it. */
 @Composable
-fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
+fun AutomationLanes(vm: DawViewModel, view: TimeViewport) {
     val m = rememberTextMeasurer(32)
     val style = MaterialTheme.typography.labelSmall
     var grabbed by remember { mutableStateOf<Triple<Long, Double, Float>?>(null) }
@@ -101,7 +101,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
             val pad = 8.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val h = rowHeight.toPx(); val row = (down.position.y / h).toInt()
+                val h = vm.lineHeight.toPx(); val row = (down.position.y / h).toInt()
                 val t = vm.lines.getOrNull(row)?.track ?: return@awaitEachGesture
                 val c = control(vm.automationTarget(t))
                 fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
@@ -117,9 +117,8 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
                     val e = awaitPointerEvent()
                     val pressed = e.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
-                    if (pressed.size > 1 || panning) {
-                        panning = true
-                        if (pressed.size > 1) view.zoom(e.calculateZoom(), e.calculateCentroid().x)
+                    if (e.changes.any { it.isConsumed }) { grabbed = null; return@awaitEachGesture }  // two fingers pinch instead
+                    if (panning) {
                         view.pan(e.calculatePan().x)
                         e.changes.forEach { it.consume() }
                         continue
@@ -151,7 +150,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport, rowHeight: Dp) {
         },
     ) {
         drawRect(Color(0x99161618))
-        val h = rowHeight.toPx(); val pad = 8.dp.toPx()
+        val h = vm.lineHeight.toPx(); val pad = 8.dp.toPx()
         vm.lines.forEachIndexed { row, line ->
             val t = line.track ?: return@forEachIndexed
             val target = vm.automationTarget(t); val c = control(target); val color = Studio.track(t.slot)

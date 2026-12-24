@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.riffforge.audio.AudioController
 import com.riffforge.audio.AudioController.NeuralFile
 import com.riffforge.audio.MidiInputs
@@ -1081,6 +1083,11 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     private var recordKey = ""
     private var recordRegion: Long? = null
     private val settings = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    private var trackHeight by mutableFloatStateOf(settings.getFloat("trackHeight", RowHeight.value).coerceIn(TrackHeights))
+    /** How tall the tracks are in the arrangement. Automation needs room for its controls. */
+    val lineHeight: Dp get() = (if (automating) max(trackHeight, RowHeight.value) else trackHeight).dp
+    fun resizeTracks(to: Dp) { trackHeight = to.value.coerceIn(TrackHeights) }
+    fun keepTrackHeight() { settings.edit().putFloat("trackHeight", trackHeight).apply() }
     /** Whether MIDI recorded over a region, or round the cycle, makes takes. Otherwise it is added to the region. Audio always makes takes. */
     var midiTakes by mutableStateOf(settings.getBoolean("midiTakes", true)); private set
     fun toggleMidiTakes() { midiTakes = !midiTakes; settings.edit().putBoolean("midiTakes", midiTakes).apply() }

@@ -21,6 +21,7 @@ Not built:
 ## Options, undo and redo
 
 - **Hold a finger** on a region, a track, a stack, a mixer strip, a scene or a cell to see everything that can be done with it, including *Delete*. Hold an empty lane to add a region there, or paste one.
+- **Pinch** the track list, or the empty space below it: sideways zooms in and out, up and down makes the tracks taller or shorter. The height is remembered.
 - **Notes** have the same menu in the piano roll and tab: hold one, or any of several that are selected, to cut, copy, repeat, transpose, mute, split, join, quantize, stretch or reverse them. Hold an empty place to paste there.
 - **Regions** can be cut, copied, repeated (so many times, or to the end of the song), transposed, muted, renamed, coloured, quantized, humanized, made louder or softer, played at half or double speed, and reversed. Audio keeps its pitch at another speed, and goes backwards in a new file. *Set cycle to region* loops it.
 - **Select more regions**, in the same menu, lets you tap several and drag them or use the menu on them all. Everything is one step to undo.
