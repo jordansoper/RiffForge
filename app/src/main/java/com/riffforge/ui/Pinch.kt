@@ -54,7 +54,8 @@ fun Modifier.pinchTracks(vm: DawViewModel, view: TimeViewport, left: Dp, scrolle
                     vm.resizeTracks(vm.lineHeight * (max(nowSpread.y, least) / max(spread.y, least)))
                     scrollTo(line * vm.lineHeight.toPx() - nowMiddle.y)
                 }
-                Pinch.Undecided -> {}
+                // One finger may be drawing boxes, so two also scroll.
+                Pinch.Undecided -> scrollTo(line * vm.lineHeight.toPx() - nowMiddle.y)
             }
             if (way != Pinch.Undecided) spread = nowSpread
             middle = nowMiddle

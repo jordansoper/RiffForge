@@ -24,7 +24,7 @@ Not built:
 - **Pinch** the track list, or the empty space below it: sideways zooms in and out, up and down makes the tracks taller or shorter. The height is remembered.
 - **Notes** have the same menu in the piano roll and tab: hold one, or any of several that are selected, to cut, copy, repeat, transpose, mute, split, join, quantize, stretch or reverse them. Hold an empty place to paste there.
 - **Regions** can be cut, copied, repeated (so many times, or to the end of the song), transposed, muted, renamed, coloured, quantized, humanized, made louder or softer, played at half or double speed, and reversed. Audio keeps its pitch at another speed, and goes backwards in a new file. *Set cycle to region* loops it.
-- **Select more regions**, in the same menu, lets you tap several and drag them or use the menu on them all. Everything is one step to undo.
+- **Select several regions** with the pointer in the bar at the top: tap them, or drag a box around them, then drag them or use the menu on them all. Everything is one step to undo.
 - **Bounce in place** turns regions into recordings on new tracks, with their plug-ins or without. *Export…* saves them as a WAV or MIDI file.
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.

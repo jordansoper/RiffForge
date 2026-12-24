@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import com.riffforge.R
 import com.riffforge.audio.AudioController
 import com.riffforge.model.*
@@ -78,15 +81,16 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             scrollTo = null
         }
         val row = vm.lineHeight
+        var tall by remember { mutableIntStateOf(0) }
         Row(
             Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "Track list. Pinch sideways to zoom, or up and down for the height of the tracks." }
-                .pinchTracks(vm, view, headerWidth, { scroll.value }) { scrollTo = it }.verticalScroll(scroll),
+                .pinchTracks(vm, view, headerWidth, { scroll.value }) { scrollTo = it }.onSizeChanged { tall = it.height }.verticalScroll(scroll),
         ) {
             Column(Modifier.width(headerWidth)) { vm.lines.forEach { l ->
                     key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
                 } }
-            Box(Modifier.weight(1f).height(row * vm.lines.size)) {
-                Lanes(vm, view, onOpenRegion) { width = it }
+            // The lanes take touches in the empty space below them too, where a box may be begun.
+            Box(Modifier.weight(1f).height(max(row * vm.lines.size, with(density) { tall.toDp() }))) { Lanes(vm, view, onOpenRegion) { width = it }; Box(Modifier.fillMaxWidth().height(row * vm.lines.size)) {
                 if (vm.automating) AutomationLanes(vm, view)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) {
                     vm.takeFrom?.let { (id, from) ->
@@ -95,9 +99,9 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                     }
                     playhead(view, vm.live, vm.recording)
                 }
-            }
+            } }
         }
-        if (vm.picked != null) PickBar(vm)
+        if (vm.picked != null) PickBar(vm, !compact)
     }
 }
 
@@ -206,7 +210,7 @@ private fun Ruler(vm: DawViewModel, view: TimeViewport, modifier: Modifier) {
 }
 
 private class Held(val at: Offset, val beat: Double, val region: Boolean)
-private enum class Drag { Pending, Pan, Move, Resize, FadeIn, FadeOut }
+private enum class Drag { Pending, Pan, Move, Resize, FadeIn, FadeOut, Box }
 
 @Composable
 private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit, onWidth: (Float) -> Unit) {
@@ -216,6 +220,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
     var draft by remember { mutableStateOf<Region?>(null) }
     // How far the regions selected together have been dragged.
     var shift by remember { mutableDoubleStateOf(0.0) }
+    var box by remember { mutableStateOf<Rect?>(null) }
     val waves by AudioController.waveforms.collectAsState()
     val haptic = LocalHapticFeedback.current
     // What a held finger was on.
@@ -239,12 +244,14 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             var lastTapAt = Offset.Zero
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val track = vm.lines.getOrNull((down.position.y / vm.lineHeight.toPx()).toInt())?.track ?: return@awaitEachGesture
+                val track = vm.lines.getOrNull((down.position.y / vm.lineHeight.toPx()).toInt())?.track
+                val before = vm.picked
+                if (track == null && before == null) return@awaitEachGesture
                 val beat = view.beat(down.position.x)
-                val hit = track.regions.findLast { beat >= it.start && beat < it.end }
+                val hit = track?.regions?.findLast { beat >= it.start && beat < it.end }
                 val edge = hit != null && vm.picked == null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
                 // The handles in the top corners of the selected region.
-                val grip = track.regions.find { vm.picked == null && it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % vm.lineHeight.toPx() < 24.dp.toPx() }?.let { r ->
+                val grip = track?.regions?.find { vm.picked == null && it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % vm.lineHeight.toPx() < 24.dp.toPx() }?.let { r ->
                     val (a, b) = r.fadeGrips(view).let { (a, b) -> abs(a - down.position.x) to abs(b - down.position.x) }
                     if (min(a, b) > 20.dp.toPx()) null else r to if (a <= b) Drag.FadeIn else Drag.FadeOut
                 }
@@ -254,7 +261,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     val e = if (mode != Drag.Pending) awaitPointerEvent() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - (time - down.uptimeMillis)) { awaitPointerEvent() }
                     if (e == null) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (hit != null) { if (vm.picked != null) vm.pick(hit.id, off = false) else vm.selectRegion(hit.id) } else { vm.selectTrack(track.id); vm.selectRegion(null) }
+                        if (hit != null) { if (vm.picked != null) vm.pick(hit.id, off = false) else vm.selectRegion(hit.id) } else { if (track == null) return@awaitEachGesture; vm.selectTrack(track.id); vm.selectRegion(null) }
                         held = Held(down.position, beat, hit != null)
                         // The rest of the touch does nothing.
                         do { val rest = awaitPointerEvent(); rest.changes.forEach { it.consume() } } while (rest.changes.any { it.pressed })
@@ -262,21 +269,29 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     }
                     time = e.changes[0].uptimeMillis
                     // A second finger came down, and pinches instead.
-                    if (e.changes.any { it.isConsumed }) { draft = null; shift = 0.0; return@awaitEachGesture }
+                    if (e.changes.any { it.isConsumed }) { draft = null; shift = 0.0; if (box != null) vm.pickThese(before.orEmpty()); box = null; return@awaitEachGesture }
                     val pressed = e.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
                     val c = pressed[0]
                     val d = c.position - down.position
                     if (mode == Drag.Pending) {
                         if (d.getDistance() < viewConfiguration.touchSlop) continue
-                        if (abs(d.y) > abs(d.x)) return@awaitEachGesture  // let the track list scroll
-                        mode = if (grip != null) grip.second else if (hit == null) Drag.Pan else if (edge) Drag.Resize else Drag.Move
+                        if (abs(d.y) > abs(d.x) && (before == null || hit != null)) return@awaitEachGesture  // let the track list scroll
+                        mode = if (grip != null) grip.second else if (hit == null) (if (before != null) Drag.Box else Drag.Pan) else if (edge) Drag.Resize else Drag.Move
                         if (hit != null && grip == null) { if (vm.picked != null) vm.pick(hit.id, off = false) else vm.selectRegion(hit.id) }
                     }
                     c.consume()
                     val beats = (d.x / view.pxPerBeat).toDouble()
                     when (mode) {
                         Drag.Pan -> view.pan(c.position.x - c.previousPosition.x)
+                        Drag.Box -> {
+                            val a = down.position; val b = c.position
+                            val area = Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)); val h = vm.lineHeight.toPx()
+                            box = area
+                            vm.pickThese(before.orEmpty() + vm.lines.flatMapIndexed { i, l ->
+                                l.track?.regions.orEmpty().filter { area.overlaps(Rect(view.x(it.start), i * h, view.x(it.end), (i + 1) * h)) }.map { it.id }
+                            })
+                        }
                         Drag.Move -> if (vm.picked != null) shift = max(-(vm.project.spanOf(vm.chosen)?.start ?: 0.0), snap(hit!!.start + beats, 1.0) - hit.start) else draft = hit!!.copy(start = max(0.0, snap(hit.start + beats, 1.0)))
                         Drag.Resize -> {
                             // Audio cannot be drawn out past the end of its file.
@@ -295,17 +310,17 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 draft?.let { r -> vm.edit { p -> p.updateRegion(r.id) { it.copy(start = r.start, length = r.length, fadeIn = r.fadeIn, fadeOut = r.fadeOut) } } }
                 draft = null
                 if (shift != 0.0) vm.moveRegions(vm.chosen, shift)
-                shift = 0.0
+                shift = 0.0; box = null
                 if (mode != Drag.Pending) return@awaitEachGesture
                 val now = System.currentTimeMillis()
                 val double = now - lastTap < 350 && (down.position - lastTapAt).getDistance() < 32.dp.toPx()
                 lastTap = now; lastTapAt = down.position
                 if (vm.picked != null) {
-                    if (hit != null) vm.pick(hit.id) else vm.selectTrack(track.id)
+                    if (hit != null) vm.pick(hit.id) else { track?.let { vm.selectTrack(it.id) }; vm.pickThese(emptySet()) }
                 } else if (hit != null) {
                     if (double || vm.regionId == hit.id) open()
                     vm.selectRegion(hit.id)
-                } else {
+                } else if (track != null) {
                     vm.selectTrack(track.id)
                     vm.selectRegion(null)
                     if (double) vm.newRegionAt(track.id, beat)
@@ -318,7 +333,7 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
         vm.lines.forEachIndexed { i, l ->
             drawRect(if (l.stack != null) Studio.Window else if (l.id == vm.trackId) Color(0xFF2C2C30) else if (i % 2 == 0) Studio.Lane else Studio.LaneAlt, Offset(0f, i * h), Size(size.width, h - 1f))
         }
-        timeGrid(view, vm.project.bars, 0.0)
+        timeGrid(view, vm.project.bars, 0.0, bottom = h * vm.lines.size)
         vm.lines.forEachIndexed { i, l ->
             if (l.stack != null) { overview(view, vm.project, l.stack, i * h, h - 1f); return@forEachIndexed }
             val t = l.track!!
@@ -327,6 +342,10 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 val shown = draft?.takeIf { it.id == r.id } ?: if (together && shift != 0.0) r.copy(start = r.start + shift) else r
                 region(view, shown, t, i * h, h - 1f, if (vm.picked != null) together else r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, r.title(t), at, w, style, Color.Black) }
             }
+        }
+        box?.let {
+            drawRect(Color(0x223D9BFF), it.topLeft, it.size)
+            drawRect(Studio.Accent, it.topLeft, it.size, style = Stroke(1.dp.toPx()))
         }
     }
 }

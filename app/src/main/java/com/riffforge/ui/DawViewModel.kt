@@ -222,7 +222,7 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
         if (new.regionOf(regionId) == null) regionId = null
-        picked?.let { p -> val left = p.filterTo(HashSet()) { new.regionOf(it) != null }; if (left.size < p.size) picked = left.ifEmpty { null } }
+        picked?.let { p -> val left = p.filterTo(HashSet()) { new.regionOf(it) != null }; if (left.size < p.size) picked = left }
         val alive = region?.notes?.map { it.id }?.toSet().orEmpty()
         if (!alive.containsAll(notes)) notes = notes intersect alive
         if (monitored != null && new.track(monitored)?.instrument != Instrument.Audio) monitor(null)
@@ -442,6 +442,15 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     val chosenRegions get() = project.placed(chosen)
     fun startPicking() { picked = setOfNotNull(regionId.takeIf { cell == null }) }
     fun stopPicking() { picked = null }
+    /** The pointer of the track list: from now on touches select regions, where otherwise they move and open them. */
+    fun togglePointer() {
+        if (picked != null) { stopPicking(); return }
+        tracksShown = true; automating = false
+        if (gridShown) showGrid(false)
+        selectRegion(null)
+        picked = emptySet()
+    }
+    fun pickThese(ids: Set<Long>) { picked = ids; if (regionId !in ids) selectRegion(ids.lastOrNull()) }
     /** Selects a region along with the others, or [off] if it already is. */
     fun pick(id: Long, off: Boolean = true) {
         val now = picked ?: return
@@ -465,12 +474,12 @@ class DawViewModel(app: Application) : AndroidViewModel(app) {
     fun canPasteRegion(t: Track?) = t != null && regionClipboard.any { c -> project.tracks.getOrNull(project.tracks.indexOfFirst { it.id == t.id } + c.below)?.fits(c.region) == true }
     fun pasteRegion(t: Track, at: Double) {
         if (!canPasteRegion(t)) return
-        val before = project.tracks.sumOf { it.regions.size }
+        val old = project.tracks.flatMap { t -> t.regions.map { it.id } }.toSet(); val before = old.size
         edit { it.pasteRegions(t.id, regionClipboard, at) }
         val left = regionClipboard.size - (project.tracks.sumOf { it.regions.size } - before)
         if (left > 0) message = "$left of the regions had no track here that can play them."
-        picked = null
         showNewest(t.id)
+        if (picked != null) pickThese(project.tracks.flatMap { t -> t.regions.map { it.id } }.toSet() - old)
     }
     fun repeatRegions(times: Int) { val ids = chosen; edit { it.repeatRegions(ids, times) } }
     fun repeatToEnd() {

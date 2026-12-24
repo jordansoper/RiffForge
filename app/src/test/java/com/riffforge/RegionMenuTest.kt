@@ -55,12 +55,28 @@ abstract class RegionMenuTests(private val name: String) : AppTest() {
         tap("Options for the selected regions"); assertTrue("Transpose…" in menuRows().first); tap("Mute"); assertTrue(first(0).muted && first(1).muted)
         tap("Undo"); assertFalse(first(0).muted || first(1).muted)
         touch(0); assertEquals(listOf(first(1).id), vm.chosen); touch(0)
-        tap("Options for the selected regions"); tap("Copy")
+        if (name == "wide") tap("Copy the selected regions") else { tap("Options for the selected regions"); tap("Copy") }
         app.runOnUiThread { vm.pasteRegion(vm.project.tracks[0], 16.0) }; settle()
-        assertEquals(listOf(2, 2), vm.project.tracks.map { it.regions.size }); assertNull(vm.picked)
+        assertEquals(listOf(2, 2), vm.project.tracks.map { it.regions.size }); assertEquals("what was pasted", vm.project.tracks.map { it.regions.maxBy { r -> r.start }.id }.toSet(), vm.picked)
         app.runOnUiThread { vm.startPicking() }; settle(); tap("Select all regions"); assertEquals(4, vm.chosen.size)
-        tap("Options for the selected regions"); tap("Delete regions"); assertTrue(vm.project.tracks.all { it.regions.isEmpty() }); assertNull(vm.picked)
+        tap("Options for the selected regions"); tap("Delete regions"); assertTrue(vm.project.tracks.all { it.regions.isEmpty() }); assertEquals(emptySet<Long>(), vm.picked)
         tap("Undo deleting 4 regions"); assertEquals(4, vm.project.tracks.sumOf { it.regions.size })
+    }
+
+    @Test fun pointerDrawsABox() {
+        fresh(); tap("Select regions"); assertEquals(emptySet<Long>(), vm.picked)
+        app.onNodeWithContentDescription("Redo").getUnclippedBoundsInRoot().let { r -> val pen = app.onNodeWithContentDescription("Select regions").getUnclippedBoundsInRoot(); assertEquals("nothing is squeezed out of the bar", 40f, (r.right - r.left).value, 0.5f); assertTrue(pen.right <= app.onNodeWithContentDescription("Metronome").getUnclippedBoundsInRoot().left) }
+        val d = app.density.density
+        fun box(from: Offset, to: Offset) { lanes.performTouchInput { down(from * d); repeat(8) { moveBy((to - from) * d / 8f) }; up() }; settle() }
+        // From below the tracks, up and to the left, over both.
+        lanes.performTouchInput { down(Offset(150f, 160f) * d); moveBy(Offset(-40f, -30f) * d); moveBy(Offset(-60f, -100f) * d) }; app.mainClock.advanceTimeByFrame(); picture("region-box-$name"); lanes.performTouchInput { up() }; settle()
+        assertEquals(setOf(first(0).id, first(1).id), vm.picked)
+        if (name == "wide") tap("Repeat the selected regions") else { tap("Options for the selected regions"); tap("Repeat…") }; tap("Repeat 3 times"); press("Repeat"); assertEquals(listOf(4, 4), vm.project.tracks.map { it.regions.size }); tap("Undo")
+        lanes.performTouchInput { click(Offset(150f, 160f) * d) }; settle(); assertEquals("a tap beside them lets go", emptySet<Long>(), vm.picked)
+        box(Offset(130f, 60f), Offset(30f, 20f)); assertEquals(setOf(first(0).id), vm.picked); box(Offset(150f, 160f), Offset(60f, 100f)); assertEquals("a second box adds", 2, vm.picked!!.size)
+        if (name == "wide") { tap("Delete the selected regions"); assertTrue(vm.project.tracks.all { it.regions.isEmpty() }); tap("Undo") }
+        tap("Select regions"); assertNull(vm.picked)
+        app.runOnUiThread { vm.automating = true; vm.showGrid(true) }; settle(); tap("Select regions"); assertFalse(vm.automating || vm.gridShown); lanes.assertExists()
     }
 
     @Test fun bouncedToATrackBelow() {

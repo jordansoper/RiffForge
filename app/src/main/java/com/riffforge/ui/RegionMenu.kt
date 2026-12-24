@@ -123,13 +123,18 @@ private fun SingleItems(vm: DawViewModel, r: Region, close: () -> Unit) {
 
 /** While several regions are being selected: how many there are, and what to do with them. */
 @Composable
-fun PickBar(vm: DawViewModel) {
+fun PickBar(vm: DawViewModel, wide: Boolean) {
     val n = vm.picked?.size ?: return
     var open by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(Studio.Panel)) {
         HorizontalDivider(color = Studio.Line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Text(if (n == 0) "Tap regions to select them" else "$n selected", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            Text(if (n == 0) "Tap regions, or drag a box around them" else "$n selected", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            if (wide && n > 0) {
+                TextToggle("Repeat…", "Repeat the selected regions", false, { vm.regionDialog = RegionDialog.Repeat }, height = 40.dp)
+                TextToggle("Copy", "Copy the selected regions", false, vm::copyRegion, height = 40.dp)
+                TextToggle("Delete", "Delete the selected regions", false, vm::deleteRegion, height = 40.dp)
+            }
             TextToggle("Track", "Select all on this track", false, vm::pickTrack, height = 40.dp)
             TextToggle("All", "Select all regions", false, vm::pickAll, height = 40.dp)
             Box {

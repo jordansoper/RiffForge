@@ -26,19 +26,22 @@ import kotlin.math.max
 @Composable
 fun ControlBar(vm: DawViewModel, compact: Boolean) {
     val microphone = rememberMicrophone(vm)
+    // Folded, they only just fit side by side.
+    val size = if (compact) 36.dp else 40.dp; val gap = if (compact) 3.dp else 4.dp
     val transport = @Composable {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioButton(R.drawable.ic_to_start, "Go to start", vm::toStart)
-            StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", vm::togglePlay, on = vm.live.playing, active = Studio.Play)
-            StudioButton(R.drawable.ic_record, "Record", { if (vm.track?.instrument == Instrument.Audio && !vm.recording) microphone(vm::toggleRecord) else vm.toggleRecord() }, on = vm.recording, active = Studio.Record)
-            StudioButton(R.drawable.ic_cycle, "Cycle", { vm.edit { it.copy(loopOn = !it.loopOn) } }, on = vm.project.loopOn, active = Studio.Cycle)
-            // Folded, there is no room: it is in the project menu.
-            if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record)
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            StudioButton(R.drawable.ic_to_start, "Go to start", vm::toStart, size = size)
+            StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", vm::togglePlay, on = vm.live.playing, active = Studio.Play, size = size)
+            StudioButton(R.drawable.ic_record, "Record", { if (vm.track?.instrument == Instrument.Audio && !vm.recording) microphone(vm::toggleRecord) else vm.toggleRecord() }, on = vm.recording, active = Studio.Record, size = size)
+            StudioButton(R.drawable.ic_cycle, "Cycle", { vm.edit { it.copy(loopOn = !it.loopOn) } }, on = vm.project.loopOn, active = Studio.Cycle, size = size)
+            // Folded, there is no room for this: it is in the project menu.
+            if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record, size = size)
+            StudioButton(R.drawable.ic_pointer, "Select regions", vm::togglePointer, on = vm.picked != null, size = size)
         }
     }
     val tools = @Composable {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioButton(R.drawable.ic_metronome, "Metronome", vm::toggleMetronome, on = vm.metronome, active = Studio.Click)
+            StudioButton(R.drawable.ic_metronome, "Metronome", vm::toggleMetronome, on = vm.metronome, active = Studio.Click, size = size)
             TextToggle("1234", "Count-in", vm.countIn, { vm.countIn = !vm.countIn }, active = Studio.Click, height = 40.dp)
             NamedButton(R.drawable.ic_undo, "Undo", vm.canUndo, vm::undo)
             NamedButton(R.drawable.ic_redo, "Redo", vm.canRedo, vm::redo)
