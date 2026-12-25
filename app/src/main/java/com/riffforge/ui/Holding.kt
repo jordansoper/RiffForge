@@ -48,7 +48,7 @@ fun UndoItems(vm: DawViewModel, close: () -> Unit) {
 @Composable
 fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
-    var stacking by remember { mutableStateOf(false) }
+    var stacking by remember { mutableStateOf<StackKind?>(null) }
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
         if (t.instrument.hasNotes && t.instrument.hasAudio) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
@@ -61,9 +61,10 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         UndoItems(vm, onClose)
         if (t.instrument.isTrack) {
             HorizontalDivider()
-            item("New track stack…") { stacking = true }
+            item("New folder…") { stacking = StackKind.Folder }
+            item("New summing stack…") { stacking = StackKind.Summing }
             vm.project.stacks.filter { it.id != t.stack }.forEach { s -> item("Move into ${s.name}") { vm.edit { it.moveToStack(t.id, s.id) } } }
-            if (t.stack != null) item("Take out of stack") { vm.edit { it.moveToStack(t.id, null) } }
+            if (t.stack != null) item("Take out of ${vm.project.stackOf(t)?.name}") { vm.edit { it.moveToStack(t.id, null) } }
             item("Move up") { vm.edit { it.moveLine(t.id, -1) } }
             item("Move down") { vm.edit { it.moveLine(t.id, 1) } }
         }
@@ -74,28 +75,33 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
             }
         }
     }
-    if (stacking) StackDialog(vm, t) { stacking = false }
+    stacking?.let { StackDialog(vm, t, it) { stacking = null } }
     if (renaming) NameDialog("Rename ${if (t.instrument.isTrack) "track" else "bus"}", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }
 
 @Composable
 fun StackMenu(vm: DawViewModel, s: Stack, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    val word = if (s.kind == StackKind.Folder) "folder" else "stack"
     val sum = vm.project.sum(s)
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
         item("Rename") { renaming = true }
         if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.openPlugins() }
+        MenuItem("New track in it…", vm.project.tracks.size < MaxTracks) { onClose(); vm.addingInto = s.id; vm.addingTrack = true }
+        item("Choose its tracks…") { choosing = true }
         val other = if (sum == null) StackKind.Summing else StackKind.Folder
         item("Change to ${other.label}") { vm.convertStack(s, other) }
         item("Move up") { vm.edit { it.moveLine(s.id, -1) } }
         item("Move down") { vm.edit { it.moveLine(s.id, 1) } }
         HorizontalDivider()
-        item("Flatten stack") { vm.edit { it.flattenStack(s.id) } }
-        DeleteItem("Delete stack and its tracks") { onClose(); vm.deleteStack(s) }
+        item("Remove $word, keep tracks") { vm.edit { it.flattenStack(s.id) } }
+        DeleteItem("Delete $word and its tracks") { onClose(); vm.deleteStack(s) }
         UndoItems(vm, onClose)
     }
-    if (renaming) NameDialog("Rename stack", s.name, { renaming = false }) { n -> vm.edit { it.renameStack(s.id, n) } }
+    if (renaming) NameDialog("Rename $word", s.name, { renaming = false }) { n -> vm.edit { it.renameStack(s.id, n) } }
+    if (choosing) MembersDialog(vm, s) { choosing = false }
 }
 
 /** Says what was just deleted, and offers it back for a few seconds. */

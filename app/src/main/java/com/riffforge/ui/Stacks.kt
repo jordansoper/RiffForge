@@ -29,46 +29,67 @@ import com.riffforge.ui.theme.Studio
 /** A summing stack looks like its bus; a folder has no channel of its own. */
 fun stackColor(s: Stack) = s.bus?.let(Studio::track) ?: Color(0xFF9A9AA2)
 
-/** Chooses the tracks for a new stack, and its kind. */
+/** Makes a new stack: its kind, name and tracks. */
 @Composable
-fun StackDialog(vm: DawViewModel, first: Track, onClose: () -> Unit) {
-    var kind by remember { mutableStateOf(StackKind.Summing) }
-    var chosen by remember { mutableStateOf(setOf(first.id)) }
+fun StackDialog(vm: DawViewModel, first: Track?, start: StackKind, onClose: () -> Unit) {
+    var kind by remember { mutableStateOf(start) }
+    var name by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(setOfNotNull(first?.id)) }
     val full = kind == StackKind.Summing && vm.project.buses.size >= MaxBuses
     AlertDialog(
-        onClose, title = { Text("New track stack") },
+        onClose, title = { Text(if (kind == StackKind.Folder) "New folder" else "New summing stack") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StackKind.entries.forEach { k ->
-                    val shape = RoundedCornerShape(10.dp)
-                    Column(
-                        Modifier.fillMaxWidth().clip(shape).background(Studio.Raised).border(2.dp, if (k == kind) Studio.Accent else Color.Transparent, shape)
-                            .clickable(role = Role.RadioButton) { kind = k }.semantics { selected = k == kind }.padding(12.dp),
-                    ) {
-                        Text(k.label, style = MaterialTheme.typography.labelLarge)
-                        Text(k.about, style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+            // The name stays in sight while the tracks scroll.
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StackKind.entries.forEach { k ->
+                        val shape = RoundedCornerShape(10.dp)
+                        Column(
+                            Modifier.fillMaxWidth().clip(shape).background(Studio.Raised).border(2.dp, if (k == kind) Studio.Accent else Color.Transparent, shape)
+                                .clickable(role = Role.RadioButton) { kind = k }.semantics { selected = k == kind }.padding(12.dp),
+                        ) {
+                            Text(k.label, style = MaterialTheme.typography.labelLarge)
+                            Text(k.about, style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+                        }
                     }
+                    Text("Tracks in it", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+                    TrackChoice(vm, chosen, null) { chosen = it }
+                    if (full) Text("All $MaxBuses buses are in use, so there is none for a summing stack.", color = Studio.Record, style = MaterialTheme.typography.bodySmall)
                 }
-                Text("Tracks in it", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
-                vm.project.tracks.forEach { t ->
-                    val on = t.id in chosen
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(on, role = Role.Checkbox) { chosen = if (it) chosen + t.id else chosen - t.id }
-                            .semantics { contentDescription = "Put ${t.name} in the stack" },
-                        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-                    ) {
-                        Checkbox(on, null)
-                        Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = Studio.track(t.slot))
-                        Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        vm.project.stackOf(t)?.let { Text("in ${it.name}", color = Studio.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
-                    }
-                }
-                if (full) Text("All $MaxBuses buses are in use, so there is none for a summing stack.", color = Studio.Record, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton({ onClose(); vm.addStack(chosen, kind) }, enabled = chosen.isNotEmpty() && !full) { Text("Create") } },
+        confirmButton = { TextButton({ onClose(); vm.addStack(chosen, kind, name.trim().ifEmpty { null }) }, enabled = chosen.isNotEmpty() && !full) { Text("Create") } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
+}
+
+/** Changes which tracks a stack has. */
+@Composable
+fun MembersDialog(vm: DawViewModel, s: Stack, onClose: () -> Unit) {
+    var chosen by remember { mutableStateOf(vm.project.members(s).map { it.id }.toSet()) }
+    AlertDialog(
+        onClose, title = { Text("Tracks in ${s.name}") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { TrackChoice(vm, chosen, s) { chosen = it } } },
+        confirmButton = { TextButton({ onClose(); vm.edit { it.setMembers(s.id, chosen) } }, enabled = chosen.isNotEmpty()) { Text("Done") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+/** A box to tick for every track. Those in a stack other than [own] say so. */
+@Composable
+private fun TrackChoice(vm: DawViewModel, chosen: Set<Long>, own: Stack?, onChange: (Set<Long>) -> Unit) = vm.project.tracks.forEach { t ->
+    val on = t.id in chosen
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(on, role = Role.Checkbox) { onChange(if (it) chosen + t.id else chosen - t.id) }
+            .semantics { contentDescription = "Put ${t.name} in ${own?.name ?: "it"}" },
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        Checkbox(on, null)
+        Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = Studio.track(t.slot))
+        Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        vm.project.stackOf(t)?.takeIf { it.id != own?.id }?.let { Text("in ${it.name}", color = Studio.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+    }
 }
 
 @Composable
@@ -103,6 +124,7 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
         Column(Modifier.weight(1f).padding(end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Disclosure(vm, s)
+                if (s.kind == StackKind.Folder && !compact) Icon(painterResource(R.drawable.ic_folder), null, Modifier.padding(end = 6.dp).size(18.dp), tint = color)
                 Text(s.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { StackMuteSolo(vm, s) }
                 Box {

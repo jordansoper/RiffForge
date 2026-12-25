@@ -18,12 +18,17 @@ class StackViewsTest : AppTest() {
         settle()
     }
 
+    /** Folded, a dialog with a text field never comes to rest in these tests, so there the dialog is left out. */
+    private fun make(kind: StackKind, name: String?, vararg tracks: String) { app.runOnUiThread { vm.addStack(vm.project.tracks.filter { it.name in tracks }.map { it.id }.toSet(), kind, name) }; settle() }
+
     private fun walkThrough(size: String) {
         band()
-        tap("Electric Guitar options"); press("New track stack…")
-        tap("Put Drum Kit in the stack".also { app.onNodeWithContentDescription(it).performScrollTo() })
-        picture("$size-stack-dialog", app.onNode(isDialog()))
-        press("Create")
+        if (size == "folded") make(StackKind.Summing, null, "Electric Guitar", "Drum Kit") else {
+            tap("Electric Guitar options"); press("New summing stack…")
+            tap("Put Drum Kit in it".also { app.onNodeWithContentDescription(it).performScrollTo() })
+            picture("$size-stack-dialog", app.onNode(isDialog()))
+            press("Create")
+        }
         val s = vm.project.stacks.single()
         assertEquals(StackKind.Summing, s.kind); assertEquals(listOf("Sum 1", "Electric Guitar", "Drum Kit", "Bass Guitar", "Grand Piano"), vm.lines.map { it.stack?.name ?: it.track!!.name })
         app.onNodeWithContentDescription("Drum Kit track").assertExists()
@@ -40,6 +45,32 @@ class StackViewsTest : AppTest() {
 
     @Test fun `unfolded, tracks are stacked`() = walkThrough("unfolded")
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, tracks are stacked`() = walkThrough("folded")
+
+    private fun folders(size: String) {
+        band()
+        if (size == "folded") make(StackKind.Folder, "Rhythm", "Electric Guitar", "Bass Guitar") else {
+            tap("Project menu"); press("New folder…")
+            app.onNodeWithText("Create").assertIsNotEnabled()
+            app.onNode(hasSetTextAction()).performTextInput("Rhythm")
+            listOf("Electric Guitar", "Bass Guitar").forEach { app.onNodeWithContentDescription("Put $it in it").performScrollTo(); tap("Put $it in it") }
+            picture("$size-folder-dialog", app.onNode(isDialog()))
+            press("Create")
+        }
+        fun lines() = vm.lines.map { it.stack?.name ?: it.track!!.name }
+        assertEquals(StackKind.Folder, vm.project.stacks.single().kind); assertTrue(vm.project.buses.isEmpty())
+        assertEquals(listOf("Rhythm", "Electric Guitar", "Bass Guitar", "Drum Kit", "Grand Piano"), lines())
+        picture("$size-folder")
+        tap("Rhythm options"); press("Choose its tracks…")
+        tap("Put Electric Guitar in Rhythm"); tap("Put Grand Piano in Rhythm"); press("Done")
+        assertEquals(listOf("Rhythm", "Bass Guitar", "Grand Piano", "Electric Guitar", "Drum Kit"), lines())
+        tap("Close Rhythm"); tap("Rhythm options"); press("New track in it…")
+        app.onNodeWithText("New track in Rhythm").assertExists(); press("Create")
+        assertEquals(listOf("Rhythm", "Bass Guitar", "Grand Piano", "Electric Guitar 2", "Electric Guitar", "Drum Kit"), lines())
+        assertEquals("Electric Guitar 2", vm.track!!.name); assertFalse(vm.addingTrack); assertNull(vm.addingInto)
+        app.runOnUiThread { vm.undo() }; settle(); assertEquals(4, vm.project.tracks.size)
+    }
+    @Test fun `unfolded, tracks go in folders`() = folders("unfolded")
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, tracks go in folders`() = folders("folded")
 
     private fun external(size: String) {
         tap("External MIDI")

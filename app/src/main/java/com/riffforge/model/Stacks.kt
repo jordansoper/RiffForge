@@ -101,6 +101,17 @@ fun Project.moveToStack(trackId: Long, stackId: Long?): Project {
     return copy(tracks = rest.take(after + 1) + moved + rest.drop(after + 1)).tidyStacks()
 }
 
+/** Makes [ids] the tracks of a stack. New ones go to its end, and those left out stand below it. */
+fun Project.setMembers(stackId: Long, ids: Set<Long>): Project {
+    val s = stack(stackId) ?: return this
+    val before = members(s).map { it.id }
+    val wanted = tracks.map { it.id }.filter { it in ids }
+    if (wanted.isEmpty()) return this
+    val with = wanted.filter { it !in before }.fold(this) { p, id -> p.moveToStack(id, stackId) }
+    // From the bottom up, as each is put right under the stack.
+    return before.filter { it !in ids }.asReversed().fold(with) { p, id -> p.moveToStack(id, null) }
+}
+
 /** Moves a track within its stack, or a whole stack or lone track among the others. */
 fun Project.moveLine(id: Long, by: Int): Project {
     fun <T> List<T>.moved(i: Int): List<T> = (i + by).let { j -> if (i < 0 || j !in indices) this else toMutableList().apply { add(j, removeAt(i)) } }

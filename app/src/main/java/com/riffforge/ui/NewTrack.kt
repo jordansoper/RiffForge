@@ -48,12 +48,13 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var key by remember { mutableIntStateOf(0) }
     var output by remember { mutableStateOf<Int?>(null) }
     var count by remember { mutableIntStateOf(1) }
+    val into = remember { vm.project.stack(vm.addingInto) }
     val room = MaxTracks - vm.project.tracks.size
     val instrument = if (audio) Instrument.Audio else if (external) Instrument.ExternalMidi else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
     val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if ((external || midi.player == null) && kind == RegionKind.Player) kind = RegionKind.Midi }
     AlertDialog(
-        onClose, title = { Text("New track") },
+        onClose, title = { Text(if (into == null) "New track" else "New track in ${into.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,7 +103,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }, midiOut) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }, midiOut, into?.id) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

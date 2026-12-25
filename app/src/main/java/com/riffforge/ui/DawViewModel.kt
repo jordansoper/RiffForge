@@ -267,6 +267,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     var browsing by mutableStateOf(false)
     /** Shows the New Track dialog. An empty project has nothing else to offer, so it opens there. */
     var addingTrack by mutableStateOf(project.tracks.isEmpty())
+    /** The stack that the New Track dialog puts its tracks in, if any. */
+    var addingInto by mutableStateOf<Long?>(null)
 
     fun newProject(p: Project = Project()) {
         if (busy) return
@@ -336,18 +338,18 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** [chords] writes a chord track along the first region, for players that need one. */
     fun addTracks(
         count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: Tuning, output: Int?,
-        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null, midiOut: MidiOut = MidiOut(),
+        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null, midiOut: MidiOut = MidiOut(), into: Long? = null,
     ) {
-        val before = project.tracks.size
+        val before = project.tracks.size; val old = project.tracks.map { it.id }.toSet()
         edit { p ->
             val with = (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning.name, output) }.let { q -> if (chords == null) q else q.writeProgression(chords.first, chords.second, 0, 8) }
             with.tracks.drop(before).fold(with) { q, t ->
                 val set = q.updateTrack(t.id) { it.copy(regionKind = kind, midiOut = midiOut, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }) }
                 if (kind == RegionKind.Midi) set else set.addRegion(t.id, 0, kind)
-            }
+            }.let { q -> if (q.stack(into) == null) q else q.tracks.drop(before).fold(q.updateStack(into!!) { it.copy(open = true) }) { r, t -> r.moveToStack(t.id, into) } }
         }
         if (chords != null) showChords = true
-        project.tracks.getOrNull(before)?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
+        project.tracks.firstOrNull { it.id !in old }?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
         if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi) pane = Pane.Plugins
     }
 
@@ -415,7 +417,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         }
     }
 
-    fun addStack(ids: Set<Long>, kind: StackKind) = edit { it.addStack(ids, kind) ?: it }
+    fun addStack(ids: Set<Long>, kind: StackKind, name: String? = null) = edit { it.addStack(ids, kind, name) ?: it }
     /** Only a view of the project, so not something to undo. */
     fun toggleStack(s: Stack) = apply(project.updateStack(s.id) { it.copy(open = !it.open) })
     fun convertStack(s: Stack, kind: StackKind) {

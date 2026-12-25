@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
+import com.riffforge.model.StackKind
 import com.riffforge.ui.theme.Studio
 
 @Composable
@@ -21,11 +22,13 @@ fun ProjectMenu(vm: DawViewModel) {
     var exporting by remember { mutableStateOf(false) }
     var projects by remember { mutableStateOf(false) }
     var audio by remember { mutableStateOf(false) }
+    var folder by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     Box {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Projects") }, { open = false; projects = true })
+            DropdownMenuItem({ Text("New folder…") }, { open = false; folder = true }, enabled = vm.project.tracks.isNotEmpty())
             DropdownMenuItem({ Text(if (vm.showChords) "Hide chord track" else "Show chord track") }, { open = false; vm.showChords = !vm.showChords })
             DropdownMenuItem({ Text("${if (vm.midiTakes) "✓ " else ""}Record MIDI as takes") }, { vm.toggleMidiTakes() })
             DropdownMenuItem({ Text("${if (vm.project.punchOn) "✓ " else ""}Punch recording") }, { open = false; vm.edit { it.copy(punchOn = !it.punchOn) } })
@@ -39,6 +42,7 @@ fun ProjectMenu(vm: DawViewModel) {
     ExportDialog(vm, exporting) { exporting = false }
     ExportAudioDialog(vm, audio) { audio = false }
     if (projects) ProjectsDialog(vm) { projects = false }
+    if (folder) StackDialog(vm, null, StackKind.Folder) { folder = false }
     if (settings) SettingsDialog { settings = false }
 }
 

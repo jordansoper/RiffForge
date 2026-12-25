@@ -99,4 +99,14 @@ class StacksTest {
         val old = encodeProject(four).replace(Regex("\"slot\":\\s*$MasterSlot"), "\"slot\":20")
         assertEquals(four, decodeProject(old))
     }
+
+    @Test fun `the tracks of a stack are chosen again`() {
+        val p = listOf(Instrument.Guitar, Instrument.Bass, Instrument.Drums, Instrument.Piano).fold(Project()) { q, i -> q.addTrack(i) }
+        val (a, b, c, d) = p.tracks.map { it.id }
+        val s = p.addStack(setOf(a, b, c), StackKind.Summing)!!; val id = s.stacks[0].id
+        val q = s.setMembers(id, setOf(c, d))
+        assertEquals(listOf(c, d, a, b), q.tracks.map { it.id }); assertEquals(listOf(id, id, null, null), q.tracks.map { it.stack })
+        val bus = q.stacks[0].bus; assertEquals(listOf(bus, bus, null, null), q.tracks.map { it.output })
+        assertEquals(s, s.setMembers(id, emptySet()))
+    }
 }
