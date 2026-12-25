@@ -6,3 +6,4 @@ build-host/
 local.properties
 .idea/
 *.iml
+hs_err_pid*.log
