@@ -68,6 +68,15 @@ class LiveState : Playhead {
     /** The plug-in whose meter is on the screen, as slot and type, and what it shows. */
     var watched: Pair<Int, EffectType>? = null
     var reduction by mutableFloatStateOf(0f); private set
+    /** What the watched plug-in has found: see FxRack::reading in cpp/core/Fx.h. */
+    var readings by mutableStateOf(listOf(0f, 0f, 0f, 0f)); private set
+    private val found = FloatArray(4)
+    /** The channel whose spectrum is on the screen. */
+    var looking: Int? = null
+        set(slot) { if (field != slot) { field = slot; AudioController.watchSpectrum(slot); spectrum.fill(-120f) } }
+    val spectrum = FloatArray(120) { -120f }
+    private val fresh = FloatArray(120)
+    var spectrumTick by mutableIntStateOf(0); private set
 
     fun poll() {
         playing = AudioController.isPlaying
@@ -82,6 +91,13 @@ class LiveState : Playhead {
         }
         if (moved) meterTick++
         reduction = watched?.let { (slot, type) -> max(AudioController.reduction(slot, type), reduction * 0.85f).let { if (it < 0.05f) 0f else it } } ?: 0f
+        watched?.takeIf { it.second.listens }?.let { (slot, type) -> AudioController.readings(slot, type, found); readings = found.toList() }
+        if (looking != null) {
+            AudioController.spectrum(fresh)
+            // Up at once, down slowly, so that the eye can follow.
+            for (i in fresh.indices) spectrum[i] = max(fresh[i], spectrum[i] - 0.9f)
+            spectrumTick++
+        }
     }
 }
 

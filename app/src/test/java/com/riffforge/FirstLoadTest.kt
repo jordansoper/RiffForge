@@ -13,7 +13,7 @@ class FirstLoadTest {
     private fun fresh() = URLClassLoader(path, ClassLoader.getSystemClassLoader().parent)
 
     @Test fun `a saved project opens first thing`() {
-        assertEquals("Compressor 8, Cutoff 700.0, Saw", Class.forName(FirstLoad::class.java.name, true, fresh()).getMethod("read").invoke(null))
+        assertEquals("Compressor 13, Cutoff 700.0, Saw", Class.forName(FirstLoad::class.java.name, true, fresh()).getMethod("read").invoke(null))
     }
 
     @Test fun `any part of the model may be loaded first`() {

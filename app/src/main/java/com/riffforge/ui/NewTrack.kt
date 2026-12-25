@@ -84,7 +84,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
                 HorizontalDivider(color = Studio.Line)
                 if (!external) Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
-                    EffectType.entries.forEach { t ->
+                    EffectType.entries.sortedBy { it.kind }.forEach { t ->
                         val on = chain.any { it.type == t }
                         TextToggle(t.label, "Plug-in ${t.label}", on, {
                             if (on) chain = chain.filter { it.type != t } else if (chain.size < MaxInserts) chain = chain + newEffect(t)

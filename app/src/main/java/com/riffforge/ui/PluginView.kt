@@ -30,7 +30,7 @@ import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 import kotlin.math.*
 
-private val EffectType.color: Color
+internal val EffectType.color: Color
     get() = when (this) {
         EffectType.Gate -> Color(0xFF8E9BAA); EffectType.Compressor -> Color(0xFF55A7F0); EffectType.Overdrive -> Color(0xFF5FC46B)
         EffectType.Amp -> Color(0xFFE5703F); EffectType.Eq -> Color(0xFF4CC3C0); EffectType.Chorus -> Color(0xFF8D83F2)
@@ -38,6 +38,10 @@ private val EffectType.color: Color
         EffectType.Limiter -> Color(0xFFFF8A65); EffectType.Multiband -> Color(0xFF4F9BE8); EffectType.DeEsser -> Color(0xFF7FB6D9)
         EffectType.Phaser -> Color(0xFFB48CF5); EffectType.Flanger -> Color(0xFF7C9CF7); EffectType.Tremolo -> Color(0xFFE88BB4)
         EffectType.Filter -> Color(0xFF63C7A2); EffectType.Crusher -> Color(0xFFE0605F); EffectType.Image -> Color(0xFF56C2DC)
+        EffectType.Gain -> Color(0xFFB4BAC4); EffectType.Tuner -> Color(0xFF7ED957); EffectType.Loudness -> Color(0xFF58C4F6)
+        EffectType.Saturator -> Color(0xFFE39A4B); EffectType.Transient -> Color(0xFFF2B84B); EffectType.Octaver -> Color(0xFFB79CED)
+        EffectType.PitchShift -> Color(0xFF9C8CF0); EffectType.PitchCorrect -> Color(0xFFEE82C8); EffectType.Rotary -> Color(0xFFCF9B6B)
+        EffectType.RingMod -> Color(0xFFD977E8); EffectType.Exciter -> Color(0xFFF7D154); EffectType.GraphicEq -> Color(0xFF45C9A5)
     }
 
 /** The selected track's signal chain, left to right, with the chosen plug-in open below. */
@@ -93,7 +97,10 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
         StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty() || arp)
         DropdownMenu(open, { open = false }) {
             if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.patchOpen = false; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
-            missing.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.patchOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
+            EffectKind.entries.forEach { kind -> val group = missing.filter { it.kind == kind }; if (group.isNotEmpty()) {
+            Text(kind.label, Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+            group.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.patchOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
+            } }
         }
     }
 }
@@ -135,7 +142,9 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
             .background(Brush.verticalGradient(listOf(type.color.copy(alpha = 0.28f), Color(0xFF26262A)), endY = 420f)).background(Color(0x33000000)),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(type.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Color.White)
+            // Where there is little room, the chain above says which it is.
+            BoxWithConstraints(Modifier.weight(1f)) { if (maxWidth > 150.dp) Text(type.label, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1) }
+            SettingsMenu(slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
             AutoModeMenu(vm, track, 36.dp)
             StudioButton(R.drawable.ic_back, "Move earlier in the chain", { move(-1) }, enabled = index > 0, size = 36.dp)
             StudioButton(R.drawable.ic_forward, "Move later in the chain", { move(1) }, enabled = index < track.effects.lastIndex, size = 36.dp)
@@ -143,23 +152,40 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (type.reduces) Reduction(vm, track.slot, type)
-            if (type == EffectType.Eq) EqCurve(type.color, value)
-            if (type == EffectType.Neural) NeuralFiles(vm, track, slot)
-            if (type == EffectType.Compressor) Sidechain(vm, track, value(SidechainParam).roundToInt()) { set(SidechainParam, it.toFloat()) }
-            type.params.forEachIndexed { p, spec ->
-                spec.choices?.let { choices ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        Text(spec.name, Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
-                        choices.forEachIndexed { i, c -> TextToggle(c, "${spec.name} $c", value(p).roundToInt() == i, { set(p, i.toFloat()) }, active = type.color, height = 36.dp) }
-                    }
+            when (type) {
+                // A band that automation moves stays under it.
+                EffectType.Eq -> EqCurve(vm, track.slot, type.color, { vm.shown(track, type to it) }) { moved ->
+                    val free = moved.filterKeys { !vm.automated(track, type to it) }
+                    if (free.isNotEmpty()) vm.setEffects(track.id, "fx${type.ordinal}.curve.${moved.keys}") { l -> l.map { if (it.type == type) it.copy(values = it.values + free) else it } }
                 }
+                EffectType.Neural -> NeuralFiles(vm, track, slot)
+                EffectType.Compressor -> CompressorCurve(type.color, value)
+                EffectType.Tuner -> TunerScreen(vm, track.slot, type.color, value(0))
+                EffectType.Loudness -> LoudnessScreen(vm, track.slot, type.color, value(0))
+                EffectType.PitchCorrect -> CorrectionScreen(vm, track.slot, type.color)
+                EffectType.GraphicEq -> BandFaders(type, type.color, { vm.shown(track, type to it) }, { p, on -> vm.touchControl(track, type to p, on) }) { p, v -> vm.setControl(track, type to p, v, "fx${type.ordinal}.$p.${track.id}") }
+                else -> {}
             }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                type.params.forEachIndexed { p, spec ->
-                    if (spec.choices == null && !spec.special) key(type, p) {
-                        Knob(spec.name, value(p), AudioController.range(type, p), if (vm.automated(track, type to p)) "auto" else spec.format(if (vm.writing(track, type to p)) vm.shown(track, type to p) else value(p)),
-                            { vm.setControl(track, type to p, it, "fx${type.ordinal}.$p.${track.id}") }, log = spec.log, color = type.color,
-                            shown = { vm.shown(track, type to p) }, onTouch = { vm.touchControl(track, type to p, it) })
+            if (type != EffectType.GraphicEq) type.layout.forEach { group ->
+                if (group.name.isNotEmpty()) { HorizontalDivider(color = Color(0x22FFFFFF)); Text(group.name, style = MaterialTheme.typography.labelLarge, color = type.color) }
+                if (type == EffectType.Compressor && 7 in group.params) Sidechain(vm, track, value(SidechainParam).roundToInt()) { set(SidechainParam, it.toFloat()) }
+                val used = group.params.filter { type.uses(it, value) && !type.params[it].special }
+                used.forEach { p -> type.params[p].choices?.let { choices ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(type.params[p].name, Modifier.width(76.dp).padding(top = 10.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        choices.forEachIndexed { i, c -> TextToggle(c, "${type.params[p].name} $c", value(p).roundToInt() == i, { set(p, i.toFloat()) }, active = type.color, height = 36.dp) }
+                        }
+                    }
+                } }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    used.filter { type.params[it].choices == null }.forEach { p ->
+                        val spec = type.params[p]
+                        key(type, p) {
+                            Knob(spec.name, value(p), AudioController.range(type, p), if (vm.automated(track, type to p)) "auto" else spec.format(if (vm.writing(track, type to p)) vm.shown(track, type to p) else value(p)),
+                                { vm.setControl(track, type to p, it, "fx${type.ordinal}.$p.${track.id}") }, log = spec.log, color = type.color,
+                                shown = { vm.shown(track, type to p).let { v -> if (spec.whole) v.roundToInt().toFloat() else v } }, onTouch = { vm.touchControl(track, type to p, it) })
+                        }
                     }
                 }
             }
@@ -167,17 +193,18 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
     }
 }
 
-/** How far the level is being turned down right now. */
+/** Settings to start from, for this plug-in alone. */
 @Composable
-private fun Reduction(vm: DawViewModel, slot: Int, type: EffectType) {
-    DisposableEffect(slot, type) { vm.live.watched = slot to type; onDispose { vm.live.watched = null } }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Reduction", Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
-        Canvas(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF101214)).semantics { contentDescription = "Gain reduction" }) {
-            for (db in listOf(3, 6, 12)) drawLine(Color(0x44FFFFFF), Offset(size.width * db / 24, 0f), Offset(size.width * db / 24, size.height))
-            drawRect(type.color, size = androidx.compose.ui.geometry.Size(size.width * (vm.live.reduction / 24).coerceIn(0f, 1f), size.height))
+private fun SettingsMenu(slot: EffectSlot, onChoose: (EffectSlot) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val presets = EffectPresets[slot.type].orEmpty()
+    val current = presets.find { slot.with(it).values == slot.values }
+    Box {
+        TextToggle((current?.name ?: "Settings") + " ▾", "${slot.type.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Default") }, { open = false; onChoose(slot.with(null)) })
+            presets.forEach { p -> DropdownMenuItem({ Text(p.name) }, { open = false; onChoose(slot.with(p)) }) }
         }
-        Text("%.1f dB".format(-vm.live.reduction).replace("-0.0", "0.0"), Modifier.width(60.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -187,7 +214,7 @@ private fun Sidechain(vm: DawViewModel, track: Track, source: Int, onChange: (In
     var open by remember { mutableStateOf(false) }
     val from = vm.project.tracks.find { it.slot == source - 1 }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Sidechain", Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+        Text("Sidechain", Modifier.width(76.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
         Box {
             TextToggle(from?.name ?: "Off", "Sidechain ${from?.name ?: "off"}", from != null, { open = true }, active = EffectType.Compressor.color, height = 36.dp)
             DropdownMenu(open, { open = false }) {
@@ -196,38 +223,4 @@ private fun Sidechain(vm: DawViewModel, track: Track, source: Int, onChange: (In
             }
         }
     }
-}
-
-/** Combined response of the EQ. Frequencies and widths mirror FxRack::update in cpp/core/Fx.cpp. */
-@Composable
-private fun EqCurve(color: Color, value: (Int) -> Float) {
-    val v = List(8, value)
-    Canvas(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF101214)).semantics { contentDescription = "EQ curve" }) {
-        val x = { hz: Double -> (ln(hz / 20) / ln(1000.0) * size.width).toFloat() }
-        val y = { db: Double -> (size.height / 2 - db / 24 * size.height / 2).toFloat() }
-        listOf(50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0).forEach { drawLine(Color(0x22FFFFFF), Offset(x(it), 0f), Offset(x(it), size.height)) }
-        listOf(-12.0, 0.0, 12.0).forEach { drawLine(Color(if (it == 0.0) 0x55FFFFFF else 0x22FFFFFF), Offset(0f, y(it)), Offset(size.width, y(it))) }
-        val line = Path(); val steps = 160
-        for (i in 0..steps) {
-            val hz = 20 * 1000.0.pow(i.toDouble() / steps)
-            val db = cutDb(v[0] / hz) + cutDb(hz / v[7]) + shelfDb(hz / 110, v[1]) + peakDb(hz / v[2], v[3]) + peakDb(hz / v[4], v[5]) + shelfDb(7000 / hz, v[6])
-            val at = Offset(size.width * i / steps, y(db).coerceIn(-10f, size.height + 10f))
-            if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
-        }
-        val fill = Path().apply { addPath(line); lineTo(size.width, y(0.0)); lineTo(0f, y(0.0)); close() }
-        drawPath(fill, color.copy(alpha = 0.25f))
-        drawPath(line, color, style = Stroke(2.dp.toPx()))
-    }
-}
-
-// Analogue prototypes of the engine's biquads, as gain in dB at a frequency ratio.
-private fun cutDb(ratio: Double) = -10 * log10(1 + ratio.pow(4))
-private fun peakDb(r: Double, db: Float): Double {
-    val a = 10.0.pow(db / 40.0); val re = 1 - r * r
-    return 10 * log10((re * re + (a * r).pow(2)) / (re * re + (r / a).pow(2)))
-}
-private fun shelfDb(r: Double, db: Float): Double {  // low shelf; pass the inverse ratio for a high shelf
-    val a = 10.0.pow(db / 40.0); val k = sqrt(2 * a) * r
-    val num = (a - r * r).pow(2) + k * k; val den = (1 - a * r * r).pow(2) + k * k
-    return 10 * log10(a * a * num / den)
 }

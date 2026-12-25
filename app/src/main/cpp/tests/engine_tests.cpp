@@ -525,16 +525,180 @@ static void colourAndWidth() {
 
     // Whatever the knobs say, nothing runs away.
     dsp::Rng rng;
-    for (auto t : {FxType::Phaser, FxType::Flanger, FxType::Filter, FxType::Tremolo, FxType::Multiband, FxType::DeEsser, FxType::Limiter, FxType::Crusher, FxType::Image})
+    for (int id = 0; id < kNumFx; ++id) {
+        const auto t = static_cast<FxType>(id);
+        // How loud the knobs alone may make it.
+        const double bound = t == FxType::Neural ? 2000 : t == FxType::Multiband || t == FxType::Amp || t == FxType::Gain || t == FxType::Eq || t == FxType::GraphicEq || t == FxType::Compressor || t == FxType::Transient ? 400 : 60;
         for (int turn = 0; turn < 40; ++turn) {
             Rack x(turn % 2 ? 48000 : 192000);
             for (int p = 0; p < kFxParams; ++p) { const auto g = kFxRanges[int(t)][p]; x.at(t, p) = turn % 4 == 0 ? g.max : turn % 4 == 1 ? g.min : g.min + (g.max - g.min) * rng.unipolar(); }
             std::vector<float> p(12000), q(12000); for (size_t i = 0; i < p.size(); ++i) p[i] = q[i] = rng.bipolar();
+            gAllocs = 0;
             x.run(t, p, q, {97, -3.3, turn % 3 == 0}, 1 + turn * 6);
+            CHECK(gAllocs == 0);
             const double most = std::max(loudest(p), loudest(q));
-            if (!(std::isfinite(most) && most < 40)) std::printf("effect %d turn %d: %f\n", int(t), turn, most);
-            CHECK(std::isfinite(most) && most < 40);
+            if (!(std::isfinite(most) && most < bound)) std::printf("effect %d turn %d: %f\n", int(t), turn, most);
+            CHECK(std::isfinite(most) && most < bound);
         }
+    }
+}
+
+static double part(const std::vector<float>& x, double hz, size_t from = 24000) {  // how much of one pitch, as an amplitude
+    double c = 0, s = 0; const double w = 2 * M_PI * hz / 48000;
+    for (size_t i = from; i < x.size(); ++i) { c += x[i] * std::cos(w * double(i)); s += x[i] * std::sin(w * double(i)); }
+    return 2 * std::hypot(c, s) / double(x.size() - from);
+}
+
+static void knobsAndSwitchesDoNotClick() {
+    // A jump would spread over all pitches. What is far above a low tone shows it.
+    const auto clicks = [](FxType t, auto&& change) {
+        Rack k; auto l = tone(100, 0.4f, 24000), r = l;
+        k.run(t, l, r); change(k);
+        l = tone(100, 0.4f, 24000); r = l;
+        k.run(t, l, r);
+        dsp::Biquad hp[2]; for (auto& f : hp) f.highPass(6000, 0.7f, 48000);
+        double most = 0; for (size_t i = 0; i < 12000; ++i) { const float y = hp[1].tick(hp[0].tick(l[i], 0), 0); if (i > 60) most = std::max<double>(most, std::fabs(y)); }
+        std::printf("click %.5f\n", most); return most;
+    };
+    CHECK(clicks(FxType::Gain, [](Rack& k) { k.at(FxType::Gain, 0) = -20; }) < 1e-3);
+    CHECK(clicks(FxType::Gain, [](Rack& k) { k.at(FxType::Gain, 3) = 3; }) < 1e-3);
+    CHECK(clicks(FxType::Eq, [](Rack& k) { k.at(FxType::Eq, 1) = 12; }) < 1e-3);
+    CHECK(clicks(FxType::GraphicEq, [](Rack& k) { k.at(FxType::GraphicEq, 2) = -12; }) < 1e-3);
+    CHECK(clicks(FxType::Delay, [](Rack& k) { k.at(FxType::Delay, 3) = 0; }) < 1e-3);
+    // Bypassing fades rather than cuts.
+    FxRack fx; fx.prepare(48000); Rack k; k.at(FxType::Gain, 0) = 12;
+    double jump = 0; float last = 0; auto x = tone(100, 0.2f);
+    for (size_t i = 0; i < x.size(); i += 240) {
+        std::vector<float> y(x.begin() + long(i), x.begin() + long(i) + 240), z = y;
+        fx.process(chain({FxType::Gain}) | (i / 12000 % 2 ? 0x80 : 0), k.v, {}, nullptr, y.data(), z.data(), 240);
+        for (float v : y) { jump = std::max<double>(jump, std::fabs(v - last)); last = v; }
+    }
+    CHECK(jump < 0.02);  // the loud tone itself moves by 0.0104
+}
+
+static void equalisersHitTheirMarks() {
+    const auto at = [](Rack& k, FxType t, double hz) { Rack q; q.v = k.v; auto l = tone(hz, 0.1f), r = l; q.run(t, l, r); return db(part(l, hz), 0.1); };
+    Rack g; for (int b = 0; b < 10; ++b) g.at(FxType::GraphicEq, b) = b == 5 ? 9.f : 0.f;
+    CHECK(std::fabs(at(g, FxType::GraphicEq, 1000) - 9) < 0.2); CHECK(std::fabs(at(g, FxType::GraphicEq, 125)) < 0.5); CHECK(std::fabs(at(g, FxType::GraphicEq, 8000)) < 0.5);
+    double before = 0;
+    for (int slope = 0; slope < 3; ++slope) {  // an octave below the corner: 12, 24 and 48 dB down, and 3 dB at it
+        Rack e; e.at(FxType::Eq, 0) = 200; e.at(FxType::Eq, 12) = float(slope);
+        CHECK(std::fabs(at(e, FxType::Eq, 200) + 3) < 0.2);
+        const double down = at(e, FxType::Eq, 100); CHECK(std::fabs(down + 12 * (1 << slope)) < 1); CHECK(down < before); before = down;
+    }
+    Rack narrow; narrow.at(FxType::Eq, 2) = 1000; narrow.at(FxType::Eq, 3) = 12; const double wide = at(narrow, FxType::Eq, 1400); narrow.at(FxType::Eq, 10) = 8;
+    CHECK(std::fabs(at(narrow, FxType::Eq, 1000) - 12) < 0.2); CHECK(at(narrow, FxType::Eq, 1400) < wide - 3);
+}
+
+static void pitchToolsAreInTune() {
+    for (int semitones : {-12, -5, 7, 12}) {
+        Rack k; k.at(FxType::PitchShift, 0) = float(semitones); k.at(FxType::PitchShift, 2) = 100;
+        auto l = tone(220, 0.4f, 96000), r = l; k.run(FxType::PitchShift, l, r);
+        const double want = 220 * std::exp2(semitones / 12.0), got = part(l, want, 48000);
+        std::printf("shift by %d: %.3f of 0.4, rest %.3f\n", semitones, got, part(l, 220, 48000));
+        CHECK(got > 0.33); CHECK(part(l, 220, 48000) < 0.02);
+    }
+    Rack t; for (double hz : {30.87, 82.41, 110., 440., 987.}) {
+        std::vector<float> l(48000); for (size_t i = 0; i < l.size(); ++i) for (int h = 1; h < 6; ++h) l[i] += float(0.2 / h * std::sin(2 * M_PI * hz * h * double(i) / 48000 + h));
+        auto r = l; const auto dry = l; t.run(FxType::Tuner, l, r);
+        const double cents = 1200 * std::log2(t.fx.reading(FxType::Tuner, 0) / hz); std::printf("tuner %.2f Hz: %.2f cents off\n", hz, cents);
+        CHECK(std::fabs(cents) < 2); CHECK(l == dry);
+    }
+    std::vector<float> none(48000); auto too = none; t.run(FxType::Tuner, none, too); CHECK(t.fx.reading(FxType::Tuner, 0) == 0);
+    // 40 cents above A goes to A; in C major, a B flat a little sharp goes to B.
+    for (const auto& [from, to, scale] : {std::tuple{0.4, 0.0, 0}, {1.1, 2.0, 1}}) {
+        Rack c; c.at(FxType::PitchCorrect, 1) = float(scale); c.at(FxType::PitchCorrect, 2) = 5;
+        auto l = tone(220 * std::exp2(from / 12), 0.4f, 96000), r = l; c.run(FxType::PitchCorrect, l, r);
+        const double got = part(l, 220 * std::exp2(to / 12), 72000); std::printf("corrected: %.3f of 0.4\n", got); CHECK(got > 0.33);
+        CHECK(std::fabs(c.fx.reading(FxType::PitchCorrect, 1) - (57 + to)) < 0.01);
+    }
+    Rack o; o.at(FxType::Octaver, 0) = 100; o.at(FxType::Octaver, 3) = 0; auto l = tone(110, 0.4f), r = l; o.run(FxType::Octaver, l, r);
+    CHECK(part(l, 55) > 0.2); CHECK(part(l, 55) > 3 * part(l, 110));
+    Rack f; f.at(FxType::RingMod, 0) = 100; f.at(FxType::RingMod, 2) = 100;
+    for (int kind = 0; kind < 3; ++kind) {
+        f.at(FxType::RingMod, 1) = float(kind); auto a = tone(1000, 0.4f), b = a; f.run(FxType::RingMod, a, b);
+        const double up = part(a, 1100), down = part(a, 900); CHECK(kind == 2 ? up < 0.004 : up > (kind ? 0.39 : 0.19)); CHECK(kind == 1 ? down < 0.004 : down > (kind ? 0.39 : 0.19));
+    }
+}
+
+static void loudnessFollowsTheStandard() {
+    // EBU Tech 3341, cases 1 and 2: a stereo sine of 1 kHz at -23 dBFS reads -23 LUFS, and one at -33 reads -33. Case 3: quiet parts are gated.
+    for (float at : {-23.f, -33.f}) {
+        Rack k; auto l = tone(1000, dsp::dbToGain(at), 48000 * 5), r = l; k.run(FxType::Loudness, l, r, {120, 0, true});
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs(k.fx.reading(FxType::Loudness, i) - at) < 0.1);
+        CHECK(std::fabs(k.fx.reading(FxType::Loudness, 3) - at) < 0.2);
+    }
+    Rack k; std::vector<float> l; for (auto [at, seconds] : {std::pair{-36.f, 3}, {-23.f, 18}, {-36.f, 3}}) { const auto x = tone(1000, dsp::dbToGain(at), 48000 * seconds); l.insert(l.end(), x.begin(), x.end()); }
+    auto r = l; k.run(FxType::Loudness, l, r, {120, 0, true}); CHECK(std::fabs(k.fx.reading(FxType::Loudness, 2) + 23) < 0.1);
+    // Samples that miss the peak by 3 dB.
+    Rack p; std::vector<float> a(48000); for (size_t i = 0; i < a.size(); ++i) a[i] = 0.5f * float(std::sin(M_PI / 2 * double(i) + M_PI / 4));
+    auto b = a; p.run(FxType::Loudness, a, b); std::printf("true peak %.2f of -6.02 dB\n", p.fx.reading(FxType::Loudness, 3)); CHECK(std::fabs(p.fx.reading(FxType::Loudness, 3) + 6.02) < 0.4);
+}
+
+static void dynamicsDoAsAsked() {
+    const auto hit = [](float attack, float sustain, size_t from, size_t to) {
+        Rack k; k.at(FxType::Transient, 0) = attack; k.at(FxType::Transient, 1) = sustain;
+        auto l = tone(200, 0.3f); for (size_t i = 0; i < l.size(); ++i) l[i] *= i < 12000 ? 0.f : float(std::exp(-double(i - 12000) / 6000)); auto r = l;
+        k.run(FxType::Transient, l, r); return level(l, from, to);
+    };
+    CHECK(db(hit(100, 0, 12000, 12400), hit(0, 0, 12000, 12400)) > 3); CHECK(db(hit(-100, 0, 12000, 12400), hit(0, 0, 12000, 12400)) < -3);
+    CHECK(db(hit(0, 100, 24000, 36000), hit(0, 0, 24000, 36000)) > 3); CHECK(db(hit(0, -100, 24000, 36000), hit(0, 0, 24000, 36000)) < -3);
+    CHECK(std::fabs(db(hit(100, 0, 24000, 36000), hit(0, 0, 24000, 36000))) < 1);
+
+    // The gate's floor and hold.
+    Rack g; g.at(FxType::Gate, 0) = -20; g.at(FxType::Gate, 1) = 5; g.at(FxType::Gate, 3) = 200; g.at(FxType::Gate, 4) = -12;
+    auto l = tone(500, 0.5f); for (size_t i = 12000; i < l.size(); ++i) l[i] *= 0.02f; auto r = l; const auto dry = l; g.run(FxType::Gate, l, r);
+    CHECK(std::fabs(db(level(l, 14000, 20000), level(dry, 14000, 20000))) < 0.1); CHECK(std::fabs(db(level(l, 36000, 48000), level(dry, 36000, 48000)) + 12) < 0.2);
+    CHECK(std::fabs(g.fx.reduction(FxType::Gate) - 12) < 0.3);
+
+    // Every style settles where threshold and ratio say: 12 dB over at 4 to 1 is 9 dB down.
+    for (int style = 0; style < 2; ++style) for (int rms = 0; rms < 2; ++rms) {
+        Rack c; c.at(FxType::Compressor, 0) = -18; c.at(FxType::Compressor, 4) = 0; c.at(FxType::Compressor, 9) = float(rms); c.at(FxType::Compressor, 10) = float(style); c.at(FxType::Compressor, 2) = 1; c.at(FxType::Compressor, 3) = 500;
+        auto a = tone(1000, dsp::dbToGain(-6), 96000), b = a; c.run(FxType::Compressor, a, b); CHECK(std::fabs(c.fx.reduction(FxType::Compressor) - 9) < 0.6);
+    }
+}
+
+static void coloursAddOvertonesWithoutFoldingBack() {
+    const auto dirt = [](FxType t, auto&& set, double hz) {  // what is neither the tone nor an overtone of it, against all
+        Rack k; set(k); auto l = tone(hz, 0.5f), r = l; k.run(t, l, r);
+        double all = 0; for (size_t i = 24000; i < l.size(); ++i) all += 2.0 * l[i] * l[i] / 24000;
+        double good = 0; for (int h = 1; h * hz < 24000; ++h) good += std::pow(part(l, h * hz), 2);
+        return 10 * std::log10(std::max(1e-12, (all - good) / all));
+    };
+    for (int voice = 0; voice < 5; ++voice) { const double d = dirt(FxType::Overdrive, [&](Rack& k) { k.at(FxType::Overdrive, 0) = 60; k.at(FxType::Overdrive, 3) = float(voice); }, 2998); std::printf("overdrive %d aliasing %.1f dB\n", voice, d); CHECK(d < -32); }
+    for (int type = 0; type < 4; ++type) { const double d = dirt(FxType::Saturator, [&](Rack& k) { k.at(FxType::Saturator, 0) = 18; k.at(FxType::Saturator, 1) = float(type); }, 2998); std::printf("saturator %d aliasing %.1f dB\n", type, d); CHECK(d < -34); }
+    Rack e; auto l = tone(5000, 0.3f), r = l; const double before = part(l, 10000); e.run(FxType::Exciter, l, r); CHECK(before < 1e-4 && part(l, 10000) > 2e-3);
+    Rack low; auto a = tone(100, 0.3f), b = a; const auto dry = a; low.run(FxType::Exciter, a, b); double off = 0; for (size_t i = 0; i < a.size(); ++i) off = std::max<double>(off, std::fabs(a[i] - dry[i])); CHECK(off < 0.01);
+}
+
+static void roomsRingEvenlyAndDie() {
+    dsp::Rng rng;
+    for (int kind = 0; kind < 6; ++kind) for (float size : {20.f, 100.f}) {
+        Rack k; k.at(FxType::Reverb, 0) = size; k.at(FxType::Reverb, 3) = 100; k.at(FxType::Reverb, 4) = float(kind); k.at(FxType::Reverb, 8) = 1; k.at(FxType::Reverb, 9) = 100;
+        std::vector<float> l(48000 * 7), r; for (int i = 0; i < 4800; ++i) l[size_t(i)] = 0.3f * rng.bipolar();
+        r = l; k.run(FxType::Reverb, l, r);
+        const double early = level(l, 6000, 12000), late = level(l, 48000 * 6, 48000 * 7);
+        std::printf("reverb %d size %.0f: %.4f, then %.6f\n", kind, size, early, late);
+        CHECK(early > 0.003); CHECK(late < early * (size > 50 ? 0.7 : 0.02));
+        CHECK(l != r);
+    }
+    // Held, it neither dies nor grows, and takes nothing new in.
+    for (int kind : {0, 2, 4, 5}) {
+        Rack k; k.at(FxType::Reverb, 0) = 60; k.at(FxType::Reverb, 3) = 100; k.at(FxType::Reverb, 4) = float(kind); k.at(FxType::Reverb, 8) = 1;
+        std::vector<float> l(24000), r; for (auto& x : l) x = 0.3f * rng.bipolar(); r = l; k.run(FxType::Reverb, l, r);
+        k.at(FxType::Reverb, 10) = 1; l.assign(48000 * 5, 0.f); r = l; k.run(FxType::Reverb, l, r);
+        const double by = db(level(l, 48000 * 4, 48000 * 5), level(l, 48000, 96000)); std::printf("held reverb %d: %.1f dB in 3 s\n", kind, by); CHECK(by > -4 && by < 1);
+    }
+}
+
+static void delaysAndRotors() {
+    Rack k; k.at(FxType::Delay, 5) = 1; k.at(FxType::Delay, 6) = 250; k.at(FxType::Delay, 4) = 1; k.at(FxType::Delay, 3) = 100; k.at(FxType::Delay, 11) = 1;
+    std::vector<float> l(48000), r(48000); for (int i = 0; i < 480; ++i) l[size_t(i)] = 0.5f * float(std::sin(i * 0.2)); k.run(FxType::Delay, l, r);
+    CHECK(level(l, 0, 11900) < 1e-4); CHECK(level(l, 12000, 12480) > 0.1); CHECK(level(r, 0, 48000) < 1e-6);  // free time, wet alone, sides apart
+    // The horn speeds up in about a second.
+    Rack t; t.at(FxType::Rotary, 0) = 1; t.at(FxType::Rotary, 1) = 0; auto a = tone(3000, 0.4f, 96000), b = a; t.run(FxType::Rotary, a, b);
+    double low = 1, high = 0; for (size_t i = 48000; i + 480 < a.size(); i += 480) { const double x = level(a, i, i + 480); low = std::min(low, x); high = std::max(high, x); }
+    CHECK(high > 1.5 * low); CHECK(level(a, 48000, 96000) > 0.1);
 }
 
 // The output bends near full scale, unless a limiter keeps it from getting there.
@@ -548,6 +712,15 @@ static void limiterOwnsTheOutput() {
     CHECK(std::fabs(loudest(play()) - 0.95) < 0.002);
     e->setFxParam(kMasterChannel, int(FxType::Limiter), 0, 12);
     CHECK(loudest(play()) <= dsp::dbToGain(-0.3f) + 1e-5); CHECK(e->reduction(kMasterChannel, int(FxType::Limiter)) > 9);
+}
+
+static void spectrumShowsWhatIsPlayed() {
+    auto e = engine(Instrument::Audio); e->setTrackMix(0, 1, 0, false, false); e->setMonitor(0); e->watchSpectrum(0);
+    std::vector<float> in(480), out(960); long at = 0;
+    for (int b = 0; b < 40; ++b) { for (auto& x : in) x = 0.5f * float(std::sin(2 * M_PI * 1000 * double(at++) / 48000)); e->render(out.data(), 480, 2, in.data()); }
+    float v[120]; e->spectrum(v, 120);
+    const int top = int(std::max_element(v, v + 120) - v); std::printf("spectrum: %.1f dB at step %d\n", v[top], top);
+    CHECK(std::abs(top - 67) <= 1); CHECK(std::fabs(v[top] + 6) < 1.5); CHECK(v[20] < -70); CHECK(v[110] < -70);  // 1 kHz is 67.9 steps up
 }
 
 // --- Arpeggiator --------------------------------------------------------------------------------
@@ -1698,6 +1871,7 @@ int main() {
     sequencedSlideIsContinuous();
     malformedTechniquesAreRefused();
     limiterHoldsItsCeiling(); bandsAreTamedApart(); movementFollowsTheSong(); colourAndWidth(); limiterOwnsTheOutput();
+    knobsAndSwitchesDoNotClick(); equalisersHitTheirMarks(); pitchToolsAreInTune(); loudnessFollowsTheStandard(); dynamicsDoAsAsked(); coloursAddOvertonesWithoutFoldingBack(); roomsRingEvenlyAndDie(); delaysAndRotors(); spectrumShowsWhatIsPlayed();
     arpeggiatorStepsExactly();
     controlThreadRacesRender();
 

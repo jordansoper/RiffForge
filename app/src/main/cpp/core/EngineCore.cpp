@@ -157,6 +157,7 @@ void EngineCore::setWheel(int t, int wheel, float v) noexcept {
 
 void EngineCore::setArp(int t, uint32_t packed) noexcept { if (validTrack(t)) mParams[t].arp.store(packed, kRelaxed); }
 float EngineCore::reduction(int c, int fx) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx ? mChannels[c].fx.reduction(static_cast<FxType>(fx)) : 0.f; }
+float EngineCore::reading(int c, int fx, int i) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx ? mChannels[c].fx.reading(static_cast<FxType>(fx), i) : 0.f; }
 
 void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
     if (!validTrack(t)) return;
@@ -746,7 +747,12 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
     // Once voices and effect tails have died away, an idle channel costs nothing. The next sound finds
     // its levels already there, not on their way from what they were.
-    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) { if (!ch.asleep) ch.fx.rest(); ch.asleep = true; return; }
+    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) {
+        if (!ch.asleep) ch.fx.rest();
+        if (mSpectrum.watched() == c) mSpectrum.push(nullptr, nullptr, frames);
+        ch.asleep = true;
+        return;
+    }
     if (ch.asleep) {
         ch.asleep = false;
         ch.gainL = goalL; ch.gainR = goalR;
@@ -756,6 +762,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
     ch.fx.process(p.chain.load(kRelaxed), ch.values, mFxTime,
                   validTrack(source) ? mKeys[source].data() : nullptr, ch.left.data(), ch.right.data(), frames);
+    if (mSpectrum.watched() == c) mSpectrum.push(ch.left.data(), ch.right.data(), frames);
 
     float peak = 0.f, raw = 0.f;
     for (int i = 0; i < frames; ++i) {
@@ -843,6 +850,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     const uint64_t chain = mParams[kMasterChannel].chain.load(kRelaxed);
     master.fx.process(chain, master.values, mFxTime,
                       validTrack(key) ? mKeys[key].data() : nullptr, master.left.data(), master.right.data(), frames);
+    if (mSpectrum.watched() == kMasterChannel) mSpectrum.push(master.left.data(), master.right.data(), frames);
 
     // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.
     bool limited = false;

@@ -92,6 +92,13 @@ jboolean noteOff(JNIEnv*, jobject, jint track, jint note) {
 void setWheel(JNIEnv*, jobject, jint track, jint wheel, jfloat value) { core().setWheel(track, wheel, value); }
 void setArp(JNIEnv*, jobject, jint track, jint packed) { core().setArp(track, static_cast<uint32_t>(packed)); }
 jfloat reduction(JNIEnv*, jobject, jint channel, jint fx) { return core().reduction(channel, fx); }
+jfloat reading(JNIEnv*, jobject, jint channel, jint fx, jint i) { return core().reading(channel, fx, i); }
+void watchSpectrum(JNIEnv*, jobject, jint channel) { core().watchSpectrum(channel); }
+void spectrum(JNIEnv* env, jobject, jfloatArray out) {
+    std::vector<jfloat> v(static_cast<size_t>(env->GetArrayLength(out)));
+    core().spectrum(v.data(), static_cast<int>(v.size()));
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+}
 void setSynth(JNIEnv* env, jobject, jlong h, jint track, jfloatArray values) {
     std::array<jfloat, riff::SynthParam::Count> v{};
     const auto n = std::min<jsize>(riff::SynthParam::Count, env->GetArrayLength(values));
@@ -364,6 +371,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
     METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(setDrum, "(JIIIIZ[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
+    METHOD(reading, "(III)F"), METHOD(watchSpectrum, "(I)V"), METHOD(spectrum, "([F)V"),
     METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),

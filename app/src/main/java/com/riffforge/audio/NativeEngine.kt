@@ -20,6 +20,12 @@ internal object NativeEngine {
     /** See Lane in cpp/core/Arrangement.h: 0 is pitch bend in semitones, 1 the mod wheel, 2 expression and 3 pressure, from 0 to 1. */
     external fun setArp(track: Int, packed: Int)
     external fun reduction(channel: Int, fx: Int): Float
+    /** What a tuner, a loudness meter or a pitch correction has found: see FxRack::reading in cpp/core/Fx.h. */
+    external fun reading(channel: Int, fx: Int, i: Int): Float
+    /** Chooses the channel to look at, or -1 for none. */
+    external fun watchSpectrum(channel: Int)
+    /** Fills [out] with levels in dB at equal steps, by ear, from 20 Hz to 20 kHz. */
+    external fun spectrum(out: FloatArray)
     external fun setWheel(track: Int, wheel: Int, value: Float)
     /** Input is captured from [recordFrom] until [recordTo], in beats, or until playback stops. Round a cycle it runs on. */
     external fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean

@@ -36,6 +36,12 @@ struct Rng {
     float unipolar() { return 0.5f + 0.5f * bipolar(); }
 };
 
+// A smooth curve through four samples in a row, `f` of the way from the second to the third.
+inline float cubic(float a, float b, float c, float d, float f) {
+    const float x = 0.5f * (c - a), y = a - 2.5f * b + 2.f * c - 0.5f * d, z = 0.5f * (d - a) + 1.5f * (b - c);
+    return ((z * f + y) * f + x) * f + b;
+}
+
 // RBJ cookbook biquad with separate stereo state.
 struct Biquad {
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -108,6 +114,42 @@ struct HalfBand {
     }
     void up(float in, float& o0, float& o1) { o0 = a(in); o1 = b(in); }
     float down(float i0, float i1) { return 0.5f * (a(i1) + b(i0)); }
+};
+
+// Runs `f` at four times the sample rate, so that what it adds does not fold back.
+struct Over4 {
+    HalfBand up1, up2, down1, down2;
+    template <class F> float run(float x, F&& f) {
+        float a, b, a0, a1, b0, b1;
+        up1.up(x, a, b);
+        up2.up(a, a0, a1);
+        // One after the other: `f` may remember, and arguments have no order of their own.
+        a0 = f(a0); a1 = f(a1);
+        const float d0 = down2.down(a0, a1);
+        up2.up(b, b0, b1);
+        b0 = f(b0); b1 = f(b1);
+        const float d1 = down2.down(b0, b1);
+        return down1.down(d0, d1);
+    }
+};
+
+// Two versions of a signal a quarter turn apart at every pitch from about 20 Hz up (Olli Niemitalo's all-passes).
+struct Quadrature {
+    float x[2][4][2]{}, y[2][4][2]{}, late = 0.f;
+    void tick(float in, float& re, float& im) {
+        static constexpr float c[2][4] = {{0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f}, {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f}};
+        float out[2];
+        for (int p = 0; p < 2; ++p) {
+            float v = in;
+            for (int i = 0; i < 4; ++i) {
+                const float o = c[p][i] * c[p][i] * (v + y[p][i][1]) - x[p][i][1];
+                x[p][i][1] = x[p][i][0]; x[p][i][0] = v; y[p][i][1] = y[p][i][0]; y[p][i][0] = o;
+                v = o;
+            }
+            out[p] = v;
+        }
+        re = late; late = out[0]; im = out[1];
+    }
 };
 
 }  // namespace riff::dsp

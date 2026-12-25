@@ -8,6 +8,7 @@
 #include "Arrangement.h"
 #include "Fx.h"
 #include "SampleRing.h"
+#include "Spectrum.h"
 #include "SpscQueue.h"
 #include "Transport.h"
 #include "Types.h"
@@ -92,6 +93,10 @@ public:
     float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
     // How far a compressor, limiter or the like turns a channel down, in dB.
     float reduction(int channel, int fx) const noexcept;
+    float reading(int channel, int fx, int i) const noexcept;  // see FxRack::reading
+    // A look at what comes out of a channel's effects. One channel at a time, -1 for none.
+    void watchSpectrum(int channel) noexcept { mSpectrum.watch(channel); }
+    void spectrum(float* out, int count) const { mSpectrum.read(static_cast<float>(mSampleRate), out, count); }
     static constexpr int kMeters = kChannels + 1;
     // What a channel gave in the last block, after its fader. Only for whoever calls render().
     const float* left(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].left.data(); }
@@ -216,6 +221,7 @@ private:
     std::array<std::array<uint8_t, 128>, kMaxTracks> mTakes{};  // times each note was played
     std::array<Player, kPlayers> mPlayers{};
     std::array<Channel, kChannels> mChannels;
+    Spectrum mSpectrum;
     std::array<float, kChannels> mGain{}, mPan{};  // after automation
     std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
     bool mAnySolo = false;

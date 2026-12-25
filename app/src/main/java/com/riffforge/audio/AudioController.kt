@@ -51,7 +51,7 @@ data class ParamRange(val min: Float, val max: Float, val default: Float)
 
 /** Typed facade over [NativeEngine]. Process-scoped, like the engine itself. */
 object AudioController {
-    private const val ParamsPerEffect = 8
+    private const val ParamsPerEffect = 16
     /** One per mixer channel, and a second for the master, which is stereo. */
     const val MeterCount = MasterSlot + 2
 
@@ -121,6 +121,10 @@ object AudioController {
 
     /** How far an effect that levels is turning a channel down, in dB. */
     fun reduction(slot: Int, type: EffectType) = NativeEngine.reduction(slot, type.ordinal)
+    /** What a plug-in that listens has found, up to four numbers. */
+    fun readings(slot: Int, type: EffectType, out: FloatArray) { for (i in out.indices) out[i] = NativeEngine.reading(slot, type.ordinal, i) }
+    fun watchSpectrum(slot: Int?) = NativeEngine.watchSpectrum(slot ?: -1)
+    fun spectrum(out: FloatArray) = NativeEngine.spectrum(out)
 
     private val live = EngineLink(0)
 

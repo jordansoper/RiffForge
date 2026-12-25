@@ -76,6 +76,8 @@ class EditingTest {
 
     @Test fun `presets and new plug-ins address real parameters`() {
         (ChainPresets.flatMap { it.effects } + EffectType.entries.map(::newEffect)).forEach { e -> assertTrue(e.values.keys.all { it in e.type.params.indices }) }
+        EffectPresets.forEach { (type, presets) -> presets.forEach { p -> assertTrue("$type ${p.name}", p.values.keys.all { it in type.params.indices && !type.params[it].special }) }; assertEquals(presets.size, presets.map { it.name }.toSet().size) }
+        EffectType.entries.forEach { t -> if (t.groups.isNotEmpty()) assertEquals("$t", t.params.indices.filter { !t.params[it].special }, t.groups.flatMap { it.params.toList() }.sorted()) }
         ChainPresets.forEach { c -> assertEquals(c.effects.size, c.effects.map { it.type }.toSet().size) }
     }
 

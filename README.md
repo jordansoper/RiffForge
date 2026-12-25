@@ -2,7 +2,7 @@
 
 A music studio that works the way Logic Pro does, for Android foldables, Windows, macOS and Linux. Kotlin/Compose UI, and a C++20 engine on Oboe on Android and miniaudio elsewhere.
 
-**Status: 0.8.3.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 18 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.8.3.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 30 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -32,8 +32,15 @@ Not built:
 ## Arpeggiator and plug-ins
 
 - **Arpeggiator:** add it with *+* on the plug-ins page, or turn on *Arp* beside the keys. It has seven rates, six orders, one to four octaves, note length and swing. *Latch* keeps a chord going when you let go. Regions keep the chords, and *Write notes into regions* turns what you hear into ordinary notes. MIDI export has it as heard.
+- **Settings:** every plug-in's page has a *Settings* menu to start from. *+* lists plug-ins by what they are for. Knobs glide and bypassing fades, so neither clicks. There can be one of each kind per channel.
+- **Dynamics:** noise gate (hold, floor, key filter), compressor (clean, opto and FET styles, knee, peak or RMS, sidechain, automatic make-up), multiband compressor, limiter, de-esser and transient shaper. They show how far they turn the level down.
+- **Amps and drive:** amp (five channels, four cabinets, sag, microphone position), Neural Amp, overdrive (five pedals), saturator (tape, tube, transformer, clipper) and bitcrusher.
+- **EQ and filters:** Channel EQ shows the sound of the channel behind its curve; drag the points to move the bands. Its cuts fall at 12, 24 or 48 dB an octave. Also a ten-band graphic EQ, an auto filter and an exciter.
+- **Modulation:** chorus, phaser, flanger, tremolo and auto-pan, and a rotary speaker. Phaser, flanger, tremolo and auto filter can run in time with the song.
+- **Delay and reverb:** ping-pong, stereo or mono delay, in time or in milliseconds, with tape wow, drive and ducking. Reverb is classic, room, hall, plate, spring or shimmer, and can be frozen.
+- **Pitch:** pitch shifter with two voices, octaver, pitch correction to a key and scale, ring modulator and frequency shifter. The shifter plays between about 8 and 40 ms late and the correction between about 8 and 26 ms, which is not made up for. Correction works on one note at a time and moves the tone of a voice along with its pitch.
+- **Metering and tools:** tuner, loudness meter (LUFS and true peak, as in ITU-R BS.1770), stereo image, and gain with balance, mono, channel swap and polarity.
 - **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms, which is not made up for on the others, so it is best on the main output or a bus.
-- **Also** a multiband compressor, de-esser, phaser, flanger, tremolo and auto-pan, auto filter, bitcrusher and stereo image. Tremolo and Auto Filter can run in time with the song. Plug-ins that turn the level down show by how much.
 
 ## Synthesizer and sampler
 
@@ -105,6 +112,8 @@ app/src/main/
 │   │   ├── Synth.*           The synthesizer's and sampler's voice, and the ranges of its settings
 │   │   ├── Instruments.*     Decodes the bundled recordings, picks layer and take
 │   │   ├── Fx.*              The plug-ins and their parameter ranges
+│   │   ├── Pitch.h           Hearing and moving pitch as it plays, and loudness
+│   │   ├── Spectrum.h        What the equaliser draws behind its curve
 │   │   ├── Neural.*          Loads .nam captures and .wav impulse responses
 │   │   ├── Sample.*          WAV reading and writing
 │   │   ├── Arrangement.*     Everything the sequencer plays, as one immutable object
@@ -255,7 +264,7 @@ The bundled captures are the NAM core project's MIT-licensed examples. Others fo
 ## Adding an effect
 
 1. Add the type and its ranges in `cpp/core/Fx.h` and `Fx.cpp`.
-2. Append the same type and parameter order to `EffectType` in `model/Effects.kt`. Never reorder: saved projects and the engine rely on it.
+2. Append the same type and parameter order to `EffectType` in `model/Effects.kt`. Never reorder: saved projects and the engine rely on it. A parameter added to an existing effect goes last, with a default that changes nothing.
 3. A chain holds at most eight plug-ins, because it packs into 64 bits.
 
 ## Licence
