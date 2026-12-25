@@ -28,7 +28,8 @@ extern const FxRange kFxRanges[kNumFx][kFxParams];
 using FxValues = std::array<float, kFxParams>;
 
 // Where a block begins, so that what moves in time with the song starts each bar the same way.
-struct FxTime { double bpm = 120.0, beat = 0.0; bool playing = false; };
+// `live`: someone is playing this right now, so nothing may wait for anything.
+struct FxTime { double bpm = 120.0, beat = 0.0; bool playing = false, live = false; };
 
 // One track's effects: at most one instance of each type, run in a user-defined order.
 class FxRack {
@@ -41,6 +42,8 @@ public:
     void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const float* key, float* l, float* r, int n);
 
     // How far a dynamics effect is turning the level down, in dB. Any thread.
+    // How many samples late the active effects of a chain are, or those of them ahead of `until`. Any thread.
+    int latency(uint64_t chain, FxType until = FxType::Count) const;
     float reduction(FxType t) const { return mReduction[static_cast<size_t>(t)].load(std::memory_order_relaxed); }
     // What an effect that listens has found. Tuner: Hz. PitchCorrect: the note heard and the one it goes to, or -1.
     // Loudness: momentary, short-term and integrated LUFS, and the highest true peak in dB. Any thread.
@@ -121,7 +124,7 @@ private:
     void saturator(const FxValues&, float*, float*, int);
     void transient(const FxValues&, float*, float*, int);
     void octaver(const FxValues&, float*, float*, int);
-    void pitchShift(const FxValues&, float*, float*, int);
+    void pitchShift(const FxValues&, bool live, float*, float*, int);
     void pitchCorrect(const FxValues&, float*, float*, int);
     void rotary(const FxValues&, float*, float*, int);
     void ringMod(const FxValues&, float*, float*, int);
@@ -189,8 +192,8 @@ private:
     struct { dsp::Over4 over[2]; dsp::Biquad before, after, tone, bump; float dc[2]{}; } mSat;
     struct { float fast = 0.f, slow = 0.f, held = 0.f, tail = 0.f, gain = 0.f; } mTrans;
     struct { dsp::Biquad in, out; float env = 0.f, dc = 0.f, one = 1.f, two = 1.f, flip[2]{1.f, 1.f}; bool armed = false; } mOct;
-    struct { Shifter tape; Shifter::Head head[2]; } mShift;
-    struct { PitchTracker ear; Shifter tape; Shifter::Head head; float by = 0.f, goal = 0.f; int note = -1, lost = 0; } mCorrect;
+    struct { Shifter tape; Shifter::Head head[2]; int late = 1; float dry = 0.f; } mShift;  // `dry`: how far the dry sound waits for the shifted
+    struct { PitchTracker ear; Shifter tape; Shifter::Head head; float by = 0.f, goal = 0.f, period = 0.f; int late = 1, note = -1, lost = 0; } mCorrect;
     struct { dsp::Crossover split; dsp::Biquad bright; Line horn, drum; float hornAt = 0.f, drumAt = 0.f, hornHz = 0.8f, drumHz = 0.67f; } mRotary;
     struct { dsp::Quadrature turn[2]; double phase = 0.0; } mRing;
     struct { dsp::Over4 over[2]; dsp::Biquad in, out; } mExcite;

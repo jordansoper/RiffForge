@@ -335,6 +335,7 @@ void cancelOffline(JNIEnv*, jobject, jlong h) { offline(h)->cancelled = true; }
 
 jboolean isPlaying(JNIEnv*, jobject) { return core().playing(); }
 jdouble position(JNIEnv*, jobject) { return core().position(); }
+jdouble lateness(JNIEnv*, jobject) { return core().latenessMs(); }
 void takePeaks(JNIEnv* env, jobject, jfloatArray out) {
     jfloat v[EngineCore::kMeters];
     for (int i = 0; i < EngineCore::kMeters; ++i) v[i] = core().takePeak(i);
@@ -352,6 +353,7 @@ jboolean readClock(JNIEnv* env, jobject, jdoubleArray out) {
     const jlong java = env->CallStaticLongMethod(system, env->GetStaticMethodID(system, "nanoTime", "()J"));
     at += java - std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 #endif
+    at += static_cast<int64_t>(core().latenessMs() * 1e6);  // what its plug-ins add
     const jdouble v[] = {double(c.playing), c.beat, c.from, double(c.jumps), double(c.laps), double(at)};
     env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
     return JNI_TRUE;
@@ -388,7 +390,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
     METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI[I[Ljava/lang/String;[F)Ljava/lang/String;"),
     METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
-    METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"), METHOD(readClock, "([D)Z"),
+    METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(lateness, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"), METHOD(readClock, "([D)Z"),
 };
 }  // namespace
 

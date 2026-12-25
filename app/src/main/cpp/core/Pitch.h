@@ -87,36 +87,50 @@ private:
     int mStep = 4, mLongest = 0, mSize = 0, mHop = 1, mAt = 0, mWait = 0, mCount = 0;
 };
 
-// Plays a signal back at another speed from a moving point just behind it. When that point runs out of room it
-// jumps to the place that looks most like where it was, and fades across.
+// Plays a signal back at another speed from a moving point as little behind it as can be. When that point would
+// overtake the signal it jumps back, and when it has fallen behind far enough it jumps ahead, each time to a place
+// that looks like where it was, and fades across.
 class Shifter {
 public:
-    struct Head { double delay = 0.0, next = 0.0; int fading = 0; };
+    struct Head { double delay = 0.0, next = 0.0; int fading = 0, wait = 0; };
 
-    void prepare(float sr, float shortestMs, float longestMs) {  // the jumps: at least a period of the lowest note
-        mFade = static_cast<int>(sr * 0.005f);
+    // The jumps, which should span at least a period of the lowest note, and how long one takes.
+    void prepare(float sr, float shortestMs, float longestMs, float fadeMs) {
+        mFade = static_cast<int>(sr * fadeMs * 0.001f);
+        mWindow = static_cast<int>(sr * 0.01f);
         mLeast = static_cast<int>(sr * shortestMs * 0.001f); mMost = static_cast<int>(sr * longestMs * 0.001f);
-        mLow = 1.5 * mFade + 8; mHigh = mLow + mMost + mLeast;
         mStride = std::max(1, static_cast<int>(sr / 12000.f));
+        mTry = static_cast<int>(sr * 0.003f);
         int size = 64;
-        while (size < static_cast<int>(mHigh) + mMost + 4 * mFade + 16) size *= 2;
+        while (size < 2 * mMost + mWindow + 4 * mFade + 64) size *= 2;
         mMask = size - 1;
         for (auto& b : mBuf) b.assign(static_cast<size_t>(size), 0.f);
+        mAlike.assign(static_cast<size_t>(mMost / mStride + 2), 0.f);
         mNow = 0;
     }
     void reset() { for (auto& b : mBuf) std::fill(b.begin(), b.end(), 0.f); mNow = 0; }
-    Head start() const { return {0.5 * (mLow + mHigh), 0.0, 0}; }
+    Head start(double delay = 4.0) const { return {delay, 0.0, 0, 0}; }
+    // The signal as it was, `delay` samples ago.
+    float past(int channel, int delay) const { return mBuf[channel][at(delay)]; }
     void push(float l, float r) { ++mNow; mBuf[0][at(0)] = l; mBuf[1][at(0)] = r; }
-    void read(Head& h, float ratio, float& l, float& r) const {
-        if (h.fading == 0 && (h.delay < mLow || h.delay > mHigh)) { h.next = h.delay + jump(h.delay < mLow, static_cast<int>(h.delay)); h.fading = mFade; }
+    // `period`: of the note, in samples, if it is known. Then each jump is just that long.
+    void read(Head& h, float ratio, float& l, float& r, float period = 0.f) {
+        const double near = nearest(ratio);
+        if (h.fading == 0) {
+            const bool known = period >= 16.f && period * 1.2f < static_cast<float>(mMost);
+            const int least = known ? static_cast<int>(period * 0.85f) : mLeast, most = known ? static_cast<int>(period * 1.15f) : mMost;
+            if (h.delay < near) jump(h, least, most, 1, -1.f);
+            else if (ratio < 1.f && h.delay >= near + most) jump(h, least, most, -1, -1.f);
+            else if (ratio < 1.f && h.delay >= near + least && --h.wait <= 0) { h.wait = mTry; jump(h, least, std::min(most, static_cast<int>(h.delay - near)), -1, 0.97f); }
+        }
         l = tap(0, h.delay); r = tap(1, h.delay);
         if (h.fading > 0) {
             const float in = 1.f - static_cast<float>(h.fading) / static_cast<float>(mFade);
             l += in * (tap(0, h.next) - l); r += in * (tap(1, h.next) - r);
             h.next += 1.0 - ratio;
-            if (--h.fading == 0) { h.delay = h.next; return; }
+            if (--h.fading == 0) { h.delay = std::max(2.0, h.next); return; }
         }
-        h.delay += 1.0 - ratio;
+        h.delay = std::clamp(h.delay + 1.0 - ratio, 2.0, static_cast<double>(2 * mMost));
     }
 
 private:
@@ -126,25 +140,34 @@ private:
         const auto& b = mBuf[c];
         return dsp::cubic(b[at(d - 1)], b[at(d)], b[at(d + 1)], b[at(d + 2)], f);
     }
-    int jump(bool back, int from) const {
+    // As close as a point may come that still has a fade to get through.
+    double nearest(float ratio) const { return 3.0 + std::max(0.f, ratio - 1.f) * static_cast<float>(mFade); }
+    // `way`: 1 back, -1 ahead. Of places that are about as good, the one that leaves the shorter delay. Stays if none is `enough` alike.
+    void jump(Head& h, int least, int most, int way, float enough) {
+        const int from = static_cast<int>(h.delay);
         const auto mono = [&](int d) { return mBuf[0][at(d)] + mBuf[1][at(d)]; };
-        const int half = mFade;
         const auto alike = [&](int by, int stride) {
-            float same = 0.f, size = 1e-9f;
-            for (int k = -half; k <= half; k += stride) { const float a = mono(from + k), b = mono(from + by + k); same += a * b; size += b * b; }
-            return same / std::sqrt(size);
+            float same = 0.f, a2 = 1e-9f, b2 = 1e-9f;
+            for (int k = 0; k <= mWindow; k += stride) { const float a = mono(from + k), b = mono(from + by + k); same += a * b; a2 += a * a; b2 += b * b; }
+            return same / std::sqrt(a2 * b2);
         };
-        const int way = back ? 1 : -1;
-        int best = mLeast; float most = -1e9f;
-        for (int j = mLeast; j <= mMost; j += mStride) if (const float s = alike(way * j, mStride); s > most) { most = s; best = j; }
-        const int middle = best; most = -1e9f;
-        for (int j = std::max(mLeast, middle - mStride); j <= std::min(mMost, middle + mStride); ++j) if (const float s = alike(way * j, 1); s > most) { most = s; best = j; }
-        return way * best;
+        float top = -2.f; int count = 0;
+        for (int j = least; j <= most; j += mStride) { const float s = alike(way * j, mStride); mAlike[static_cast<size_t>(count++)] = s; top = std::max(top, s); }
+        if (count == 0 || top < enough) return;
+        int middle = 0;
+        const float good = top - 0.02f;
+        if (way > 0) { while (mAlike[static_cast<size_t>(middle)] < good) ++middle; while (middle + 1 < count && mAlike[static_cast<size_t>(middle + 1)] > mAlike[static_cast<size_t>(middle)]) ++middle; }
+        else { middle = count - 1; while (mAlike[static_cast<size_t>(middle)] < good) --middle; while (middle > 0 && mAlike[static_cast<size_t>(middle - 1)] > mAlike[static_cast<size_t>(middle)]) --middle; }
+        // At the edge of what can be reached yet, it may still be getting better.
+        if (enough > 0.f && middle == count - 1) return;
+        middle = least + middle * mStride;
+        int best = middle; top = -2.f;
+        for (int j = std::max(least, middle - mStride); j <= std::min(most, middle + mStride); ++j) if (const float s = alike(way * j, 1); s > top) { top = s; best = j; }
+        h.next = h.delay + way * best; h.fading = mFade;
     }
-    std::vector<float> mBuf[2];
+    std::vector<float> mBuf[2], mAlike;
     int64_t mNow = 0;
-    int mMask = 0, mFade = 1, mLeast = 1, mMost = 1, mStride = 1;
-    double mLow = 0.0, mHigh = 0.0;
+    int mMask = 0, mFade = 1, mWindow = 1, mLeast = 1, mMost = 1, mStride = 1, mTry = 1;
 };
 
 // Loudness after ITU-R BS.1770-4 and EBU R 128.

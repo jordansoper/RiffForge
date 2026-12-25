@@ -1662,6 +1662,144 @@ static void stemsAddUpToTheMix() {
     for (const auto& s : stems) std::filesystem::remove(s.file);
     std::filesystem::remove(file("mix"));
 }
+// A click in a file at each beat, on a track of its own, and where its sound comes out.
+static std::shared_ptr<const Sample> tick(double seconds, double at) {
+    auto s = std::make_shared<Sample>(*sine(100, seconds, 0.f));
+    std::fill(s->left.begin(), s->left.end(), 0.f);
+    // A soft bump: any plug-in passes it on in one piece.
+    for (int i = -48; i <= 48; ++i) s->left[size_t(at * 48000) + 48 + size_t(i)] = 0.25f * (0.5f + 0.5f * std::cos(3.14159265f * float(i) / 48));
+    return s;
+}
+static std::vector<float> oneSide(const std::vector<float>& x) { std::vector<float> y; for (size_t i = 0; i < x.size(); i += 2) y.push_back(x[i]); return y; }
+static double centre(const std::vector<float>& x) {  // of the energy
+    double a = 0, b = 1e-30;
+    for (size_t i = 0; i < x.size(); ++i) { a += double(i) * x[i] * x[i]; b += double(x[i]) * x[i]; }
+    return a / b;
+}
+static void tracksWaitForSlowPlugIns() {
+    const uint64_t limiter = chain({FxType::Limiter}), shift = chain({FxType::PitchShift}), correct = chain({FxType::PitchCorrect});
+    // Which track is heard, its effects, those of the others; into a bus, a send only, or straight out.
+    const auto where = [&](uint64_t own, uint64_t other, uint64_t busFx, uint64_t masterFx, int way, int& late) {
+        auto e = engine(Instrument::Audio);
+        e->setInstrument(1, int(Instrument::Audio));
+        e->setTrackMix(0, 1, 0, false, false); e->setTrackMix(kFirstBus, 1, 0, false, false); e->setMasterGain(1);
+        e->setMetronome(false);
+        std::array<float, kBuses> send{};
+        if (way == 2) send[0] = 1;
+        if (way) e->setRouting(0, way == 1 ? 0 : -1, send);
+        e->setFxChain(0, own); e->setFxChain(1, other); e->setFxChain(kFirstBus, busFx); e->setFxChain(kMasterChannel, masterFx);
+        if (own == shift) { e->setFxParam(0, int(FxType::PitchShift), 0, 0.f); e->setFxParam(0, int(FxType::PitchShift), 2, 0.f); }  // only its dry sound
+        Arrangement a; a.clips = {{0, 4, 1, 0, 0, 1.f, tick(2, 0.5)}};
+        e->setArrangement(std::move(a));
+        run(*e, 9600); e->post({Event::Type::Play});
+        late = e->lateness();
+        const auto x = oneSide(run(*e, 48000));
+        CHECK(loudest(x) > 0.1);
+        return centre(x) - late;
+    };
+    int late = 0;
+    const double at = where(0, 0, 0, 0, 0, late);
+    CHECK(late == 0 && std::fabs(at - 24048) < 1);
+    for (const auto& c : std::vector<std::array<uint64_t, 4>>{{0, limiter, 0, 0}, {limiter, 0, 0, 0}, {0, shift, 0, 0}, {shift, limiter, 0, 0}, {0, correct, limiter, 0}, {limiter, shift, limiter, limiter}, {0, 0, 0, limiter}})
+        for (int way = 0; way < 3; ++way) {
+            const double x = where(c[0], c[1], c[2], c[3], way, late);
+            if (std::fabs(x - at) > 1.5) std::printf("  way %d: %.1f frames off, of %d\n", way, x - at, late);
+            CHECK(late > 0 && std::fabs(x - at) < 1.5);
+        }
+}
+static void nothingWaitsForThePlayer() {
+    const auto first = [](const std::vector<float>& x) { size_t i = 0; while (i < x.size() && std::fabs(x[i]) < 1e-3f) ++i; return i; };
+    const auto time = [&](bool playing, uint64_t other, bool input) {
+        auto e = engine(input ? Instrument::Audio : Instrument::Drums);
+        e->setMetronome(false); e->setFxChain(1, other);
+        if (playing) e->post({Event::Type::Play});
+        run(*e, 9600);
+        if (!input) { Event on{Event::Type::NoteOn}; on.track = 0; on.note = 38; on.velocity = 1.f; e->post(on); return first(run(*e, 4800)); }
+        e->setMonitor(0);
+        std::vector<float> in(4800, 0.2f), out(4800 * 2), x;
+        e->render(out.data(), 4800, 2, in.data());
+        for (size_t i = 0; i < 4800; ++i) x.push_back(out[i * 2]);
+        return first(x);
+    };
+    for (bool input : {false, true}) {
+        const size_t alone = time(false, 0, input);
+        CHECK(time(true, 0, input) == alone);
+        CHECK(time(true, chain({FxType::PitchShift, FxType::Limiter}), input) == alone);
+    }
+}
+static void clickAndExportKeepTimeWithSlowPlugIns() {
+    const auto click = [](uint64_t fx, int& late) {
+        auto e = engine(); e->setMetronome(true); e->setFxChain(1, fx);
+        run(*e, 9600); e->post({Event::Type::Play}); late = e->lateness();
+        return centre(oneSide(run(*e, 12000)));
+    };
+    int late = 0; const double at = click(0, late);
+    const double held = click(chain({FxType::PitchShift}), late);
+    CHECK(late > 100 && std::fabs(held - late - at) < 1);
+
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto file = [&](const char* n) { return dir / (std::to_string(getpid()) + "riff-late-" + n + ".wav"); };
+    auto o = std::make_unique<Offline>(); auto& e = o->core;
+    for (int t = 0; t < 2; ++t) { e.setInstrument(t, int(Instrument::Audio)); e.setTrackMix(t, 1, 0, false, false); }
+    e.setMasterGain(1.f);
+    e.setFxChain(1, chain({FxType::PitchShift})); e.setFxChain(kFirstBus, chain({FxType::Limiter})); e.setFxChain(kMasterChannel, chain({FxType::Limiter}));
+    Arrangement a; a.clips = {{0, 4, 1, 0, 0, 1.f, tick(2, 0.5)}};
+    e.setArrangement(std::move(a));
+    std::vector<Offline::Stem> stems = {{0, file("stem")}};
+    o->render(file("mix"), 0, 2, false, WavWriter::Float32, &stems);
+    const auto mix = Sample::load(file("mix")), stem = Sample::load(file("stem"));
+    CHECK(mix->frames() == 96000 && stem->frames() == 96000);
+    CHECK(std::fabs(centre({mix->left.begin(), mix->left.end()}) - 24048) < 1.5);
+    CHECK(std::fabs(centre({stem->left.begin(), stem->left.end()}) - 24048) < 1.5);
+    std::filesystem::remove(file("mix")); std::filesystem::remove(file("stem"));
+}
+// The same song, only later: what ducks a bus, what moves by itself and echoes in time all move along.
+static void allElseMovesAlongWithSlowPlugIns() {
+    const auto play = [](uint64_t slow, int& late) {
+        auto e = engine(Instrument::Audio);
+        e->setInstrument(2, int(Instrument::Audio));
+        for (int c : {0, 2, int(kFirstBus)}) e->setTrackMix(c, 1, 0, c == 0, false);
+        e->setMasterGain(1);
+        e->setRouting(2, 0, {});
+        e->setFxChain(1, slow);
+        e->setFxChain(kFirstBus, chain({FxType::Compressor}));
+        const int comp = int(FxType::Compressor);
+        e->setFxParam(kFirstBus, comp, 0, -40.f); e->setFxParam(kFirstBus, comp, 6, 1.f);
+        Arrangement a;
+        a.clips = {{1, 1, 1, 0, 0, 1.f, sine(300, 1, 0.5f)}, {0, 4, 2, 2, 0, 1.f, sine(700, 2, 0.2f)}};
+        Lane fade; fade.channel = uint8_t(kFirstBus); fade.fx = Lane::Mix; fade.param = Lane::Volume; fade.points = {{0, 0.5f}, {3, 1.f}};
+        a.lanes = {fade};
+        e->setArrangement(std::move(a));
+        run(*e, 9600); e->post({Event::Type::Play}); late = e->lateness();
+        return oneSide(run(*e, 60000));
+    };
+    int none = 0, late = 0;
+    const auto plain = play(0, none), held = play(chain({FxType::PitchShift}), late);
+    CHECK(none == 0 && late == 336);
+    CHECK(level(plain, 0.1, 0.4) > 0);
+    float worst = 0, most = 0;
+    for (size_t i = 2400; i < 59000; ++i) { worst = std::max(worst, std::fabs(held[i + size_t(late)] - plain[i])); most = std::max(most, std::fabs(plain[i])); }
+    std::printf("moved along to within %.4f of %.2f\n", double(worst), double(most));
+    CHECK(most > 0.05f && worst < 0.02f * most);
+}
+// How late the pitch tools really are, by the envelope of a voice that swells and fades.
+static void pitchToolsAreSoon() {
+    const auto late = [](FxType type, double hz, float semis) {
+        auto fx = std::make_unique<FxRack>(); fx->prepare(48000);
+        std::array<FxValues, kNumFx> v; for (int f = 0; f < kNumFx; ++f) for (int p = 0; p < kFxParams; ++p) v[f][p] = kFxRanges[f][p].def;
+        if (type == FxType::PitchShift) { v[int(type)][0] = semis; v[int(type)][2] = 100.f; }
+        const int n = 48000 * 4; std::vector<float> l(n), r, in;
+        for (int i = 0; i < n; ++i) { double x = 0; for (int h = 1; h < 6; ++h) x += std::sin(6.283185307 * hz * h * i / 48000.) / h; l[size_t(i)] = float(0.2 * x * (1 + 0.8 * std::sin(6.283185307 * 3 * i / 48000.))); }
+        in = r = l;
+        for (int i = 0; i < n; i += 96) fx->process(chain({type}), v, {24000, i / 24000., true}, nullptr, &l[size_t(i)], &r[size_t(i)], 96);
+        const auto phase = [&](const std::vector<float>& x) { double c = 0, s = 0; for (int i = 48000; i < n; ++i) { const double a = 6.283185307 * 3 * i / 48000., e = double(x[size_t(i)]) * x[size_t(i)]; c += e * std::cos(a); s += e * std::sin(a); } return std::atan2(-c, s); };
+        return (phase(l) - phase(in)) / (6.283185307 * 3) * 1000;
+    };
+    for (double hz : {82.4, 110., 220.}) for (float s : {-12.f, -5.f, 7.f, 12.f}) {
+        const double ms = late(FxType::PitchShift, hz, s); std::printf("shift %3.0f at %.0f Hz: %.1f ms late\n", double(s), hz, ms); CHECK(ms > 0 && ms < 16);
+    }
+    for (double hz : {100., 150., 225., 450.}) { const double ms = late(FxType::PitchCorrect, hz, 0); std::printf("correction at %.0f Hz: %.1f ms late\n", hz, ms); CHECK(ms > 0 && ms < 10); }
+}
 static void songsDecodeAndRefuseNonsense() {
     const auto s = sine(100, 0.1);
     const auto find = [&](int f) { return f == 0 ? s : nullptr; };
@@ -1839,7 +1977,7 @@ int main() {
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

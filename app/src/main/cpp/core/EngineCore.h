@@ -1,12 +1,14 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <memory>
 #include <vector>
 
 #include "Arp.h"
 #include "Arrangement.h"
 #include "Fx.h"
+#include "Late.h"
 #include "SampleRing.h"
 #include "Spectrum.h"
 #include "SpscQueue.h"
@@ -97,8 +99,12 @@ public:
     // A look at what comes out of a channel's effects. One channel at a time, -1 for none.
     void watchSpectrum(int channel) noexcept { mSpectrum.watch(channel); }
     void spectrum(float* out, int count) const { mSpectrum.read(static_cast<float>(mSampleRate), out, count); }
+    // How long after the song's position its sound comes out, in frames: as long as the slowest plug-ins take, which
+    // everything else waits for. The channels alone, as left() and right() give them, are `false`. Any thread.
+    int lateness(bool master = true) const noexcept;
+    double latenessMs() const noexcept { return 1000.0 * lateness() / mSampleRate; }
     static constexpr int kMeters = kChannels + 1;
-    // What a channel gave in the last block, after its fader. Only for whoever calls render().
+    // What a channel gave in the last block, after its fader and in step with the others. Only for whoever calls render().
     const float* left(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].left.data(); }
     const float* right(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].right.data(); }
 
@@ -112,7 +118,12 @@ private:
         float gainL = 0.f, gainR = 0.f;  // smoothed
         std::array<float, kBuses> send{};
         int idleFrames = 1 << 30;
-        bool asleep = true;
+        bool asleep = true, live = true;
+        // Tracks wait for each other at the buses, then all wait for the buses.
+        Late late;
+        Late::Tap near, far;
+        int arrival = 0, toBus = 0, toMaster = 0;  // how late what comes in is; how long to hold what goes out
+        int touched = 0;  // frames for which it still counts as being played by hand
         alignas(16) std::array<float, kMaxBlock> left{}, right{};
     };
     // A sample being played, by a clip or in place of a drum.
@@ -190,6 +201,8 @@ private:
     int runDueEvents(int maxFrames) noexcept;
     void renderBlock(float* out, int frames, int channels, const float* input) noexcept;
     void loadControls(double position) noexcept;
+    void align(int frames, bool input) noexcept;
+    const float* keyFor(int channel, int frames) noexcept;
     void processChannel(int c, int frames, float* mixL, float* mixR) noexcept;
     void renderClick(int from, int to) noexcept;
 
@@ -224,6 +237,10 @@ private:
     Spectrum mSpectrum;
     std::array<float, kChannels> mGain{}, mPan{};  // after automation
     std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
+    std::array<Late, kMaxTracks> mKeysLate;
+    alignas(16) std::array<float, kMaxBlock> mKey{}, mNear[2]{}, mFar[2]{}, mSpare{};
+    Late mClickLate;
+    Late::Tap mClickTap;
     bool mAnySolo = false;
     struct Wheels {
         std::array<float, kWheels> now{0.f, 0.f, 1.f, 0.f};
@@ -240,6 +257,7 @@ private:
         void press(int note) noexcept { if (count < kVoicesPerTrack) notes[static_cast<size_t>(count++)] = static_cast<uint8_t>(note); }
     };
     std::array<Pressed, kMaxTracks> mPressed{};
+    std::array<std::bitset<128>, kMaxTracks> mByHand{};  // keys the player holds, not the song
     std::array<int, kMaxTracks> mLastKey{};  // for glide; -1 before any
     Transport mTransport;
     Arrangement* mSong;

@@ -38,9 +38,10 @@ Not built:
 - **EQ and filters:** Channel EQ shows the sound of the channel behind its curve; drag the points to move the bands. Its cuts fall at 12, 24 or 48 dB an octave. Also a ten-band graphic EQ, an auto filter and an exciter.
 - **Modulation:** chorus, phaser, flanger, tremolo and auto-pan, and a rotary speaker. Phaser, flanger, tremolo and auto filter can run in time with the song.
 - **Delay and reverb:** ping-pong, stereo or mono delay, in time or in milliseconds, with tape wow, drive and ducking. Reverb is classic, room, hall, plate, spring or shimmer, and can be frozen.
-- **Pitch:** pitch shifter with two voices, octaver, pitch correction to a key and scale, ring modulator and frequency shifter. The shifter plays between about 8 and 40 ms late and the correction between about 8 and 26 ms, which is not made up for. Correction works on one note at a time and moves the tone of a voice along with its pitch.
+- **Pitch:** pitch shifter with two voices, octaver, pitch correction to a key and scale, ring modulator and frequency shifter. A single note comes out of the shifter 3 to 8 ms late and out of the correction 1 to 6 ms, lower notes later than higher ones; chords through the shifter take up to about 20 ms. Correction works on one note at a time and moves the tone of a voice along with its pitch.
 - **Metering and tools:** tuner, loudness meter (LUFS and true peak, as in ITU-R BS.1770), stereo image, and gain with balance, mono, channel swap and polarity.
-- **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms, which is not made up for on the others, so it is best on the main output or a bus.
+- **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms.
+- **Delay compensation:** during playback, every other track, the buses, sends, sidechains, automation and the click wait for the slowest plug-ins, and exports and recordings allow for it. Pitch tools vary with the note, so they are counted at a typical 7 ms (shifter) and 3 ms (correction) and can be a few milliseconds off. A track being played by hand or heard through the input never waits, so for as long as it is played (and two seconds after its last key) its clips are not held back either.
 
 ## Synthesizer and sampler
 
@@ -238,7 +239,7 @@ Export runs the same `EngineLink` against a second engine, so a mix is saved by 
 
 ## Recording
 
-Takes are recorded dry, so plug-ins can change afterwards. A clip starts late by the output latency plus the input latency that Android reports, which lines it up with what the player heard. If a device reports these wrongly, takes will sit early or late.
+Takes are recorded dry, so plug-ins can change afterwards. A clip starts late by the output latency plus the input latency that Android reports, plus what plug-ins hold the song back, which lines it up with what the player heard. If a device reports these wrongly, takes will sit early or late.
 
 ## Playing techniques
 

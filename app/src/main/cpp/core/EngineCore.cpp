@@ -65,7 +65,12 @@ void EngineCore::prepare(double sampleRate) {
         for (auto* u : t.neural) if (u) u->prepare(sampleRate);
         t.fx.prepare(mSampleRate);
         t.idleFrames = 1 << 30;
+        t.late.prepare(mSampleRate);
+        t.near = t.far = {};
     }
+    for (auto& k : mKeysLate) k.prepare(mSampleRate);
+    mClickLate.prepare(mSampleRate);
+    mClickTap = {};
     // No stream is running, so this thread may act as the consumer. Transport events
     // are honoured; notes queued for the old stream are dropped.
     Event e;
@@ -258,6 +263,7 @@ void EngineCore::chokeAll() noexcept {
             if (v.active()) v.choke();
     for (auto& p : mPlayers) p.fade(mSampleRate * 0.004f);
     for (auto& k : mPressed) k.count = 0;
+    for (auto& k : mByHand) k.reset();
     mLastKey.fill(-1);
     mNumHeld = 0;
     for (auto& a : mArps) a.ringing = 0;
@@ -485,10 +491,14 @@ void EngineCore::handle(const Event& e) noexcept {
     switch (e.type) {
         case Event::Type::NoteOn:
             if (!validTrack(e.track)) break;
+            mByHand[e.track].set(e.note & 127);
+            mChannels[e.track].touched = static_cast<int>(mSampleRate * 2.f);
             if (ArpSetting::decode(mParams[e.track].arp.load(kRelaxed)).on) { mArps[e.track].set = ArpSetting::decode(mArps[e.track].packed = mParams[e.track].arp.load(kRelaxed)); arpOn(e.track, e); }
             else noteOn(e.track, e.note, e.velocity, e.articulation, e.technique);
             break;
-        case Event::Type::NoteOff: if (validTrack(e.track) && !arpOff(e.track, e.note)) noteOff(e.track, e.note); break;
+        case Event::Type::NoteOff:
+            if (validTrack(e.track)) mByHand[e.track].reset(e.note & 127);
+            if (validTrack(e.track) && !arpOff(e.track, e.note)) noteOff(e.track, e.note); break;
         case Event::Type::Play:
             chokeAll();
             releaseWheels();
@@ -709,6 +719,48 @@ void EngineCore::renderClick(int from, int to) noexcept {
     }
 }
 
+int EngineCore::lateness(bool withMaster) const noexcept {
+    int tracks = 0, buses = 0;
+    for (int c = 0; c < kMasterChannel; ++c) (c < kMaxTracks ? tracks : buses) = std::max(c < kMaxTracks ? tracks : buses, mChannels[c].fx.latency(mParams[c].chain.load(kRelaxed)));
+    return tracks + buses + (withMaster ? mChannels[kMasterChannel].fx.latency(mParams[kMasterChannel].chain.load(kRelaxed)) : 0);
+}
+
+// Decides how long each channel is held back, so that all of them are heard in time with each other. Whoever plays along
+// must hear themselves at once, so what is played by hand is not held back, and nothing is while the song stands still.
+void EngineCore::align(int frames, bool input) noexcept {
+    const bool playing = mTransport.playing();
+    std::array<int, kChannels> own{};
+    int tracks = 0, buses = 0;
+    for (int c = 0; c < kChannels; ++c) {
+        own[c] = mChannels[c].fx.latency(mParams[c].chain.load(kRelaxed));
+        if (c < kMaxTracks) tracks = std::max(tracks, own[c]); else if (c < kMasterChannel) buses = std::max(buses, own[c]);
+    }
+    const int monitor = input ? mMonitor.load(kRelaxed) : -1;
+    for (int c = 0; c < kChannels; ++c) {
+        auto& ch = mChannels[c];
+        const bool track = c < kMaxTracks;
+        if (track && mByHand[c].any()) ch.touched = static_cast<int>(mSampleRate * 2.f);
+        const bool live = !playing || c == monitor || ch.touched > 0;
+        ch.touched = std::max(0, ch.touched - frames);
+        ch.live = live;
+        ch.arrival = !playing || track ? 0 : c < kMasterChannel ? tracks : tracks + buses;
+        ch.toBus = live ? 0 : tracks - own[c];
+        ch.toMaster = live ? 0 : (track ? tracks + buses : buses) - own[c];
+    }
+}
+
+// What the compressor of a channel listens to, as late as what it works on. Null for itself.
+const float* EngineCore::keyFor(int c, int frames) noexcept {
+    const auto& ch = mChannels[c];
+    const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
+    if (!validTrack(source)) return nullptr;
+    const int late = ch.arrival + ch.fx.latency(mParams[c].chain.load(kRelaxed), FxType::Compressor);
+    if (late == 0) return mKeys[source].data();
+    Late::Tap tap{late};
+    mKeysLate[source].read(tap, late, mKey.data(), mSpare.data(), frames);
+    return mKey.data();
+}
+
 // Works out every control for this block: what the user set, then automation over it.
 void EngineCore::loadControls(double position) noexcept {
     mAnySolo = false;
@@ -727,7 +779,10 @@ void EngineCore::loadControls(double position) noexcept {
     }
     for (const auto& lane : mSong->lanes) {
         if (lane.fx == Lane::Performance) continue;
-        const float v = lane.value(position);
+        // Later, where the sound is.
+        const auto& ch = mChannels[lane.channel];
+        const int late = lane.fx == Lane::Synth ? 0 : ch.arrival + (lane.fx != Lane::Mix ? 0 : ch.fx.latency(mParams[lane.channel].chain.load(kRelaxed)));
+        const float v = lane.value(position - late * mTransport.increment());
         if (lane.fx == Lane::Synth) { mPatches[lane.channel].v[lane.param] = std::clamp(v, kSynthRanges[lane.param].min, kSynthRanges[lane.param].max); continue; }
         if (lane.fx != Lane::Mix) {
             const auto& range = kFxRanges[lane.fx][lane.param];
@@ -759,9 +814,10 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
         if (track) for (int b = 0; b < kBuses; ++b) ch.send[b] = p.sends[b].load(kRelaxed);
     }
 
-    const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
-    ch.fx.process(p.chain.load(kRelaxed), ch.values, mFxTime,
-                  validTrack(source) ? mKeys[source].data() : nullptr, ch.left.data(), ch.right.data(), frames);
+    FxTime time = mFxTime;
+    time.beat -= ch.arrival * mTransport.increment();
+    time.live = ch.live;
+    ch.fx.process(p.chain.load(kRelaxed), ch.values, time, keyFor(c, frames), ch.left.data(), ch.right.data(), frames);
     if (mSpectrum.watched() == c) mSpectrum.push(ch.left.data(), ch.right.data(), frames);
 
     float peak = 0.f, raw = 0.f;
@@ -776,15 +832,27 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     const bool sounding = raw > 1e-5f || (track && std::any_of(mVoices[c].begin(), mVoices[c].end(), [](const Voice& v) { return v.active(); }));
     ch.idleFrames = sounding ? 0 : ch.idleFrames + frames;
 
+    ch.late.push(ch.left.data(), ch.right.data(), frames);
+    // As it was before the delay, unless there is one.
+    const auto held = [&](Late::Tap& tap, int by, auto& to) -> bool {
+        if (by == 0 && tap.now == 0 && tap.in == 0.f) return false;
+        ch.late.read(tap, by, to[0].data(), to[1].data(), frames);
+        return true;
+    };
+    const bool near = track && held(ch.near, ch.toBus, mNear), far = held(ch.far, ch.toMaster, mFar);
+    const float* busL = near ? mNear[0].data() : ch.left.data();
+    const float* busR = near ? mNear[1].data() : ch.right.data();
+    const float* outL = far ? mFar[0].data() : ch.left.data();
+    const float* outR = far ? mFar[1].data() : ch.right.data();
+
     const int bus = track ? p.bus.load(kRelaxed) : -1;
     if (bus >= 0) {
         mixL = mChannels[kFirstBus + bus].left.data();
         mixR = mChannels[kFirstBus + bus].right.data();
         if (sounding) mChannels[kFirstBus + bus].idleFrames = 0;
     }
-    for (int i = 0; i < frames; ++i) { mixL[i] += ch.left[i]; mixR[i] += ch.right[i]; }
-    if (!track) return;
-    for (int b = 0; b < kBuses; ++b) {
+    for (int i = 0; i < frames; ++i) { mixL[i] += (bus >= 0 ? busL : outL)[i]; mixR[i] += (bus >= 0 ? busR : outR)[i]; }
+    for (int b = 0; track && b < kBuses; ++b) {
         const float from = ch.send[b], to = p.sends[b].load(kRelaxed);
         ch.send[b] = to;
         if (from == 0.f && to == 0.f) continue;
@@ -792,9 +860,10 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
         if (sounding) dest.idleFrames = 0;
         for (int i = 0; i < frames; ++i) {  // ramp across the block, so moving a send cannot click
             const float g = from + (to - from) * static_cast<float>(i + 1) / static_cast<float>(frames);
-            dest.left[i] += g * ch.left[i]; dest.right[i] += g * ch.right[i];
+            dest.left[i] += g * busL[i]; dest.right[i] += g * busR[i];
         }
     }
+    if (far) { std::copy_n(outL, frames, ch.left.data()); std::copy_n(outR, frames, ch.right.data()); }
 }
 
 void EngineCore::renderBlock(float* out, int frames, int channels, const float* input) noexcept {
@@ -836,20 +905,28 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         if (std::fabs(goal - w.level) < 1e-5f) w.level = goal;
     }
 
+    align(frames, input != nullptr);
     loadControls(mTransport.position());
     uint32_t keyed = 0;
     for (const auto& c : mChannels) keyed |= 1u << static_cast<int>(c.values[static_cast<size_t>(FxType::Compressor)][6]);
     for (int t = 0; t < kMaxTracks; ++t)
-        if (keyed & (2u << t)) for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
+        if (keyed & (2u << t)) {
+            for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
+            mKeysLate[t].push(mKeys[t].data(), mKeys[t].data(), frames);
+        }
 
     auto& master = mChannels[kMasterChannel];
     const double inc = mTransport.increment();
     mFxTime = {inc * 60.0 * mSampleRate, mTransport.position() - inc * frames, mTransport.playing()};
     for (int c = 0; c < kMasterChannel; ++c) processChannel(c, frames, master.left.data(), master.right.data());
-    const int key = static_cast<int>(master.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
     const uint64_t chain = mParams[kMasterChannel].chain.load(kRelaxed);
-    master.fx.process(chain, master.values, mFxTime,
-                      validTrack(key) ? mKeys[key].data() : nullptr, master.left.data(), master.right.data(), frames);
+    FxTime late = mFxTime;
+    late.beat -= master.arrival * inc;
+    late.live = master.live;
+    // The click waits for the music.
+    mClickLate.push(mClick.data(), mClick.data(), frames);
+    if (const int by = mTransport.playing() ? lateness() : 0; by > 0 || mClickTap.now > 0 || mClickTap.in > 0.f) mClickLate.read(mClickTap, by, mClick.data(), mSpare.data(), frames);
+    master.fx.process(chain, master.values, late, keyFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
     if (mSpectrum.watched() == kMasterChannel) mSpectrum.push(master.left.data(), master.right.data(), frames);
 
     // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.

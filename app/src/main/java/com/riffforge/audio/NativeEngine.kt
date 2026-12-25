@@ -91,6 +91,8 @@ internal object NativeEngine {
 
     external fun isPlaying(): Boolean
     external fun position(): Double
+    /** Milliseconds by which plug-ins hold back all that the song plays, on top of the device's latency. */
+    external fun lateness(): Double
     /** Playing, beat, first beat to play, jumps, laps, and when that beat is heard by System.nanoTime. False while no stream runs. */
     external fun readClock(out: DoubleArray): Boolean
     external fun takePeaks(out: FloatArray)

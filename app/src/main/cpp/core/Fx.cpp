@@ -115,13 +115,15 @@ void FxRack::prepare(float sr) {
         mRoom.len[k] = static_cast<int>(kPassMs[k] * 0.001f * sr);
         for (int c = 0; c < 2; ++c) mRoom.pass[c][k].prepare(mRoom.len[k] + 32 * (c + 1));
     }
-    mRoom.up.prepare(sr, 8.f, 30.f);
+    mRoom.up.prepare(sr, 8.f, 30.f, 5.f);
     for (auto& l : mSpring.line) l.prepare(static_cast<int>(sr * 0.06f));
     mTuner.ear.prepare(sr, 28.f);
     mLoud.meter.prepare(sr);
-    mShift.tape.prepare(sr, 5.f, 26.f);
+    mShift.tape.prepare(sr, 4.f, 26.f, 4.f);
+    mShift.late = static_cast<int>(sr * 0.007f);  // on average: it wanders about this
     mCorrect.ear.prepare(sr, 65.f);
-    mCorrect.tape.prepare(sr, 2.5f, 16.f);
+    mCorrect.tape.prepare(sr, 2.5f, 19.f, 3.f);
+    mCorrect.late = static_cast<int>(sr * 0.003f);
     mRotary.horn.prepare(static_cast<int>(sr * 0.004f)); mRotary.drum.prepare(static_cast<int>(sr * 0.004f));
     mImage.line.prepare(static_cast<int>(sr * 0.015f));
     mLim.size = std::max(2, static_cast<int>(sr * 0.0015f));
@@ -183,8 +185,8 @@ void FxRack::onEnabled(FxType t) {
         case FxType::Saturator: mSat = {}; break;
         case FxType::Transient: mTrans = {}; break;
         case FxType::Octaver: mOct = {}; break;
-        case FxType::PitchShift: mShift.tape.reset(); mShift.head[0] = mShift.head[1] = mShift.tape.start(); break;
-        case FxType::PitchCorrect: mCorrect.ear.reset(); mCorrect.tape.reset(); mCorrect.head = mCorrect.tape.start(); mCorrect.by = mCorrect.goal = 0.f; mCorrect.note = -1; mCorrect.lost = 0; break;
+        case FxType::PitchShift: mShift.tape.reset(); mShift.head[0] = mShift.head[1] = mShift.tape.start(mShift.late); mShift.dry = 1.f; break;
+        case FxType::PitchCorrect: mCorrect.ear.reset(); mCorrect.tape.reset(); mCorrect.head = mCorrect.tape.start(mCorrect.late); mCorrect.by = mCorrect.goal = mCorrect.period = 0.f; mCorrect.note = -1; mCorrect.lost = 0; break;
         case FxType::Rotary: mRotary.split.clear(); mRotary.bright.clear(); mRotary.horn.reset(); mRotary.drum.reset(); break;
         case FxType::RingMod: mRing = {}; break;
         case FxType::Exciter: mExcite = {}; break;
@@ -282,6 +284,21 @@ void FxRack::update(FxType t, const FxValues& v) {
     }
 }
 
+int FxRack::latency(uint64_t chain, FxType until) const {
+    int sum = 0;
+    for (int s = 0; s < kFxSlots; ++s) {
+        const auto slot = static_cast<uint8_t>(chain >> (8 * s));
+        const auto t = static_cast<FxType>((slot & 0x7F) - 1);
+        if (slot == 0) continue;
+        if (t == until) break;
+        if (slot & 0x80) continue;
+        if (t == FxType::Limiter) sum += mLim.size + 5;  // looking ahead, and between the samples
+        else if (t == FxType::PitchShift) sum += mShift.late;
+        else if (t == FxType::PitchCorrect) sum += mCorrect.late;
+    }
+    return sum;
+}
+
 void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const float* key, float* l, float* r, int n) {
     uint64_t present = 0;
     const float step = 1.f / (0.008f * mSr);
@@ -363,7 +380,7 @@ void FxRack::apply(FxType t, const FxValues& v, const FxTime& time, const float*
         case FxType::Saturator: saturator(v, l, r, n); break;
         case FxType::Transient: transient(v, l, r, n); break;
         case FxType::Octaver: octaver(v, l, r, n); break;
-        case FxType::PitchShift: pitchShift(v, l, r, n); break;
+        case FxType::PitchShift: pitchShift(v, time.live, l, r, n); break;
         case FxType::PitchCorrect: pitchCorrect(v, l, r, n); break;
         case FxType::Rotary: rotary(v, l, r, n); break;
         case FxType::RingMod: ringMod(v, l, r, n); break;
@@ -1064,9 +1081,9 @@ void FxRack::octaver(const FxValues& v, float* l, float* r, int n) {
     }
 }
 
-void FxRack::pitchShift(const FxValues& v, float* l, float* r, int n) {
+void FxRack::pitchShift(const FxValues& v, bool live, float* l, float* r, int n) {
     const float first = std::exp2((std::round(v[0]) + v[1] * 0.01f) / 12.f), second = std::exp2((std::round(v[3]) + v[1] * 0.01f) / 12.f);
-    const float mix = v[2] * 0.01f, other = v[4] * 0.01f;
+    const float mix = v[2] * 0.01f, other = v[4] * 0.01f, ease = onePole(40.f, mSr);
     const bool faded = chosen(v[5]);
     const float wet = wetPart(faded, mix), dry = dryPart(faded, mix, 1.f);
     for (int i = 0; i < n; ++i) {
@@ -1074,7 +1091,9 @@ void FxRack::pitchShift(const FxValues& v, float* l, float* r, int n) {
         float a, b, c = 0.f, d = 0.f;
         mShift.tape.read(mShift.head[0], first, a, b);
         if (other > 0.f) mShift.tape.read(mShift.head[1], second, c, d);
-        l[i] = dry * l[i] + wet * (a + other * c); r[i] = dry * r[i] + wet * (b + other * d);
+        mShift.dry += ((live ? 0.f : 1.f) - mShift.dry) * ease;
+        const float x = l[i] + mShift.dry * (mShift.tape.past(0, mShift.late) - l[i]), y = r[i] + mShift.dry * (mShift.tape.past(1, mShift.late) - r[i]);
+        l[i] = dry * x + wet * (a + other * c); r[i] = dry * y + wet * (b + other * d);
     }
 }
 
@@ -1095,16 +1114,16 @@ void FxRack::pitchCorrect(const FxValues& v, float* l, float* r, int n) {
                 for (int k = static_cast<int>(heard) - 4; k <= static_cast<int>(heard) + 5; ++k) if (fits(k) && (best < 0 || far(k) < far(best))) best = k;
                 // Stays on its note until another is clearly nearer, so that vibrato does not make it jump.
                 if (m.note < 0 || !fits(m.note) || far(best) + 0.2f < far(m.note)) m.note = best;
-                m.goal = (static_cast<float>(m.note) - heard) * amount; m.lost = 0;
+                m.goal = (static_cast<float>(m.note) - heard) * amount; m.period = mSr / hz; m.lost = 0;
                 mCorrectSays[0].store(heard, std::memory_order_relaxed); mCorrectSays[1].store(static_cast<float>(m.note), std::memory_order_relaxed);
             } else if (++m.lost > 8) {  // between notes, and for what has no pitch
-                m.goal = 0.f; m.note = -1;
+                m.goal = m.period = 0.f; m.note = -1;
                 mCorrectSays[0].store(-1.f, std::memory_order_relaxed); mCorrectSays[1].store(-1.f, std::memory_order_relaxed);
             }
         }
         m.by += (m.goal - m.by) * speed;
         m.tape.push(l[i], r[i]);
-        m.tape.read(m.head, 1.f + m.by * (0.05776227f + m.by * 0.00166825f), l[i], r[i]);  // 2^(by/12)
+        m.tape.read(m.head, 1.f + m.by * (0.05776227f + m.by * 0.00166825f), l[i], r[i], m.period);  // 2^(by/12)
     }
 }
 

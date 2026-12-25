@@ -117,6 +117,8 @@ object AudioController {
 
     val isPlaying: Boolean get() = NativeEngine.isPlaying()
     val position: Double get() = NativeEngine.position()
+    /** Milliseconds by which plug-ins hold back all that the song plays, on top of the device's latency. */
+    val lateness: Double get() = NativeEngine.lateness()
     fun takePeaks(out: FloatArray) = NativeEngine.takePeaks(out)
 
     /** How far an effect that levels is turning a channel down, in dB. */

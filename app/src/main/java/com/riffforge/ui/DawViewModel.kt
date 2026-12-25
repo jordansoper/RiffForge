@@ -1279,7 +1279,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         recording = false
         busy = true
         // What is played arrives late by the way out and the way in; the clip skips that much.
-        val late = (latencyMs + (stats?.inputLatencyMs ?: latencyMs)) / 1000
+        val late = (latencyMs + AudioController.lateness + (stats?.inputLatencyMs ?: latencyMs)) / 1000
         viewModelScope.launch {
             val error = AudioController.finishRecording()
             AudioController.hush(null)
@@ -1503,8 +1503,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Which lane is under the piano roll: a wheel, or null for velocity. */
     var wheelLane by mutableStateOf<Int?>(null)
 
-    /** Players respond to what they hear, which is behind the engine by the output latency. */
-    private fun heardBeat() = AudioController.position.let { it - latencyMs / 60000.0 * project.tempo.bpm(it) }
+    /** Players respond to what they hear, which is behind the engine by the output latency and that of plug-ins. */
+    private fun heardBeat() = AudioController.position.let { it - (latencyMs + AudioController.lateness) / 60000.0 * project.tempo.bpm(it) }
 
     fun noteOn(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int? = null, recordString: Boolean = true) {
         val n = liveNote(t, pitch, velocity, a, string)
