@@ -16,13 +16,13 @@ enum class Instrument(val label: String) {
     SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ"),
     /** Plays another device or app, at [Track.midiOut], and has no sound of its own here. */
     ExternalMidi("External MIDI"),
-    Synth("Synthesizer");
+    Synth("Synthesizer"), StudioKit("Studio Kit");
 
     /** Fretted by the player: these have tunings, tab and playing techniques. */
     val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == UprightBass
     val isBass get() = this == Bass || this == UprightBass || this == SynthBass
     /** Keys are pieces of a kit rather than pitches. */
-    val isKit get() = this == Drums || this == JazzKit || this == DrumMachine
+    val isKit get() = this == Drums || this == JazzKit || this == DrumMachine || this == StudioKit
     /** Made by a patch of [SynthParam]s: from oscillators, or from the player's own samples. */
     val isPatched get() = this == Synth || this == Sampler
     val isTrack get() = this != Bus && this != Master
@@ -44,7 +44,7 @@ enum class Instrument(val label: String) {
         Marimba -> "marimba"; Glockenspiel -> "glockenspiel"; Strings -> "strings"; Pizzicato -> "pizzicato"; Violin -> "violin"
         Trumpet -> "trumpet"; Trombone -> "trombone"; FrenchHorn -> "horn"; Tuba -> "tuba"
         Flute -> "flute"; Clarinet -> "clarinet"; Oboe -> "oboe"; Bassoon -> "bassoon"
-        JazzKit -> "jazzkit"; DrumMachine -> "drummachine"
+        JazzKit -> "jazzkit"; DrumMachine -> "drummachine"; StudioKit -> "studiokit"
         else -> null
     }
 }
@@ -164,6 +164,10 @@ data class Track(
     /** For a synthesizer or sampler: only what is not at its default. */
     val synth: Map<SynthParam, Float> = emptyMap(),
     val zones: List<SampleZone> = emptyList(),
+    /** For a kit: the piece on each pad, or empty for the usual ones. See [drumPads]. */
+    val pads: List<Int> = emptyList(),
+    /** The pieces of a kit that were changed, by key. */
+    val drums: Map<Int, DrumSound> = emptyMap(),
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()
@@ -220,7 +224,7 @@ fun isBlackKey(note: Int) = note % 12 in setOf(1, 3, 6, 8, 10)
 val DrumNames = mapOf(
     35 to "Kick 2", 36 to "Kick", 37 to "Rim", 38 to "Snare", 39 to "Clap", 40 to "Snare 2", 41 to "Floor tom", 42 to "Hat closed",
     43 to "Floor tom 2", 44 to "Hat pedal", 45 to "Low tom", 46 to "Hat open", 47 to "Mid tom", 48 to "Hi-mid tom",
-    49 to "Crash L", 50 to "High tom", 51 to "Ride", 52 to "China", 53 to "Ride bell", 55 to "Splash", 56 to "Cowbell", 57 to "Crash R",
+    49 to "Crash L", 50 to "High tom", 51 to "Ride", 52 to "China", 53 to "Ride bell", 55 to "Splash", 56 to "Cowbell", 57 to "Crash R", 59 to "Ride 2",
 )
 
 /** Open-string pitches, lowest string first. */

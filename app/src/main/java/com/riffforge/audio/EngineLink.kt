@@ -21,6 +21,11 @@ internal class EngineLink(private val target: Long) {
     private fun sendChannel(slot: Int, before: Track?, now: Track?, neural: (Int, EffectSlot?) -> Unit) {
         // Only the live engine is played by hand.
         if (target == 0L && before?.arping != now?.arping) NativeEngine.setArp(slot, now?.arping?.encode() ?: 0)
+        val was = before?.drums.orEmpty(); val drums = now?.drums.orEmpty()
+        if (was != drums) (was.keys + drums.keys).forEach { n ->
+            val d = drums[n]
+            if (d != was[n]) NativeEngine.setDrum(target, slot, n, d?.kit?.ordinal ?: -1, d?.piece ?: -1, d?.muted == true, d?.let { FloatArray(DrumParam.entries.size) { i -> d[DrumParam.entries[i]] } })
+        }
         if (now == null) {
             neural(slot, null)
             NativeEngine.setFxChain(target, slot, 0)

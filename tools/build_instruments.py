@@ -7,7 +7,8 @@ Needs numpy, scipy and soundfile, and clones of these repositories:
     freepats/electric-guitar-FSBS-direct            (CC0)       guitar
     sfzinstruments/karoryfer.emilyguitar            (CC0)       muted strings
     sfzinstruments/karoryfer.growlybass             (CC0)       bass, pick scrapes
-    sfzinstruments/karoryfer.big-rusty-drums        (CC0)       drums
+    sfzinstruments/DrumGizmo.MuldjordKit            (CC BY 4.0) drums
+    sfzinstruments/DrumGizmo.DRSKit                 (CC BY 4.0) studio kit
     sfzinstruments/SalamanderGrandPiano             (CC BY 3.0) piano
     sfzinstruments/jlearman.jRhodes3c               (CC BY 4.0) electric piano
     sgossner/VSCO-2-CE                              (CC0)       orchestra, upright piano, organ, mallets
@@ -25,14 +26,14 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly, sosfilt
+from scipy.signal import butter, correlate, lfilter, resample_poly, sosfilt
 
 NOTE, DEAD, SCRAPE = 0, 1, 2
 STEPS = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
 RATE = 44100
 SMALL = 32000  # the orchestra has next to nothing above 16 kHz
 # Peak level of a full-force hit.
-KIT = {36: 0.95, 38: 0.95, 40: 0.95, 37: 0.4, 42: 0.4, 44: 0.25, 46: 0.45, 49: 0.95, 57: 0.6, 52: 0.45, 51: 0.45, 53: 0.4}
+KIT = {36: 0.95, 41: 0.9, 45: 0.9, 47: 0.9, 48: 0.9, 35: 0.95, 59: 0.45, 38: 0.95, 40: 0.95, 37: 0.4, 42: 0.4, 44: 0.25, 46: 0.45, 49: 0.65, 57: 0.6, 55: 0.5, 52: 0.5, 51: 0.45, 53: 0.4}
 
 
 def midi(name, middle_c=4):
@@ -128,6 +129,7 @@ def job(args):
     """One recording, or several microphones mixed: (index fields, how to make it)."""
     if args[-1] == 'sustain': return sustained(args)
     if args[-1] == 'machine': return machine(args)
+    if args[-1] == 'miked': return miked(args)
     kind, notes, velocity, group, mics, seconds, fade, eq, window, tune, loop = args
     x = None
     for path, level in mics:
@@ -238,39 +240,136 @@ def bass(src):
     return out + scrapes(src)
 
 
-def drums(src):
-    root = src / 'karoryfer.big-rusty-drums/Samples'
+# --- Kits recorded with a microphone on everything ------------------------------------------------
+#
+# DrumGizmo's kits have each hit as it reached every microphone, which makes them mixable. The close
+# ones give the hit, the overheads (brought level with it in time) the shape and width, and the room
+# its size, squeezed as a mix engineer would. Levels are what each microphone peaks at in the mix,
+# against the drum's own, on the hardest hit.
+
+def hits(root, piece):
+    """The numbers of its hits, from softest to hardest. A few were left out."""
+    return sorted(int(f.name.split('-')[0]) for f in (root / piece).glob(f'*-{piece}-OHL.flac'))
+
+
+def squeeze(x, over, ratio, seconds=.012):
+    """A compressor that hears both sides, starting `over` below the peak."""
+    k = np.exp(-1 / (seconds * RATE))
+    env = np.sqrt(np.maximum(lfilter([1 - k], [1, -k], (x ** 2).max(1)), 1e-12))
+    return x * np.maximum(1, env / (env.max() * 10 ** (-over / 20)))[:, None] ** (1 / ratio - 1)
+
+
+def miked(args):
+    """A hit from all its microphones."""
+    kind, notes, velocity, group, mics, seconds, fade, eq, window, drive, _ = args
+    x = np.zeros((int((seconds + .1) * RATE), 2))
+    for path, level, pan, early, voice, over in mics:
+        y = read(path)[:, :1][early:][:len(x)]
+        if voice: y = sosfilt(np.array([biquad(*e) for e in voice]), y, axis=0)
+        if over: y = squeeze(y, over, 4)
+        angle = (pan + 1) * np.pi / 4
+        x[:len(y)] += y * level * np.array([[np.cos(angle), np.sin(angle)]]) * np.sqrt(2)
+    if eq: x = sosfilt(np.array([biquad(*e) for e in eq]), x, axis=0)
+    x = shape(x, seconds, fade)
+    if drive:  # tape-like: rounds the tip of the hit off, so the rest of it can be louder
+        top = np.abs(x).max()
+        x = np.tanh(x / top * drive) * top / np.tanh(drive)
+    data, peak = encode(x)
+    return kind, notes, velocity, group, 0, peak, loudness(x, window), None, data, len(x) / RATE
+
+
+def kit(root, pieces, voices):
     out = []
-
-    def piece(notes, folder, stem, layers, takes, mics, seconds, eq=(), fade=0.3, window=0.15):
-        tops = np.linspace(0, 127, len(layers) + 1)[1:].astype(int)
-        for layer, top in zip(layers, tops):
-            for take in range(1, takes + 1):
-                paths = [(root / folder / m / f'{stem}_vl{layer}_rr{take}.flac', g) for m, g in mics]
-                out.append(recording(NOTE, notes, int(top), (notes[0][0], layer), paths, seconds, fade, eq, window))
-
-    # Voiced for metal: a clicking kick without boxiness, a snare with body and crack.
-    kick = [('high', 32, .7), ('peak', 58, .9, 9), ('peak', 330, .8, -9), ('peak', 4200, .9, 9), ('shelf', 8000, .7, 4)]
-    snare = [('high', 90, .7), ('peak', 200, 1.1, 3), ('peak', 520, 1.0, -4), ('peak', 4800, .8, 4), ('shelf', 9000, .7, 3)]
-    tom = [('high', 45, .7), ('peak', 95, 1.0, 3), ('peak', 420, .8, -7), ('peak', 4500, .9, 6)]
-    bright = [('high', 260, .7), ('shelf', 9000, .7, 2)]
-    piece([(36, 0), (35, 0)], 'kick_24/kick', 'k', (4, 8, 11, 14), 4, [('kick', 1), ('oh', .25)], 0.9, kick)
-    piece([(38, 0)], 'snare_14/center', 'sn_center', (3, 6, 8, 10), 4, [('top', 1), ('btm', .5), ('oh', .7)], 0.9, snare)
-    piece([(40, 0)], 'snare_14/rimshot', 'sn_rims', (2, 4, 6), 4, [('top', 1), ('btm', .5), ('oh', .7)], 0.9, snare)
-    piece([(37, 0)], 'snare_14/sidestick', 'sn_ss', (2, 4), 3, [('top', 1), ('oh', .6)], 0.6)
-    piece([(48, 250), (50, 450)], 'tom_14/center', 't14', (2, 4, 6), 3, [('cl', 1), ('oh', .6)], 1.6, tom)
-    piece([(45, 100), (47, 300)], 'tom_15/center', 't15', (2, 4, 7), 3, [('cl', 1), ('oh', .6)], 1.8, tom)
-    piece([(43, 100)], 'tom_18/center', 't18', (2, 5, 8), 3, [('cl', 1), ('oh', .6)], 2.0, tom)
-    piece([(41, 150)], 'tom_22/center', 't22', (2, 4, 7), 3, [('cl', 1), ('oh', .6)], 2.0, tom)
-    piece([(42, 0)], 'hihat_14/tc', 'ht_tc', (2, 4, 6, 8), 4, [('cl', .6), ('oh', 1)], 0.6, bright, .1)
-    piece([(44, 0)], 'hihat_14/chik', 'ht_chik', (3, 5), 3, [('cl', .6), ('oh', 1)], 0.5, bright, .1)
-    piece([(46, 0)], 'hihat_14/open', 'ht_open', (2, 4, 6), 3, [('cl', .6), ('oh', 1)], 2.2, bright)
-    piece([(49, 0), (55, 700)], 'crash_17/cr', 'cr', (2, 3, 5), 3, [('cl', .5), ('oh', 1)], 4.5, bright, 1.5)
-    piece([(57, 0)], 'crash_sizzle_17/cr', 'crs', (2, 4, 6), 3, [('cl', .5), ('oh', 1)], 4.5, bright, 1.5)
-    piece([(52, 0)], 'china_18/cn', 'cn', (2, 3, 5), 3, [('cl', .5), ('oh', 1)], 3.0, bright, 1)
-    piece([(51, 0), (59, 0)], 'ride_22/rd', 'rd', (3, 6, 9), 3, [('cl', .8), ('oh', 1)], 3.0, bright, 1)
-    piece([(53, 0)], 'ride_22/bl', 'rd_bl', (2, 4), 3, [('cl', .8), ('oh', 1)], 3.0, bright, 1)
+    for notes, piece, voice, layers, takes, seconds in pieces:
+        folder, piece = (root, piece) if isinstance(piece, str) else piece
+        v = voices[voice]
+        numbers = hits(folder, piece)
+        n = len(numbers)
+        file = lambda hit, mic: folder / piece / f'{hit}-{piece}-{mic}.flac'
+        reference = {m[0]: read(file(numbers[-1], m[0]))[:, 0] for m in v['mics']}
+        lead = sosfilt(LOW, reference[v['mics'][0][0]])
+        placed = []
+        for mic, db, pan, *more in v['mics']:
+            x = reference[mic]
+            early, sign = 0, 1.0
+            if mic != v['mics'][0][0] and not mic.startswith('Amb'):
+                # Lined up with the close microphone, and the same way up.
+                y = sosfilt(LOW, x)
+                r = correlate(y[:16000], lead[:16000], method='fft')[15999:15999 + 330]
+                early = int(np.argmax(np.abs(r))); sign = 1.0 if r[early] >= 0 else -1.0
+            placed.append((mic, sign * 10 ** (db / 20) / np.abs(x).max(), pan, early, more[0] if more else (), 14 if mic.startswith('Amb') else 0))
+        soft = max(1, round(n * .12))  # the very softest are mostly noise
+        for layer in range(layers):
+            top = int(127 * (layer + 1) / layers)
+            centre = soft + (n - soft) * (layer + .5) / layers + .5
+            chosen = sorted(range(soft, n + 1), key=lambda h: abs(h - centre))[:takes]
+            for hit in sorted(chosen):
+                mics = [(file(numbers[hit - 1], mic), *how) for mic, *how in placed]
+                out.append((NOTE, notes, top, (notes[0][0], layer), mics, seconds, min(.5 * seconds, 1.5), v.get('eq', ()), v.get('window', .15), v.get('drive', 0), 'miked'))
     return out
+
+
+LOW = butter(2, [50, 700], 'band', fs=RATE, output='sos')
+ROOM = [('high', 60, .7), ('shelf', 7000, .7, -2)]
+OVER = [('high', 90, .7)]
+
+
+def overheads(db, room=None, voice=OVER, wide=.9):
+    return [('OHL', db, -wide, voice), ('OHR', db, wide, voice)] + ([] if room is None else [('AmbL', room, -1, ROOM), ('AmbR', room, 1, ROOM)])
+
+
+def cymbal(db=0, room=-16, **more):
+    return dict({'mics': [('OHL', db, -.8), ('OHR', db, .8), ('AmbL', room, -1, ROOM), ('AmbR', room, 1, ROOM)], 'eq': [('high', 220, .7), ('peak', 3200, .8, -2), ('shelf', 10000, .7, 2.5)], 'window': 1.0}, **more)
+
+
+def drums(src):
+    """MuldjordKit, a Tama Superstar set up for metal. What it lacks comes from the studio kit."""
+    root = src / 'DrumGizmo.MuldjordKit/DrumGizmo/MuldjordKit/Samples'
+    other = src / 'DrumGizmo.DRSKit/DrumGizmo/DRSKit/Samples'
+    def kick(mic): return {'mics': [(mic, 0, 0, [('peak', 62, 1.1, 4), ('peak', 300, .8, -7), ('peak', 4000, .9, 5)]), ('Trigger', -9, 0, [('high', 1500, .7)]), *overheads(-24, -13)],
+                           'eq': [('high', 34, .8)], 'drive': 1.3}
+    def tom(mic, pan, hz): return {'mics': [(mic, 0, pan, [('peak', hz, 1.2, 3), ('peak', 420, .8, -5), ('peak', 4200, .6, 11), ('shelf', 7000, .7, 4)]), *overheads(-11, -14)], 'eq': [('high', 50, .8)], 'drive': 1.1, 'window': .25}
+    voices = {
+        'kickR': kick('KdrumR'), 'kickL': kick('KdrumL'),
+        'snare': {'mics': [('Snare_top', 0, 0, [('peak', 215, 1, -2), ('peak', 480, 1, -4), ('peak', 4800, .6, 11), ('shelf', 8000, .7, 4)]), ('Snare_bottom', -5, 0, [('high', 350, .7), ('shelf', 5000, .7, 5)]), *overheads(-8, -12, [('high', 200, .7), ('shelf', 5000, .7, 3)])],
+                  'eq': [('high', 95, .8), ('shelf', 8000, .7, 3)], 'drive': 1.5},
+        'tom1': tom('Tom1', -.45, 150), 'tom2': tom('Tom2', -.1, 118), 'tom3': tom('Tom3', .25, 105), 'tom4': tom('Tom4', .5, 80),
+        'hat': {'mics': [('Hihat', 0, -.35, [('high', 300, .7)]), *overheads(-2, -20, [('high', 300, .7)])], 'eq': [('high', 350, .7), ('shelf', 9000, .7, 1.5)], 'window': .1},
+        'crash': cymbal(), 'ride': cymbal(room=-20), 'foot': HAT, 'stick': STICK, 'spare': SNARE,
+    }
+    return kit(root, [
+        ([(36, 0)], 'KdrumR', 'kickR', 5, 4, .9), ([(35, 0)], 'KdrumL', 'kickL', 4, 3, .9),
+        ([(38, 0)], 'Snare', 'snare', 5, 5, 1.1), ([(40, 0)], (other, 'Snare'), 'spare', 4, 3, .8), ([(37, 0)], (other, 'Snare_rim'), 'stick', 2, 3, .25),
+        ([(48, 0), (50, 220)], 'Tom1', 'tom1', 3, 3, 1.8), ([(47, 0)], 'Tom2', 'tom2', 3, 3, 1.8), ([(45, 0)], 'Tom3', 'tom3', 3, 3, 1.9), ([(41, 0), (43, 220)], 'Tom4', 'tom4', 3, 3, 2.2),
+        ([(42, 0)], 'HihatClosed', 'hat', 5, 4, .45), ([(44, 0)], (other, 'Hihat_foot'), 'foot', 2, 3, .3), ([(46, 0)], 'HihatOpen', 'hat', 4, 3, 1.4),
+        ([(49, 0)], 'CrashL', 'crash', 3, 2, 4.2), ([(57, 0), (55, 650)], 'CrashR', 'crash', 3, 2, 4.0), ([(52, 0)], 'China', 'crash', 3, 2, 2.6),
+        ([(51, 0)], 'RideR', 'ride', 3, 2, 4.0), ([(59, 0)], 'RideL', 'ride', 2, 2, 4.0), ([(53, 0)], 'RideRBell', 'ride', 2, 2, 3.5),
+    ], voices)
+
+
+HAT = {'mics': [('Hihat', 0, -.35, [('high', 300, .7)]), *overheads(-3, None, [('high', 300, .7)])], 'eq': [('high', 350, .7), ('shelf', 9000, .7, 1.5)], 'window': .1}
+STICK = {'mics': [('Snare_top', 0, 0, [('high', 250, .7)]), *overheads(-6, -14)], 'eq': [('high', 200, .7)]}
+SNARE = {'mics': [('Snare_top', 0, 0, [('peak', 195, 1, -2), ('peak', 480, 1, -3), ('peak', 4800, .6, 11), ('shelf', 8000, .7, 4)]), ('Snare_bottom', -4, 0, [('high', 350, .7), ('shelf', 5000, .7, 5)]), *overheads(-7, -13, [('high', 200, .7), ('shelf', 5000, .7, 4)])],
+         'eq': [('high', 95, .8), ('shelf', 8000, .7, 4)], 'drive': 1.3}
+
+
+def studiokit(src):
+    """DRSKit, a hand-made kit with open, singing drums."""
+    root = src / 'DrumGizmo.DRSKit/DrumGizmo/DRSKit/Samples'
+    other = src / 'DrumGizmo.MuldjordKit/DrumGizmo/MuldjordKit/Samples'
+    kick = {'mics': [('Kdrum_front', 0, 0, [('peak', 65, 1, 4), ('peak', 300, .8, -5), ('peak', 3600, .6, 16), ('shelf', 6000, .7, 8)]), ('Kdrum_back', -3, 0, [('peak', 62, 1, 2)]), *overheads(-15, -16)],
+            'eq': [('high', 32, .8)], 'drive': 1.1}
+    def tom(mic, pan, hz): return {'mics': [(mic, 0, pan, [('peak', hz, 1.2, 2), ('peak', 400, .8, -4), ('peak', 4200, .6, 11), ('shelf', 7000, .7, 4)]), *overheads(-7, -16)], 'eq': [('high', 45, .8), ('shelf', 7000, .7, 3)], 'drive': .9, 'window': .25}
+    voices = {'kick': kick, 'snare': SNARE, 'stick': STICK, 'hat': HAT, 'tom1': tom('Tom1', -.35, 134), 'tom2': tom('Tom2', .2, 86), 'tom3': tom('Tom3', .5, 72), 'cymbal': cymbal(), 'china': cymbal(),
+              'ride': cymbal(room=-20, mics=[('OHL', 0, -.6), ('OHR', 0, .6), ('Ride', -6, .4, [('high', 400, .7)])])}
+    return kit(root, [
+        ([(36, 0)], 'Kdrum_with_contact', 'kick', 5, 4, 1.0), ([(35, 0)], 'Kdrum_without_contact', 'kick', 4, 3, 1.4),
+        ([(38, 0)], 'Snare', 'snare', 5, 5, .85), ([(40, 0)], 'Snare_rest', 'snare', 2, 3, .7), ([(37, 0)], 'Snare_rim', 'stick', 2, 3, .25),
+        ([(48, 0), (50, 200), (47, -220)], 'Tom1', 'tom1', 4, 3, 2.0), ([(45, 0)], 'Tom2', 'tom2', 4, 3, 2.3), ([(41, 0), (43, 200)], 'Tom3', 'tom3', 4, 3, 2.5),
+        ([(42, 0)], 'Hihat_closed', 'hat', 4, 4, .4), ([(44, 0)], 'Hihat_foot', 'hat', 2, 3, .3), ([(46, 0)], 'Hihat_semi_open', 'hat', 3, 3, 2.0),
+        ([(49, 0)], 'Crash_left_shank', 'cymbal', 3, 2, 4.0), ([(57, 0), (55, 650)], 'Crash_right_shank', 'cymbal', 3, 2, 4.0), ([(52, 0)], (other, 'China'), 'china', 2, 2, 2.6),
+        ([(51, 0)], 'Ride_tip', 'ride', 3, 2, 4.0), ([(59, 0)], 'Ride_shank', 'ride', 2, 2, 4.0), ([(53, 0)], 'Ride_shank_bell', 'ride', 2, 2, 3.5),
+    ], voices)
 
 
 def piano(src):
@@ -371,31 +470,36 @@ def jazzkit(src):
     root = src / 'virtuosity_drums/Samples'
     out = []
 
-    def piece(notes, folder, stem, layers, mics, seconds, fade=.3, window=.15):
+    def piece(notes, folder, stem, layers, mics, seconds, fade=.3, window=.15, eq=()):
         """`layers`: the file name endings of each velocity layer's takes, softest first."""
         for layer, top in zip(layers, np.linspace(0, 127, len(layers) + 1)[1:].astype(int)):
             for ending in layer:
                 paths = [(root / m / folder / f'{m}_{stem}{ending}.flac', g) for m, g in mics]
-                out.append(recording(NOTE, notes, int(top), (notes[0][0], int(top)), paths, seconds, fade, (), window))
+                out.append(recording(NOTE, notes, int(top), (notes[0][0], int(top)), paths, seconds, fade, eq, window))
 
     takes = lambda layers, n=3: [[f'_vl{l}_rr{r}' for r in range(1, n + 1)] for l in range(1, layers + 1)]
     # Some pieces were hit ever harder instead of repeatedly, so neighbours serve as takes.
     climb = lambda hits, layers, n=3: [[f'_vl{round(top - i * hits / layers / n)}' for i in range(n)] for top in np.linspace(0, hits, layers + 1)[1:]]
     over = [('oh', 1), ('mid', .5)]
-    piece([(36, 0), (35, 0)], 'kick', 'kick_snon', takes(4), [('kickmic', 1), ('oh', .6)], 1.0)
-    piece([(38, 0)], 'snare', 'snare_center', climb(36, 5), [('snaremic', .7), ('oh', 1)], .9)
-    piece([(40, 0)], 'snare', 'snare_rimshot', climb(12, 3), [('snaremic', .7), ('oh', 1)], .9)
+    # The microphones hear little of the beater, the wires or the sticks.
+    beater = [('peak', 90, .8, -2), ('peak', 3200, .6, 16), ('shelf', 6000, .7, 8)]
+    wires = [('high', 80, .7), ('peak', 480, 1, -3), ('peak', 4500, .6, 6), ('shelf', 8000, .7, 5)]
+    sticks = [('peak', 4000, .6, 9), ('shelf', 7000, .7, 5)]
+    metal = [('high', 180, .7), ('shelf', 9000, .7, 3)]
+    piece([(36, 0), (35, 0)], 'kick', 'kick_snon', takes(4), [('kickmic', 1), ('oh', .6)], 1.0, eq=beater)
+    piece([(38, 0)], 'snare', 'snare_center', climb(36, 5), [('snaremic', .7), ('oh', 1)], .9, eq=wires)
+    piece([(40, 0)], 'snare', 'snare_rimshot', climb(12, 3), [('snaremic', .7), ('oh', 1)], .9, eq=wires)
     piece([(37, 0)], 'snare', 'snare_crossstick', climb(16, 3), [('snaremic', .7), ('oh', 1)], .6)
-    piece([(48, 0), (50, 200), (47, -200)], 'htom', 'htom_center', climb(16, 4), over, 1.6, .5)
-    piece([(43, 0), (45, 200), (41, -200)], 'ltom', 'ltom_center', climb(16, 4), over, 2.0, .6)
-    piece([(42, 0)], 'hh', 'hh_closed', takes(4), over, .5, window=.1)
-    piece([(44, 0)], 'hh', 'hh_pedal', takes(3), over, .5, window=.1)
-    piece([(46, 0)], 'hh', 'hh_open', takes(4, 2), over, 2.0, .6)
-    piece([(51, 0), (59, 0)], 'ride', 'ride_ride', takes(3), over, 3.0, 1.2)
-    piece([(53, 0)], 'ride', 'ride_bell', takes(3, 2), over, 2.5, 1.2)
-    piece([(49, 0), (52, -300)], 'crash', 'crash_crash', takes(3, 2), over, 3.5, 1.5)
-    piece([(57, 0)], 'crash', 'crash_sizzle', takes(3, 2), over, 3.5, 1.5)
-    piece([(55, 0)], 'hh', 'hh_splash', [['_rr1', '_rr2', '_rr3']], over, 1.5, .6)
+    piece([(48, 0), (50, 200), (47, -200)], 'htom', 'htom_center', climb(16, 4), over, 1.6, .5, eq=sticks)
+    piece([(43, 0), (45, 200), (41, -200)], 'ltom', 'ltom_center', climb(16, 4), over, 2.0, .6, eq=sticks)
+    piece([(42, 0)], 'hh', 'hh_closed', takes(4), over, .5, window=.1, eq=metal)
+    piece([(44, 0)], 'hh', 'hh_pedal', takes(3), over, .5, window=.1, eq=metal)
+    piece([(46, 0)], 'hh', 'hh_open', takes(4, 2), over, 2.0, .6, eq=metal)
+    piece([(51, 0), (59, 0)], 'ride', 'ride_ride', takes(3), over, 3.0, 1.2, eq=metal)
+    piece([(53, 0)], 'ride', 'ride_bell', takes(3, 2), over, 2.5, 1.2, eq=metal)
+    piece([(49, 0), (52, -300)], 'crash', 'crash_crash', takes(3, 2), over, 3.5, 1.5, eq=metal)
+    piece([(57, 0)], 'crash', 'crash_sizzle', takes(3, 2), over, 3.5, 1.5, eq=metal)
+    piece([(55, 0)], 'hh', 'hh_splash', [['_rr1', '_rr2', '_rr3']], over, 1.5, .6, eq=metal)
     return out
 
 
@@ -438,14 +542,14 @@ def drummachine(src):
 
 MAKERS = {
     'guitar': guitar, 'bass': bass, 'drums': drums, 'piano': piano, 'rhodes': rhodes,
-    'nylon': nylon, 'uprightbass': uprightbass, 'upright': upright, 'organ': organ, 'jazzkit': jazzkit, 'drummachine': drummachine,
+    'nylon': nylon, 'uprightbass': uprightbass, 'upright': upright, 'organ': organ, 'jazzkit': jazzkit, 'drummachine': drummachine, 'studiokit': studiokit,
     'harp': struck('Strings/Harp', 4.5, shift=0), 'marimba': struck('Percussion/Marimba', 2.5), 'glockenspiel': struck('Percussion/Glock', 4),
     'strings': strings, 'pizzicato': pizzicato, 'violin': wind('Strings/Solo Violin/Arco Vib', {'p': 70, 'f': 127}, shift=0),
     'trumpet': wind('Brass/Trumpet/susvib', {'v1': 70, 'v2': 127}), 'trombone': wind('Brass/Tenor Trombone/sus', {'v1': 70, 'v2': 127}), 'horn': wind('Brass/F Horn/sus', {'v1': 60, 'v3': 127}),
     'tuba': wind('Brass/Tuba/sus', {'v1': 60, 'v3': 127}, lowest=30), 'flute': wind('Woodwinds/Flute/susvib', {'v1_1': 127}), 'clarinet': clarinet,
     'oboe': wind('Woodwinds/Oboe/Vib', {'v1': 70, 'v3': 127}), 'bassoon': wind('Woodwinds/Bassoon/vib', {'v1': 70, 'v2': 127}, take='_1$'),
 }
-KITS = 'drums', 'jazzkit', 'drummachine'
+KITS = 'drums', 'jazzkit', 'drummachine', 'studiokit'
 # How loud a held note is, against the 0.1 that plucked and struck ones have at first.
 HELD = {'strings', 'violin', 'trumpet', 'trombone', 'horn', 'tuba', 'flute', 'clarinet', 'oboe', 'bassoon', 'organ'}
 

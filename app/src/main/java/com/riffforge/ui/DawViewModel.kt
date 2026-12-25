@@ -379,14 +379,30 @@ class DawViewModel(private val host: Host) : ViewModel() {
         demonstrate()
     }
 
+    /** Whether the drum pads show what they play and how, rather than filling the pane. */
+    var padEditing by mutableStateOf(false)
+    /** Which pad that is about. */
+    var pad by mutableIntStateOf(0)
+    var padClip by mutableStateOf<DrumSound?>(null)
+    fun openPads(t: Track, index: Int = 0) { selectTrack(t.id); pad = index; padEditing = true; pane = Pane.Play; tracksShown = false }
+
     private var demo: Job? = null
+    private suspend fun loaded(t: Track) = withTimeoutOrNull(8000) { AudioController.ready.first { ready -> t.sources.all { it.pack == null || it in ready } } } != null
+    /** Lets a drum be heard after a change to it, once its recording is in memory. */
+    fun hearDrum(trackId: Long, note: Int) {
+        demo?.cancel()
+        demo = viewModelScope.launch {
+            val t = project.track(trackId) ?: return@launch
+            if (loaded(t)) { AudioController.noteOn(t.slot, note, 0.85f, Articulation.Open); AudioController.noteOff(t.slot, note) }
+        }
+    }
     /** Plays a few notes on the selected track once its recordings are in memory, unless the song is running. */
     private fun demonstrate() {
         demo?.cancel()
         val t = track ?: return
         if (live.playing) return
         demo = viewModelScope.launch {
-            withTimeoutOrNull(8000) { AudioController.ready.first { t.instrument.pack == null || t.instrument in it } } ?: return@launch
+            if (!loaded(t)) return@launch
             coroutineScope {
                 t.instrument.demonstration().forEach { n ->
                     launch {
@@ -700,7 +716,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         }
     }
 
-    fun setSample(trackId: Long, note: Int, file: String?) = setTrack(null, trackId) { it.copy(samples = if (file == null) it.samples - note else it.samples + (note to file)) }
+    fun setDrum(t: Track, note: Int, key: String? = null, f: (DrumSound) -> DrumSound) = setTrack(key?.let { "drum$it.$note." }, t.id) { it.withDrum(note, f) }
 
     // --- Automation --------------------------------------------------------------------------
 

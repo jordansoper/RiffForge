@@ -15,8 +15,16 @@ Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
 Electric Guitar: Electric Guitar FSBS (direct) by FreePats, CC0.
 https://github.com/freepats/electric-guitar-FSBS-direct
 
-Bass Guitar, Drum Kit, muted strings and pick scrapes: Growlybass, Big Rusty Drums and Emilyguitar by Karoryfer Samples, CC0.
+Bass Guitar, muted strings and pick scrapes: Growlybass and Emilyguitar by Karoryfer Samples, CC0.
 https://github.com/sfzinstruments
+
+Drum Kit: MuldjordKit by Lars Muldjord, for DrumGizmo. Mixed from its microphones for RiffForge.
+https://github.com/sfzinstruments/DrumGizmo.MuldjordKit
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Studio Kit, and the Drum Kit's rim, second snare and hat pedal: DRSKit by the DrumGizmo team (Lars Muldjord and Bent Bisballe Nyeng) and Jes Eiler of DRSDrums. Mixed from its microphones for RiffForge. The Studio Kit's china is MuldjordKit's.
+https://github.com/sfzinstruments/DrumGizmo.DRSKit
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
 
 
 Classical Guitar: Spanish Classical Guitar by FreePats, CC0.

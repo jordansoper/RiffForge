@@ -48,6 +48,8 @@ internal object NativeEngine {
     external fun fxRanges(out: FloatArray)
     /** Every SynthParam in turn. */
     external fun setSynth(target: Long, track: Int, values: FloatArray)
+    /** How a piece of a kit plays: from which kit, -1 for its own, and which piece of it. [values] has every DrumParam in turn, or is null for as it comes. */
+    external fun setDrum(target: Long, track: Int, note: Int, kit: Int, piece: Int, mute: Boolean, values: FloatArray?)
     external fun synthRanges(out: FloatArray)
 
     // Slow. Those returning a String give an error message, or null if all went well.

@@ -194,7 +194,7 @@ private fun Keys(vm: DawViewModel, track: Track, pitches: PitchViewport) {
                 val y = pitches.y(p); val h = pitches.row
                 if (drums) {
                     if (p == down) drawRect(lit, Offset(0f, y), Size(size.width, h))
-                    DrumNames[p]?.let { label(m, it, Offset(4.dp.toPx(), y + (h - 13.dp.toPx()) / 2), size.width - 4.dp.toPx(), style, Studio.Text) }
+                    track.drumName(p)?.let { label(m, it, Offset(4.dp.toPx(), y + (h - 13.dp.toPx()) / 2), size.width - 4.dp.toPx(), style, Studio.Text) }
                     drawLine(Studio.Line, Offset(0f, y + h), Offset(size.width, y + h))
                 } else if (isBlackKey(p)) {
                     // The gap between white keys falls behind the middle of each black key.

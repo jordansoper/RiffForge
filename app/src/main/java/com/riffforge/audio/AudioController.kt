@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.sources
 import com.riffforge.model.SynthParam
 import com.riffforge.model.Articulation
 import com.riffforge.model.silenced
@@ -136,7 +137,7 @@ object AudioController {
             want(slot, NeuralFile.Capture, neural?.capture)
             want(slot, NeuralFile.Impulse, neural?.impulse)
         }
-        val played = new.tracks.mapTo(HashSet()) { it.instrument }
+        val played = new.tracks.flatMapTo(HashSet()) { it.sources }
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         if (old != null && live.sameArrangement(old, new)) return
         current = new
@@ -347,7 +348,7 @@ object AudioController {
                     }
                 }
                 project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path)?.let { error = "$name: $it" } }
-                if (error == null) error = loadInstruments(project.tracks.map { it.instrument })
+                if (error == null) error = loadInstruments(project.tracks.flatMap { it.sources })
                 if (error != null) return error
                 val plans = project.flexPlans()
                 synchronized(rendered) { pinned = plans.mapTo(HashSet()) { it.name } }

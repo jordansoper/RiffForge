@@ -66,6 +66,8 @@ public:
     void setFxParam(int channel, int fx, int param, float value) noexcept;
     // What a synthesizer or sampler track is set to; `param` is a SynthParam.
     void setSynthParam(int track, int param, float value) noexcept;
+    // How one piece of a kit sounds, from its next hit. Null for as it comes.
+    void setDrum(int track, int note, const DrumSetting* setting) noexcept;
     // A keyboard's wheel or pedal (Lane::Bend and so on). It takes over from what the song has for it, until
     // playback next starts or goes round the cycle.
     void setWheel(int track, int wheel, float value) noexcept;
@@ -117,9 +119,17 @@ private:
         float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
         double start = 0;  // where in the sample the clip begins
         Fade in{}, out{};
+        DrumTone tone;
         void fade(float frames) { slope = -1.f / frames; }
     };
+    struct Drum {  // a DrumSetting, written by control threads
+        std::atomic<bool> set{false}, mute{false};
+        std::atomic<int16_t> kit{0}, note{-1};
+        std::array<std::atomic<float>, DrumParam::Count> v{};
+        DrumSetting load() const noexcept;
+    };
     struct Params {  // written by control threads
+        std::array<Drum, 128> drums{};
         std::atomic<uint8_t> instrument{0};
         std::atomic<int> bus{-1};
         std::array<std::atomic<float>, kBuses> sends{};
@@ -160,7 +170,7 @@ private:
     double arpBeat(int t) const noexcept { return mTransport.playing() ? mTransport.position() : mArps[t].clock; }
     void chokeAll() noexcept;
     void locate(double position, double firstNote) noexcept;
-    bool playSample(int track, int note, float velocity) noexcept;
+    bool playSample(int track, int note, float velocity, const DrumTone& tone) noexcept;
     void playPatch(Instrument type, int track, int note, float velocity) noexcept;
     Voice& freeVoice(int track) noexcept;
     Player& freePlayer() noexcept;

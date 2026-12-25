@@ -11,7 +11,7 @@ import kotlin.random.Random
 enum class Player(val label: String) { Drummer("Drummer"), Bassist("Bass Player"), Keyboardist("Keyboard Player") }
 
 val Instrument.player get() = when (this) {
-    Instrument.Drums, Instrument.JazzKit, Instrument.DrumMachine -> Player.Drummer
+    Instrument.Drums, Instrument.JazzKit, Instrument.DrumMachine, Instrument.StudioKit -> Player.Drummer
     Instrument.Bass, Instrument.UprightBass, Instrument.SynthBass -> Player.Bassist
     Instrument.Piano, Instrument.UprightPiano, Instrument.ElectricPiano, Instrument.PipeOrgan, Instrument.DrawbarOrgan, Instrument.Lead, Instrument.Pad,
     Instrument.Pluck, Instrument.Synth, Instrument.Harp, Instrument.Marimba, Instrument.Strings, Instrument.Pizzicato -> Player.Keyboardist

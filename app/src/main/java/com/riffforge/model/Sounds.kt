@@ -22,7 +22,7 @@ val SoundLibrary: List<Sound> = buildList {
         plain(Instrument.SynthBass), Triple("Driven Synth Bass", Instrument.SynthBass, "Growl Bass"),
     )
     group(SoundGroup.Drums,
-        plain(Instrument.Drums), Triple("Studio Kit", Instrument.Drums, "Natural Kit"), Triple("Big Room Kit", Instrument.Drums, "Huge Room Kit"), Triple("Metal Kit", Instrument.Drums, "Punchy Metal Kit"),
+        plain(Instrument.Drums), plain(Instrument.StudioKit), Triple("Natural Studio Kit", Instrument.StudioKit, "Natural Kit"), Triple("Big Room Kit", Instrument.Drums, "Huge Room Kit"), Triple("Metal Kit", Instrument.Drums, "Punchy Metal Kit"),
         plain(Instrument.JazzKit), Triple("Jazz Club Kit", Instrument.JazzKit, "Natural Kit"), Triple("Dusty Break Kit", Instrument.JazzKit, "Dusty Tape"),
         plain(Instrument.DrumMachine), Triple("Lo-Fi Drum Machine", Instrument.DrumMachine, "Dusty Tape"),
     )

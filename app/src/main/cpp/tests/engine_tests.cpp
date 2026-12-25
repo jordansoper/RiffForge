@@ -924,6 +924,66 @@ static double powerAt(const std::vector<float>& b, double from, double to, doubl
     return 2 * std::hypot(re, im) / sum;
 }
 
+static void drumsPlayAsSet() {
+    using P = DrumParam;
+    const auto hit = [](const DrumSetting* set, int n = 38, bool sample = false, float v = 0.9f) {
+        auto e = engine(Instrument::Drums);
+        if (sample) { Arrangement a; a.zones = {{0, n, sine(440, 1)}}; e->setArrangement(a); }
+        e->setDrum(0, n, set);
+        e->post(note(0, n, Articulation::Open, v));
+        return run(*e, 48000);
+    };
+    for (bool sample : {false, true}) {
+        const auto with = [&](std::initializer_list<std::pair<int, float>> values) {
+            DrumSetting s; for (auto [p, v] : values) s.v[size_t(p)] = v;
+            return hit(&s, 38, sample);
+        };
+        const auto plain = hit(nullptr, 38, sample), same = with({});
+        const double was = rms(plain, 0, 24000);
+        double off = 0;
+        for (size_t i = 0; i < plain.size(); ++i) off = std::max(off, double(std::fabs(plain[i] - same[i])));
+        CHECK(was > 0.005 && off < 1e-4);  // nothing set changes nothing
+        CHECK(std::fabs(rms(with({{P::Volume, -12}}), 0, 24000) / was - 0.251) < 0.01);
+        CHECK(rms(with({{P::Length, 60}}), 9600, 24000) < 0.02 * rms(plain, 9600, 24000) + 1e-6);
+        const auto left = with({{P::Pan, -100}});
+        double l = 0, r = 0; for (size_t i = 0; i < 24000; ++i) { l += std::fabs(left[2 * i]); r += std::fabs(left[2 * i + 1]); }
+        CHECK(l > 10 && r < 1e-3);
+        CHECK(rms(with({{P::Attack, 12}}), 0, 480) > 1.8 * rms(plain, 0, 480));
+        CHECK(std::fabs(rms(with({{P::Attack, 12}}), 12000, 24000) / rms(plain, 12000, 24000) - 1) < 0.02);
+        const double tone = sample ? 440 : 0;
+        if (tone > 0) {
+            CHECK(std::fabs(pitch(with({{P::Tune, 12}}), 880) - 880) < 2);
+            CHECK(std::fabs(powerAt(with({{P::MidFreq, 440}, {P::Mid, 6}}), 0.2, 0.6, 440) / powerAt(plain, 0.2, 0.6, 440) - 1.995) < 0.05);
+            CHECK(powerAt(with({{P::Drive, 100}}), 0.2, 0.6, 1320) > 20 * powerAt(plain, 0.2, 0.6, 1320));
+        }
+        for (float x : {-1e9f, 1e9f, NAN}) {
+            DrumSetting wild; wild.v.fill(x);
+            CHECK(sane(hit(&wild, 38, sample)));
+        }
+        DrumSetting mute; mute.mute = true;
+        CHECK(rms(hit(&mute, 38, sample), 0, 48000) < 1e-7);
+    }
+    // A pad can have a piece of another kit, which is still damped as what it is struck as.
+    DrumSetting bell; bell.kit = Instrument::DrumMachine; bell.note = 56;
+    auto e = engine(Instrument::DrumMachine);
+    e->post(note(0, 56));
+    const auto cowbell = run(*e, 24000), swapped = hit(&bell);
+    double off = 0; for (size_t i = 0; i < 48000; ++i) off = std::max(off, double(std::fabs(cowbell[i] - swapped[i])));
+    CHECK(off < 1e-4);
+    DrumSetting ride; ride.note = 51;
+    e = engine(Instrument::Drums); e->setDrum(0, 46, &ride);
+    e->post(note(0, 46)); run(*e, 9600); e->post(note(0, 42, Articulation::Open, 0.05f)); run(*e, 24000);
+    auto rings = engine(Instrument::Drums); rings->setDrum(0, 46, &ride);
+    rings->post(note(0, 46)); run(*rings, 9600); run(*rings, 24000);
+    CHECK(rms(run(*e, 9600), 0, 9600) < 0.3 * rms(run(*rings, 9600), 0, 9600));
+    // Only this track, only this drum, and gone when taken away.
+    e->setDrum(-1, 38, &ride); e->setDrum(0, 128, &ride); e->setDrum(kMaxTracks, 0, &ride);
+    DrumSetting mute; mute.mute = true;
+    e = engine(Instrument::Drums); e->setDrum(1, 38, &mute); e->setDrum(0, 36, &mute); e->setDrum(0, 38, &mute); e->setDrum(0, 38, nullptr);
+    e->post(note(0, 38));
+    CHECK(rms(run(*e, 9600), 0, 9600) > 0.005);
+}
+
 static void synthIsInTuneAndClean() {
     for (int shape = 0; shape < 4; ++shape) for (int key : {33, 57, 81}) {
         auto e = patched({{SP::Osc1Shape, float(shape)}});
@@ -1502,7 +1562,7 @@ static void loadPacks() {
         {Instrument::Strings, "strings"}, {Instrument::Pizzicato, "pizzicato"}, {Instrument::Violin, "violin"}, {Instrument::Trumpet, "trumpet"},
         {Instrument::Trombone, "trombone"}, {Instrument::FrenchHorn, "horn"}, {Instrument::Tuba, "tuba"}, {Instrument::Flute, "flute"},
         {Instrument::Clarinet, "clarinet"}, {Instrument::Oboe, "oboe"}, {Instrument::Bassoon, "bassoon"}, {Instrument::JazzKit, "jazzkit"},
-        {Instrument::DrumMachine, "drummachine"}};
+        {Instrument::DrumMachine, "drummachine"}, {Instrument::StudioKit, "studiokit"}};
     for (const auto& [type, name] : all) {
         const auto bytes = packFile(name);
         InstrumentPack::publish(type, InstrumentPack::load(bytes.data(), bytes.size(), type));
@@ -1533,7 +1593,7 @@ static void everyKeyHasARecording() {
                 if (n >= low && n <= high) CHECK(std::fabs(p.pitch - float(n)) < 3.6f);
             }
     for (int n : {35, 36, 37, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59})
-        for (auto kit : {Instrument::Drums, Instrument::JazzKit, Instrument::DrumMachine})
+        for (auto kit : {Instrument::Drums, Instrument::JazzKit, Instrument::DrumMachine, Instrument::StudioKit})
             CHECK(InstrumentPack::get(kit)->pick(InstrumentPack::Note, n, 0.9f, 0).recording);
     CHECK(!InstrumentPack::get(Instrument::Drums)->pick(InstrumentPack::Note, 90, 0.9f, 0).recording);
 }
@@ -1605,7 +1665,7 @@ int main() {
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
-    samplesPlayFromNotes(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
+    samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
     inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();

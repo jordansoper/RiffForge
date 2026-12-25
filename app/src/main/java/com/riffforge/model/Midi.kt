@@ -29,7 +29,7 @@ private val Instrument.program get() = when (this) {
     Instrument.Strings -> 48; Instrument.Pizzicato -> 45; Instrument.Violin -> 40
     Instrument.Trumpet -> 56; Instrument.Trombone -> 57; Instrument.Tuba -> 58; Instrument.FrenchHorn -> 60
     Instrument.Oboe -> 68; Instrument.Bassoon -> 70; Instrument.Clarinet -> 71; Instrument.Flute -> 73
-    Instrument.JazzKit -> 32; Instrument.DrumMachine -> 25  // on the drum channel, these choose a kit
+    Instrument.JazzKit -> 32; Instrument.DrumMachine -> 25; Instrument.StudioKit -> 8  // on the drum channel, these choose a kit
     Instrument.SynthBass -> 38; Instrument.Pluck -> 84
     Instrument.Synth -> 63   // synth brass
     else -> 0

@@ -98,6 +98,15 @@ void setSynth(JNIEnv* env, jobject, jlong h, jint track, jfloatArray values) {
     env->GetFloatArrayRegion(values, 0, n, v.data());
     for (jsize i = 0; i < n; ++i) target(h).setSynthParam(track, i, v[static_cast<size_t>(i)]);
 }
+void setDrum(JNIEnv* env, jobject, jlong h, jint track, jint note, jint kit, jint from, jboolean mute, jfloatArray values) {
+    if (!values) { target(h).setDrum(track, note, nullptr); return; }
+    riff::DrumSetting s;
+    if (kit >= 0 && kit < static_cast<jint>(riff::Instrument::Count)) s.kit = static_cast<riff::Instrument>(kit);
+    s.note = from;
+    s.mute = mute;
+    env->GetFloatArrayRegion(values, 0, std::min<jsize>(riff::DrumParam::Count, env->GetArrayLength(values)), s.v.data());
+    target(h).setDrum(track, note, &s);
+}
 void synthRanges(JNIEnv* env, jobject, jfloatArray out) {
     std::vector<jfloat> v;
     for (const auto& r : riff::kSynthRanges) v.insert(v.end(), {r.min, r.max, r.def});
@@ -354,7 +363,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
-    METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
+    METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(setDrum, "(JIIIIZ[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
     METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),

@@ -48,7 +48,6 @@ fun UndoItems(vm: DawViewModel, close: () -> Unit) {
 @Composable
 fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
-    var sampling by remember { mutableStateOf(false) }
     var stacking by remember { mutableStateOf(false) }
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
@@ -56,7 +55,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         item("Rename") { renaming = true }
         if (t.instrument.isTrack) item("Duplicate") { vm.duplicateTrack(t.id) }
         item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
-        if (t.instrument.isKit) item("Samples") { sampling = true }
+        if (t.instrument.isKit) item("Edit drum pads") { vm.openPads(t) }
         if (t.instrument.isPatched) item(if (t.instrument == Instrument.Sampler) "Samples" else "Edit synthesizer") { vm.selectTrack(t.id); vm.patchOpen = true; vm.openPlugins() }
         DeleteItem(if (t.instrument.isTrack) "Delete track" else "Delete bus") { onClose(); vm.deleteTrack(t.id) }
         UndoItems(vm, onClose)
@@ -76,7 +75,6 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         }
     }
     if (stacking) StackDialog(vm, t) { stacking = false }
-    if (sampling) SamplesDialog(vm, t) { sampling = false }
     if (renaming) NameDialog("Rename ${if (t.instrument.isTrack) "track" else "bus"}", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }
 

@@ -38,6 +38,7 @@ Not built:
 ## Synthesizer and sampler
 
 - **Synthesizer:** a new instrument under *Synths*, edited on the plug-ins page. Two oscillators (sine, triangle, saw, square with pulse width), sub, noise, FM, up to seven unison voices, a filter of four types with drive and its own envelope, a volume envelope, two LFOs that can run in time with the song, mono and legato with glide. There are 17 patches, and you can save your own. The older synths sound as they did.
+- **Drum pads:** 12 or 16 pads in the Play pane. *Edit pads* (or a right click on a pad) shows what the chosen one plays: which drum it is, and its sound, which can be any piece of any kit or your own recording. Each has volume, pan, tune, length, attack and drive, and an equaliser with low, sweepable mid and high. It can be muted, reset, or given another pad's settings. All of it applies to the drum wherever it plays, in regions, patterns and exports too.
 - **Sampler:** add any number of files at once. *Spread by pitch* puts each on the key it was recorded on, from its sound and its name; *One key each* suits drums and effects. Each sample has a key and velocity range, start and end, loop with a crossfade, reverse, level, pan and tuning. All of them go through the same filter, envelopes and LFOs as the synthesizer.
 - **Slice to keys** cuts a sample at its hits, a key for each piece from C2 up, at most 64.
 - **Every knob of both** can be automated. The knobs of a single sample cannot.
@@ -204,7 +205,8 @@ Besides the presets, guitars and basses can have 3 to 10 strings at any pitch fr
 |---|---|---|
 | Electric Guitar | [FreePats FSBS](https://github.com/freepats/electric-guitar-FSBS-direct), a Fender recorded direct, down to a real low C | CC0 |
 | Bass Guitar | [Karoryfer Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | CC0 |
-| Drum Kit | [Karoryfer Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | CC0 |
+| Drum Kit | [MuldjordKit](https://github.com/sfzinstruments/DrumGizmo.MuldjordKit) by Lars Muldjord, mixed from its microphones | CC BY 4.0 |
+| Studio Kit | [DRSKit](https://github.com/sfzinstruments/DrumGizmo.DRSKit) by the DrumGizmo team and Jes Eiler, mixed from its microphones | CC BY 4.0 |
 | Grand Piano | [Salamander](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm | CC BY 3.0 |
 | Classical Guitar | [FreePats Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | CC0 |
 | Jazz Kit | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | CC0 |

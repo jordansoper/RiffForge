@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 
+#include "Drum.h"
 #include "Dsp.h"
 #include "Instruments.h"
 #include "Synth.h"
@@ -71,6 +72,8 @@ public:
     // `take` counts the times this note has been played, so repeats use different recordings.
     void start(Instrument type, int note, float velocity, Articulation art, const Technique& technique,
                float sampleRate, uint32_t age, unsigned take = 0);
+    // A drum shaped by the player: struck as `note`, it plays what `kit` has at `from`.
+    void startDrum(Instrument kit, int from, int note, float velocity, const DrumTone& tone, float sampleRate, uint32_t age, unsigned take);
     // Moves a ringing string to a new note without picking it again.
     void slur(int note, float velocity, Articulation art, const Technique& technique, uint32_t age, unsigned take = 0);
     // A note of the synthesizer, or of the sampler if there is a zone. `patch` must outlive it, and the zone's sample.
@@ -167,6 +170,7 @@ private:
     bool mBent = false, mFresh = false;
     float mBendGoal = 0.f, mModGoal = 0.f, mBend = 0.f, mMod = 0.f, mModPhase = 0.f;
     float mExtra = 0.f;  // semitones the wheels add
+    DrumTone mShape;  // for drums that were set
     std::array<float, 6> mUnbent{};  // mInc as the note started
 
     const InstrumentPack* mPack = nullptr;  // null for a synthesised voice

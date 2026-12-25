@@ -128,6 +128,27 @@ void EngineCore::setSynthParam(int t, int p, float v) noexcept {
     if (validTrack(t) && p >= 0 && p < SynthParam::Count && std::isfinite(v)) mParams[t].synth[p].store(std::clamp(v, kSynthRanges[p].min, kSynthRanges[p].max), kRelaxed);
 }
 
+void EngineCore::setDrum(int t, int note, const DrumSetting* s) noexcept {
+    if (!validTrack(t) || note < 0 || note > 127) return;
+    auto& d = mParams[t].drums[note];
+    if (s) {
+        d.mute.store(s->mute, kRelaxed);
+        d.kit.store(static_cast<int16_t>(s->kit), kRelaxed);
+        d.note.store(static_cast<int16_t>(s->note), kRelaxed);
+        for (size_t i = 0; i < s->v.size(); ++i) d.v[i].store(std::isfinite(s->v[i]) ? std::clamp(s->v[i], kDrumRanges[i].min, kDrumRanges[i].max) : kDrumRanges[i].def, kRelaxed);
+    }
+    d.set.store(s != nullptr, std::memory_order_release);
+}
+DrumSetting EngineCore::Drum::load() const noexcept {
+    DrumSetting s;
+    s.mute = mute.load(kRelaxed);
+    const int k = kit.load(kRelaxed), n = note.load(kRelaxed);
+    if (k >= 0 && k < static_cast<int>(Instrument::Count) && isKit(static_cast<Instrument>(k))) s.kit = static_cast<Instrument>(k);
+    if (n >= 0 && n <= 127) s.note = n;
+    for (size_t i = 0; i < v.size(); ++i) s.v[i] = v[i].load(kRelaxed);
+    return s;
+}
+
 void EngineCore::setWheel(int t, int wheel, float v) noexcept {
     if (!validTrack(t) || wheel < 0 || wheel >= kWheels || !std::isfinite(v)) return;
     mParams[t].wheels[wheel].store(v, kRelaxed);
@@ -149,7 +170,13 @@ void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const
     auto& voices = mVoices[t];
     const auto type = static_cast<Instrument>(mParams[t].instrument.load(kRelaxed));
     if (isPatched(type)) { playPatch(type, t, note, velocity); return; }
-    if ((isKit(type) && playSample(t, note, velocity)) || !hasVoices(type)) return;
+    if (!hasVoices(type)) return;
+    DrumSetting drum;
+    DrumTone tone;
+    if (isKit(type)) {
+        if (const auto& d = mParams[t].drums[note]; d.set.load(std::memory_order_acquire)) { drum = d.load(); if (!drum.mute) tone = DrumTone(drum, mSampleRate); }
+        if (drum.mute || playSample(t, note, velocity, tone)) return;
+    }
     const bool closedHat = isKit(type) && (note == 42 || note == 44);
 
     const int string = isStringed(type) ? technique.string : kAnyString;
@@ -167,7 +194,8 @@ void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const
         const bool same = string == kAnyString || v.string() == kAnyString ? v.note() == note : v.string() == string;
         if (same || (closedHat && v.note() == 46)) v.damp();
     }
-    freeVoice(t).start(type, note, velocity, art, technique, mSampleRate, mAge++, mTakes[t][note]++);
+    if (tone) freeVoice(t).startDrum(drum.kit == Instrument::Count ? type : drum.kit, drum.note < 0 ? note : drum.note, note, velocity, tone, mSampleRate, mAge++, mTakes[t][note]++);
+    else freeVoice(t).start(type, note, velocity, art, technique, mSampleRate, mAge++, mTakes[t][note]++);
     mChannels[t].idleFrames = 0;
 }
 
@@ -387,7 +415,7 @@ EngineCore::Player& EngineCore::freePlayer() noexcept {
 }
 
 // A drum swapped for a sample. False if the kit's own is to play.
-bool EngineCore::playSample(int t, int note, float velocity) noexcept {
+bool EngineCore::playSample(int t, int note, float velocity, const DrumTone& tone) noexcept {
     const Zone* zone = nullptr;
     for (const auto& z : mSong->zones) if (z.track == t && z.note == note) zone = &z;
     const bool closedHat = note == 42 || note == 44;
@@ -395,7 +423,9 @@ bool EngineCore::playSample(int t, int note, float velocity) noexcept {
         if (p.sample && p.clip < 0 && p.track == t && (p.note == note || (closedHat && p.note == 46))) p.fade(mSampleRate * 0.01f);
     if (!zone) return false;
     for (auto& v : mVoices[t]) if (v.active() && closedHat && v.note() == 46) v.choke();
-    freePlayer() = {zone->sample.get(), -1, t, note, 0.0, zone->sample->rate / mSampleRate, velocity * velocity, 1.f, 0.f};
+    auto& p = freePlayer();
+    p = {zone->sample.get(), -1, t, note, 0.0, zone->sample->rate / mSampleRate * tone.step(), velocity * velocity, 1.f, 0.f};
+    p.tone = tone;
     mChannels[t].idleFrames = 0;
     return true;
 }
@@ -417,6 +447,12 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
         const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
         const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
+        // A drum that was set goes by way of its shaping.
+        std::array<float, kMaxBlock> dryL, dryR;
+        const bool toned = static_cast<bool>(p.tone);
+        if (toned) { std::fill_n(dryL.begin(), n, 0.f); std::fill_n(dryR.begin(), n, 0.f); }
+        float* const outL = toned ? dryL.data() : &ch.left[from];
+        float* const outR = toned ? dryR.data() : &ch.right[from];
         for (int i = from; i < from + n; ++i) {
             const auto k = static_cast<int64_t>(p.pos);
             if (k >= frames) { p.sample = nullptr; break; }
@@ -424,12 +460,13 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
             const int64_t k1 = std::min(k + 1, frames - 1);
             float g = p.gain * p.env;
             if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
-            ch.left[i] += g * (l[k] + f * (l[k1] - l[k]));
-            ch.right[i] += g * (r[k] + f * (r[k1] - r[k]));
+            outL[i - from] += g * (l[k] + f * (l[k1] - l[k]));
+            outR[i - from] += g * (r[k] + f * (r[k1] - r[k]));
             p.pos += p.step;
             p.env = std::min(1.f, p.env + p.slope);
             if (p.env <= 0.f) { p.sample = nullptr; break; }
         }
+        if (toned && !p.tone.mix(dryL.data(), dryR.data(), &ch.left[from], &ch.right[from], n)) p.sample = nullptr;
     }
 }
 

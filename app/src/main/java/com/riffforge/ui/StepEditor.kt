@@ -56,7 +56,7 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
     var mode by remember { mutableStateOf(StepMode.OnOff) }
     var page by remember(region.id) { mutableIntStateOf(0) }
     val set = { key: String?, f: (StepPattern) -> StepPattern -> vm.edit(key) { p -> p.updateRegion(region.id) { r -> r.copy(pattern = r.pattern?.let(f)) } } }
-    val name = { pitch: Int -> if (track.instrument.isKit) DrumNames[pitch] ?: noteName(pitch) else noteName(pitch) }
+    val name = { pitch: Int -> if (track.instrument.isKit) track.drumName(pitch) ?: noteName(pitch) else noteName(pitch) }
     Column(modifier.fillMaxSize().background(Studio.Window)) {
         Row(Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             StepMode.entries.forEach { m -> TextToggle(m.label, "Edit ${m.label.lowercase()}", mode == m, { mode = m }, height = 36.dp) }

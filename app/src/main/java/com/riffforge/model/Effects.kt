@@ -109,7 +109,7 @@ private val Orchestra = setOf(
     Instrument.Strings, Instrument.Pizzicato, Instrument.Violin, Instrument.Trumpet, Instrument.Trombone, Instrument.FrenchHorn, Instrument.Tuba,
     Instrument.Flute, Instrument.Clarinet, Instrument.Oboe, Instrument.Bassoon, Instrument.Harp, Instrument.Marimba, Instrument.Glockenspiel,
 )
-private val Kits = Instrument.entries.filter { it.isKit }.toSet()
+private val Drumming = Instrument.entries.filter { it.isKit }.toSet()
 private val Basses = Instrument.entries.filter { it.isBass }.toSet()
 private val Mixing = setOf(Instrument.Bus, Instrument.Master)
 
@@ -139,14 +139,14 @@ val ChainPresets = listOf(
         fx(EffectType.Eq, 1 to 3, 2 to 500, 3 to -3, 7 to 6000),
     )),
     ChainPreset("Clean Bass", Basses, listOf(fx(EffectType.Compressor, 0 to -20, 4 to 4), fx(EffectType.Eq, 1 to 2, 7 to 5000))),
-    ChainPreset("Natural Kit", Kits, listOf(
+    ChainPreset("Natural Kit", Drumming, listOf(
         fx(EffectType.Compressor, 0 to -12, 1 to 2, 2 to 20, 3 to 120, 4 to 1), fx(EffectType.Reverb, 0 to 35, 1 to 50, 3 to 8),
     )),
-    ChainPreset("Punchy Metal Kit", Kits, listOf(
+    ChainPreset("Punchy Metal Kit", Drumming, listOf(
         fx(EffectType.Compressor, 0 to -14, 1 to 4, 2 to 12, 3 to 90, 4 to 2), fx(EffectType.Eq, 2 to 380, 3 to -2, 4 to 3500, 5 to 1.5, 6 to 1),
         fx(EffectType.Reverb, 0 to 30, 1 to 45, 3 to 10),
     )),
-    ChainPreset("Huge Room Kit", Kits, listOf(
+    ChainPreset("Huge Room Kit", Drumming, listOf(
         fx(EffectType.Reverb, 0 to 58, 1 to 25, 3 to 28), fx(EffectType.Compressor, 0 to -22, 1 to 6, 2 to 20, 4 to 5),
     )),
     ChainPreset("Concert Grand", Pianos, listOf(fx(EffectType.Eq, 0 to 40, 6 to 2), fx(EffectType.Reverb, 0 to 55, 3 to 18))),
@@ -155,7 +155,7 @@ val ChainPresets = listOf(
     ChainPreset("Close and Warm", Orchestra + Pianos + Instrument.NylonGuitar + Instrument.UprightBass, listOf(
         fx(EffectType.Compressor, 0 to -20, 1 to 2.5, 4 to 2), fx(EffectType.Eq, 0 to 40, 1 to 1.5, 6 to -2),
     )),
-    ChainPreset("Dusty Tape", Kits + Pianos + Synths, listOf(
+    ChainPreset("Dusty Tape", Drumming + Pianos + Synths, listOf(
         fx(EffectType.Eq, 0 to 90, 6 to -4, 7 to 6500), fx(EffectType.Overdrive, 0 to 12, 1 to 35, 2 to 0), fx(EffectType.Compressor, 0 to -22, 1 to 4, 4 to 2),
     )),
     ChainPreset("Overdriven Organ", setOf(Instrument.DrawbarOrgan), listOf(
@@ -174,7 +174,7 @@ val ChainPresets = listOf(
     ChainPreset("Clear Vocal", setOf(Instrument.Audio), listOf(
         fx(EffectType.Eq, 0 to 90, 4 to 3500, 5 to 1.5, 6 to 1.5), fx(EffectType.Compressor, 0 to -24, 1 to 3, 2 to 8, 4 to 4), fx(EffectType.DeEsser), fx(EffectType.Reverb, 0 to 45, 2 to 25, 3 to 12),
     )),
-    ChainPreset("Lo-fi", Kits + Pianos + Synths, listOf(fx(EffectType.Crusher, 1 to 10, 2 to 3, 3 to 60), fx(EffectType.Filter, 0 to 4500, 1 to 10, 3 to 0), fx(EffectType.Compressor, 0 to -22, 1 to 4, 4 to 2))),
+    ChainPreset("Lo-fi", Drumming + Pianos + Synths, listOf(fx(EffectType.Crusher, 1 to 10, 2 to 3, 3 to 60), fx(EffectType.Filter, 0 to 4500, 1 to 10, 3 to 0), fx(EffectType.Compressor, 0 to -22, 1 to 4, 4 to 2))),
     ChainPreset("Pulsing Synth", Synths, listOf(fx(EffectType.Filter, 0 to 900, 3 to 55, 6 to 4), fx(EffectType.Tremolo, 1 to 45, 2 to 4), fx(EffectType.Delay, 0 to 3, 3 to 22), fx(EffectType.Image))),
     ChainPreset("Auto Wah", setOf(Instrument.Guitar, Instrument.ElectricPiano, Instrument.Bass, Instrument.SynthBass), listOf(
         fx(EffectType.Filter, 0 to 350, 1 to 65, 2 to 60, 3 to 0, 7 to 1), fx(EffectType.Compressor, 4 to 4),

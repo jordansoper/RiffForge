@@ -97,16 +97,26 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mBent = false; mFresh = true;
     mBendGoal = mModGoal = mBend = mMod = mModPhase = mExtra = 0.f;
     mPatched = false;
+    mShape = {};
     mPack = InstrumentPack::get(type);
     if (mPack) { startRecorded(art, take); return; }
     switch (type) {
         case Instrument::Guitar: case Instrument::NylonGuitar: startString(false, art); break;
         case Instrument::Bass: case Instrument::UprightBass: startString(true, art); break;
-        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: startDrum(); break;
+        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: case Instrument::StudioKit: startDrum(); break;
         case Instrument::Piano: case Instrument::UprightPiano: startPiano(); break;
         default: startSynth(); break;
     }
     std::copy(std::begin(mInc), std::end(mInc), mUnbent.begin());
+}
+
+void Voice::startDrum(Instrument kit, int from, int note, float velocity, const DrumTone& tone, float sr, uint32_t age, unsigned take) {
+    start(kit, from, velocity, Articulation::Open, {}, sr, age, take);
+    mNote = note;
+    mShape = tone;
+    if (!mPack) for (auto& inc : mInc) inc *= tone.step();
+    if (!mPack) mIncFloor *= tone.step();
+    for (auto& t : mTakes) t.step *= tone.step();
 }
 
 void Voice::startPatch(const SynthPatch* patch, const Zone* zone, int note, int from, float velocity, float sr, uint32_t age) {
@@ -155,6 +165,15 @@ void Voice::damp() {
 
 void Voice::render(float* l, float* r, int frames) {
     if (!mActive) return;
+    if (mShape && isKit(mType) && !mPatched) {
+        for (int at = 0; at < frames && mActive; at += kControl) {
+            const int n = std::min(frames - at, kControl);
+            float a[kControl]{}, b[kControl]{};
+            if (mPack) renderRecorded(a, b, n); else renderDrum(a, b, n);
+            if (!mShape.mix(a, b, l + at, r + at, n) || mGate < kSilence) mActive = false;
+        }
+        return;
+    }
     mFresh = false;
     if (mPatched) {
         for (int at = 0; at < frames; at += kControl) {
@@ -180,7 +199,7 @@ void Voice::render(float* l, float* r, int frames) {
     else switch (mType) {
         case Instrument::Guitar: case Instrument::NylonGuitar:
         case Instrument::Bass: case Instrument::UprightBass: renderString(l, r, frames); break;
-        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: renderDrum(l, r, frames); break;
+        case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: case Instrument::StudioKit: renderDrum(l, r, frames); break;
         case Instrument::Piano: case Instrument::UprightPiano: renderPiano(l, r, frames); break;
         default: renderSynth(l, r, frames); break;
     }

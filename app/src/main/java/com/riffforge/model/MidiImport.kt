@@ -17,7 +17,7 @@ private class RawNote(val on: Long, val off: Long, val pitch: Int, val velocity:
 private class RawTrack(val name: String?, val channel: Int, val program: Int, val notes: List<RawNote>, val wheels: Map<Int, List<Pair<Long, Float>>>, val bendRange: Int)
 
 private fun instrumentFor(channel: Int, program: Int) = when {
-    channel == 9 -> when (program) { 24, 25 -> Instrument.DrumMachine; 32, 40 -> Instrument.JazzKit; else -> Instrument.Drums }
+    channel == 9 -> when (program) { 24, 25 -> Instrument.DrumMachine; 32, 40 -> Instrument.JazzKit; 8, 16 -> Instrument.StudioKit; else -> Instrument.Drums }
     program == 1 || program == 3 -> Instrument.UprightPiano
     program in 4..7 -> Instrument.ElectricPiano
     program in 8..11 || program == 14 -> Instrument.Glockenspiel

@@ -70,27 +70,3 @@ fun AudioPicker(vm: DawViewModel, title: String, current: String?, onClose: () -
         dismissButton = { if (current != null) TextButton({ onClose(); onChosen(null) }) { Text("Remove") } },
     )
 }
-
-/** Which file each drum plays. */
-@Composable
-fun SamplesDialog(vm: DawViewModel, track: Track, onClose: () -> Unit) {
-    val errors by AudioController.audioErrors.collectAsState()
-    var note by remember { mutableStateOf<Int?>(null) }
-    AlertDialog(
-        onClose, title = { Text("Drum samples") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item { Text("Swap any drum for a sample of your own.", color = Studio.Dim) }
-                items(DrumNames.keys.toList()) { n ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(DrumNames.getValue(n), Modifier.width(92.dp))
-                        TextToggle(track.samples[n]?.removeSuffix(".wav") ?: "Built-in", "Sample for ${DrumNames.getValue(n)}", track.samples[n] != null, { note = n }, height = 36.dp)
-                    }
-                    track.samples[n]?.let { errors[it] }?.let { Text(it, color = Studio.Record, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
-    )
-    note?.let { n -> AudioPicker(vm, DrumNames.getValue(n), track.samples[n], { note = null }) { vm.setSample(track.id, n, it) } }
-}

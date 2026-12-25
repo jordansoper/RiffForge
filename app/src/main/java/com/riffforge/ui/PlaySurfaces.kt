@@ -57,16 +57,16 @@ private fun SamplerHint(vm: DawViewModel, track: Track, modifier: Modifier) {
     if (open) AddSamplesDialog(vm, track) { open = false }
 }
 
-private data class Touch(val pitches: List<Int>, val lane: Int)
+internal data class Touch(val pitches: List<Int>, val lane: Int)
 
 /**
  * Multi-touch note input. [locate] maps a position to what sounds there. Notes fire on touch-down
  * and retrigger as a finger slides. With [monoLanes], a lane (one string) sounds one note at a time,
  * and moving along it slides the note rather than picking it again.
  */
-private fun Modifier.playable(
+internal fun Modifier.playable(
     vm: DawViewModel, track: Track, sounding: MutableMap<PointerId, Touch>, monoLanes: Boolean = false,
-    velocity: (Offset, IntSize) -> Float, locate: (Offset, IntSize) -> Touch?,
+    onPlay: (Touch) -> Unit = {}, velocity: (Offset, IntSize) -> Float, locate: (Offset, IntSize) -> Touch?,
 ) = pointerInput(track.id, track.instrument, locate) {
     val off = { id: PointerId -> sounding.remove(id)?.pitches?.forEach { p -> if (sounding.values.none { p in it.pitches }) vm.noteOff(track, p) }; Unit }
     awaitEachGesture {
@@ -74,12 +74,14 @@ private fun Modifier.playable(
             do {
                 val e = awaitPointerEvent()
                 e.changes.forEach { c ->
+                    val taken = c.isConsumed  // by a right click
                     c.consume()
-                    val now = if (c.pressed) locate(c.position, size) else null
+                    val now = if (c.pressed && !taken) locate(c.position, size) else null
                     val was = sounding[c.id]
                     if (now == was) return@forEach
                     off(c.id)
                     if (now != null) {
+                        onPlay(now)
                         if (monoLanes) sounding.filterValues { it.lane == now.lane }.keys.toList().forEach(off)
                         val slid = monoLanes && was?.lane == now.lane && vm.articulation == Articulation.Open
                         // Only the fretted note's string is certain; the rest of a chord is fingered later.
@@ -95,7 +97,7 @@ private fun Modifier.playable(
 }
 
 @Composable
-private fun SurfaceBar(content: @Composable RowScope.() -> Unit) = Row(
+internal fun SurfaceBar(content: @Composable RowScope.() -> Unit) = Row(
     Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content,
 )
@@ -225,42 +227,5 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
                 for (f in 1 until frets) label(m, "$f", Offset(f * fw, size.height - 15.dp.toPx()), fw, style, Color(0x99FFFFFF), centered = true)
             }
         } }
-    }
-}
-
-// --- Drum pads ---------------------------------------------------------------------------------------
-
-private val KitPads = listOf(49, 57, 52, 51, 42, 46, 48, 45, 36, 38, 41, 37)
-private val MachinePads = listOf(49, 51, 56, 37, 42, 46, 50, 45, 36, 38, 39, 41)
-
-@Composable
-private fun DrumPads(vm: DawViewModel, track: Track, modifier: Modifier) {
-    val m = rememberTextMeasurer(32)
-    val style = MaterialTheme.typography.labelLarge
-    val sounding = remember(track.id) { mutableStateMapOf<PointerId, Touch>() }
-    val pads = if (track.instrument == Instrument.DrumMachine) MachinePads else KitPads
-    BoxWithConstraints(modifier.background(Studio.Window).padding(6.dp)) {
-        val cols = if (maxWidth > maxHeight * 1.6f) 6 else if (maxWidth > maxHeight * 0.7f) 4 else 3
-        val rows = pads.size / cols
-        val locate = remember(cols, pads) {
-            { at: Offset, size: IntSize ->
-                if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height) null
-                else ((at.y / size.height * rows).toInt() * cols + (at.x / size.width * cols).toInt()).let { Touch(listOf(pads[it.coerceIn(pads.indices)]), it) }
-            }
-        }
-        Canvas(
-            Modifier.fillMaxSize().semantics { contentDescription = "Drum pads" }.playable(vm, track, sounding, velocity = { p, s ->
-                val f = p.y / (s.height.toFloat() / rows); 0.55f + 0.45f * (f - f.toInt())
-            }, locate = locate),
-        ) {
-            val w = size.width / cols; val h = size.height / rows; val gap = 4.dp.toPx(); val r = CornerRadius(10.dp.toPx())
-            pads.forEachIndexed { i, p ->
-                val at = Offset(i % cols * w + gap, i / cols * h + gap); val box = Size(w - 2 * gap, h - 2 * gap)
-                val on = sounding.values.any { it.lane == i }
-                drawRoundRect(if (on) Studio.track(track.slot) else Studio.Raised, at, box, r)
-                drawRoundRect(Studio.track(track.slot).copy(alpha = 0.6f), at, box, r, style = Stroke(1.5.dp.toPx()))
-                label(m, DrumNames[p].orEmpty(), at + Offset(0f, box.height / 2 - 9.dp.toPx()), box.width, style, if (on) Color.Black else Studio.Text, centered = true)
-            }
-        }
     }
 }
