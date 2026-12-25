@@ -57,6 +57,12 @@ class PerformanceTest {
         assertEquals(Articulation.Open, t[0].articulation); assertTrue(t.drop(1).all { it.articulation == Articulation.Legato })
     }
 
+    @Test fun `a trill has its own speed`() {
+        // Two beats at 120 are a second.
+        for (speed in listOf(2f, 5f, 12f, 30f)) assertEquals(speed.toInt(), play(n(0.0, 60, 2.0, e = Expression(trill = 2, trillSpeed = speed))).size)
+        assertEquals(1, play(n(0.0, 60, 2.0, e = Expression(trill = HeldTrill).written)).size)
+    }
+
     @Test fun `strums spread by string and stroke`() {
         fun starts(s: Stroke) = play(*listOf(36, 43, 48).map { n(1.0, it, e = Expression(strum = 20, stroke = s)) }.toTypedArray()).sortedBy { it.pitch }.map { it.start }
         assertEquals(listOf(1.0, 1.04, 1.08), starts(Stroke.Down).map { Math.round(it * 100) / 100.0 })

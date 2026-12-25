@@ -46,7 +46,6 @@ data class PlayNote(
 
 private const val MaxCurvePoints = 12  // Technique::kMaxPoints
 private const val SlurReach = 0.5      // beats a string may have been silent and still be slurred from
-private const val TrillStep = 0.085f   // seconds: about twelve notes a second
 private const val RakeStep = 0.028f
 
 fun List<CurvePoint>.at(t: Float): Float {
@@ -181,7 +180,7 @@ private fun Struck.perform(slot: Int, open: List<Int>, beat: Float): List<PlayNo
         }
     }
     val pieces = when {
-        e.trill > 0 -> max(1, floor(seconds / TrillStep).toInt())
+        e.trill > 0 -> max(1, floor(seconds * e.trillSpeed.coerceIn(TrillSpeeds) + 1e-4f).toInt())
         e.tremolo > 0 -> max(1, (length * e.tremolo - Eps).let { floor(it).toInt() + 1 })
         else -> 1
     }

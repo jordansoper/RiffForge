@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import com.riffforge.model.Articulation
 import com.riffforge.ui.DawViewModel
 import org.junit.After
 import org.junit.Before
@@ -28,7 +29,7 @@ class SilentEngine {
     /** The real ones. */
     @Implementation fun synthRanges(out: FloatArray) { synthTable().flatten().forEachIndexed { i, v -> out[i] = v } }
     @Implementation fun setDrum(target: Long, track: Int, note: Int, kit: Int, piece: Int, mute: Boolean, values: FloatArray?) { if (values == null) drums -= track to note else drums[track to note] = Triple(kit, piece, mute) to values.toList() }
-    @Implementation fun noteOn(track: Int, note: Int, velocity: Float, articulation: Int, technique: FloatArray): Boolean { struck += note; return true }
+    @Implementation fun noteOn(track: Int, note: Int, velocity: Float, articulation: Int, technique: FloatArray): Boolean { struck += note; how += Articulation.entries[articulation]; return true }
     @Implementation fun isPlaying() = playing
     @Implementation fun position() = position
     @Implementation fun loadSample(path: String): String? = null
@@ -59,6 +60,8 @@ class SilentEngine {
         /** The pieces of kits that were set, by channel and key, and every note played by hand. */
         val drums: MutableMap<Pair<Int, Int>, Pair<Triple<Int, Int, Boolean>, List<Float>>> = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, Pair<Triple<Int, Int, Boolean>, List<Float>>>()
         val struck: MutableList<Int> = java.util.Collections.synchronizedList(ArrayList())
+        /** How each of them was. */
+        val how: MutableList<Articulation> = java.util.Collections.synchronizedList(ArrayList())
         val flexed: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
         /** Where the song is, for a test that plays or records. */
         @Volatile var playing = false
@@ -82,7 +85,7 @@ abstract class AppTest {
     // The playhead is polled on every frame, so the app is never idle: time moves only when told to.
     @Before fun start() { app.mainClock.autoAdvance = false; settle() }
     /** AndroidX keeps the first application it sees, which would open the last test's files. */
-    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; SilentEngine.wave = null; SilentEngine.flexed.clear(); SilentEngine.struck.clear(); ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
+    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; SilentEngine.wave = null; SilentEngine.flexed.clear(); SilentEngine.struck.clear(); SilentEngine.how.clear(); ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }

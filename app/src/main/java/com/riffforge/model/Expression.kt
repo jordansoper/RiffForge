@@ -12,6 +12,10 @@ enum class Whammy(val label: String, val tag: String) { None("None", ""), Dip("D
 /** Ordinals are shared with Technique::Stroke in cpp/core/Types.h. */
 enum class Stroke(val label: String, val tag: String) { Auto("Auto", ""), Down("Down", "↓"), Up("Up", "↑") }
 
+/** For playing by hand: a trill only between two fingers on a string, however far apart they are. */
+const val HeldTrill = -1
+val TrillSpeeds = 2f..30f
+
 /** What happens to a guitar or bass note besides how it is struck ([Articulation]). */
 @Serializable
 data class Expression(
@@ -22,7 +26,7 @@ data class Expression(
     val slideIn: SlideIn = SlideIn.None,
     val slideOut: SlideOut = SlideOut.None,
     val whammy: Whammy = Whammy.None,
-    /** Semitones up to the trilled note, 0 for none. */
+    /** Semitones up to the trilled note, 0 for none, or [HeldTrill]. */
     val trill: Int = 0,
     /** Picks per beat, 0 for none. */
     val tremolo: Int = 0,
@@ -33,7 +37,12 @@ data class Expression(
     val rake: Boolean = false,
     /** Milliseconds between the strings of a chord, 0 for all at once. */
     val strum: Int = 0,
+    /** Notes a second. */
+    val trillSpeed: Float = 12f,
 ) {
+    /** As a note can have it. */
+    val written get() = if (trill < 0) copy(trill = 0) else this
+
     /** Short marks for the editors, in reading order. */
     val marks: String get() = listOfNotNull(
         stroke.tag, "rake".takeIf { rake }, "strum".takeIf { strum > 0 }, slideIn.tag,

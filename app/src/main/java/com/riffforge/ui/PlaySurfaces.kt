@@ -61,11 +61,10 @@ internal data class Touch(val pitches: List<Int>, val lane: Int)
 
 /**
  * Multi-touch note input. [locate] maps a position to what sounds there. Notes fire on touch-down
- * and retrigger as a finger slides. With [monoLanes], a lane (one string) sounds one note at a time,
- * and moving along it slides the note rather than picking it again.
+ * and retrigger as a finger slides. For strings see [fretting].
  */
 internal fun Modifier.playable(
-    vm: DawViewModel, track: Track, sounding: MutableMap<PointerId, Touch>, monoLanes: Boolean = false,
+    vm: DawViewModel, track: Track, sounding: MutableMap<PointerId, Touch>,
     onPlay: (Touch) -> Unit = {}, velocity: (Offset, IntSize) -> Float, locate: (Offset, IntSize) -> Touch?,
 ) = pointerInput(track.id, track.instrument, locate) {
     val off = { id: PointerId -> sounding.remove(id)?.pitches?.forEach { p -> if (sounding.values.none { p in it.pitches }) vm.noteOff(track, p) }; Unit }
@@ -82,12 +81,7 @@ internal fun Modifier.playable(
                     off(c.id)
                     if (now != null) {
                         onPlay(now)
-                        if (monoLanes) sounding.filterValues { it.lane == now.lane }.keys.toList().forEach(off)
-                        val slid = monoLanes && was?.lane == now.lane && vm.articulation == Articulation.Open
-                        // Only the fretted note's string is certain; the rest of a chord is fingered later.
-                        now.pitches.forEachIndexed { i, p ->
-                            vm.noteOn(track, p, velocity(c.position, size), if (slid) Articulation.Slide else vm.articulation, (now.lane + i).takeIf { monoLanes }, i == 0)
-                        }
+                        now.pitches.forEach { p -> vm.noteOn(track, p, velocity(c.position, size), vm.articulation) }
                         sounding[c.id] = now
                     }
                 }
@@ -179,7 +173,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
     val strings = track.strings
     val m = rememberTextMeasurer(64)
     val style = MaterialTheme.typography.labelSmall
-    val sounding = remember(track.id) { mutableStateMapOf<PointerId, Touch>() }
+    val sounding = remember(track.id) { mutableStateMapOf<Int, Fretted>() }
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
             extra()
@@ -204,7 +198,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
             }
             Canvas(
                 Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Fretboard" }
-                    .playable(vm, track, sounding, monoLanes = true, velocity = { _, _ -> 0.9f }, locate = locate),
+                    .fretting(vm, track, sounding, locate),
             ) {
                 val fw = size.width / frets; val sh = size.height / strings.size
                 drawRect(Brush.verticalGradient(listOf(Color(0xFF3A2A20), Color(0xFF2A1D16))))
@@ -214,12 +208,12 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
                     val dots = when (f % 12) { 3, 5, 7, 9 -> 1; 0 -> 2; else -> 0 }
                     for (k in 1..dots) drawCircle(Color(0x40FFFFFF), 6.dp.toPx(), Offset((f + 0.5f) * fw, size.height * k / (dots + 1)))
                 }
-                val down = sounding.values.toList()
+                val down = sounding.toMap()
                 strings.forEachIndexed { s, open ->
                     val y = (strings.size - 1 - s + 0.5f) * sh
                     drawLine(Color(0xFFC9C6BC), Offset(0f, y), Offset(size.width, y), (1f + 2.6f * (1f - s.toFloat() / strings.size).pow(1.3f)).dp.toPx())
                     for (f in 0 until frets) {
-                        val on = down.any { it.lane == s && it.pitches[0] == open + f }
+                        val on = down[s]?.let { open + f == it.pitches[0] || it.trill > 0 && open + f == it.pitches[0] + it.trill } == true
                         if (on) drawCircle(Studio.track(track.slot), 17.dp.toPx(), Offset((f + 0.5f) * fw, y))
                         if (on || f == 0) label(m, noteName(open + f), Offset(f * fw, y - (if (on) 6 else 18).dp.toPx()), fw, style, Color.White, centered = true)
                     }

@@ -46,6 +46,7 @@ Not built:
 
 ## Wheels and recorded automation
 
+- **Fretboard:** each string sounds one note, that of the highest finger on it, so a second finger hammers on and lifting it pulls off. *More > Trill* trills between two fingers on a string, or a set number of frets above one, at 2 to 30 notes a second or in time with the song.
 - **Wheels:** pitch bend and mod wheel are beside the keyboard and the fretboard (*Wheels* turns them on when folded). Bend springs back; its range is set per track, from 1 to 24 semitones. A MIDI keyboard's bend, mod wheel, expression pedal and channel pressure do the same. Mod wheel and pressure add vibrato, expression is volume before the plug-ins. Drum kits ignore bend.
 - **Recording:** moves are recorded into the region with the notes, and each take keeps its own. A pass with no notes adds its moves to the regions already there. External MIDI tracks also record and send other controllers.
 - **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.

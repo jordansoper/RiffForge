@@ -118,7 +118,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** What new notes get. The selection, if any, has its own. */
     var articulation by mutableStateOf(Articulation.Open)
     var expression by mutableStateOf(Expression())
-    val newExpression get() = if (track?.instrument?.isStringed == true) expression else Expression()
+    val newExpression get() = if (track?.instrument?.isStringed == true) expression.written else Expression()
     var showTechniques by mutableStateOf(false)
     var metronome by mutableStateOf(true); private set
     var countIn by mutableStateOf(true)
@@ -1495,7 +1495,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
 
     private fun liveNote(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int?) =
-        Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression else Expression())
+        Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression.written else Expression())
     private fun sound(t: Track, n: Note) {
         if (latched(t)) latches.getOrPut(t.id) { t to Latch() }.second.press(n.pitch).forEach { AudioController.noteOff(t.slot, it) }
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
@@ -1508,6 +1508,43 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private fun lapAt(beat: Double): Int {
         val half = (project.loopEnd - project.loopStart) / 2
         return live.laps + if (!project.loopOn || !live.playing) 0 else if (beat < live.beat - half) 1 else if (beat > live.beat + half) -1 else 0
+    }
+
+    /** The trill that is set for playing by hand. An arpeggiator has its own idea of what to do with held notes. */
+    fun liveTrill(t: Track) = if (project.track(t.id)?.arping != null) 0 else expression.trill
+
+    /** A note going up and down until it is stopped. It is recorded as one note that trills. */
+    inner class Trill internal constructor(private val t: Track, private val low: Int, private val job: Job) {
+        fun stop() {
+            synchronized(trillLock) { job.cancel() }
+            AudioController.noteOff(t.slot, low + by)
+            noteOff(t, low)
+        }
+        internal var by = 0
+    }
+    private val trillLock = Any()
+    /** Trills from [low] up by [by] semitones. If the string is [ringing], the upper note is hammered on at once. */
+    fun trill(t: Track, low: Int, by: Int, a: Articulation, string: Int, ringing: Boolean): Trill {
+        val first = liveNote(t, low, 0.9f, a, string)
+        remember(t, first.copy(articulation = if (ringing) Articulation.Legato else a, expression = first.expression.copy(trill = by)), heardBeat(), true)
+        fun play(high: Boolean, n: Note) {
+            AudioController.noteOn(t.slot, if (high) low + by else low, n.velocity, n.articulation, n.liveTechnique())
+            AudioController.noteOff(t.slot, if (high) low else low + by)
+        }
+        val next = first.copy(articulation = Articulation.Legato, expression = Expression())
+        play(ringing, if (ringing) next else first)
+        val job = viewModelScope.launch(Dispatchers.Default) {
+            var high = ringing
+            var due = System.nanoTime()
+            while (true) {
+                // Read each time, so a change of speed is heard at once. Kept to the clock, so that it stays even.
+                due += (1e9 / expression.trillSpeed.coerceIn(TrillSpeeds)).toLong()
+                delay(((due - System.nanoTime()) / 1_000_000).coerceAtLeast(1))
+                high = !high
+                synchronized(trillLock) { if (coroutineContext[Job]?.isActive != false) play(high, next) }
+            }
+        }
+        return Trill(t, low, job).also { it.by = by }
     }
 
     fun noteOff(t: Track, pitch: Int) {
