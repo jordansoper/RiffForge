@@ -9,7 +9,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.riffforge.audio.AudioController
 import com.riffforge.audio.NativeEngine
+import com.riffforge.desktop.Chord
+import com.riffforge.desktop.Command
 import com.riffforge.desktop.Desktop
+import com.riffforge.desktop.Keymap
 import com.riffforge.desktop.Shortcuts
 import com.riffforge.model.*
 import com.riffforge.platform.Host
@@ -174,12 +177,41 @@ class DesktopTest {
         press(Key.K, ctrl = true); app.runOnUiThread { assertTrue(keys!!.piano) }
         assertTrue(press(Key.A, up = false)); press(Key.X); app.runOnUiThread { assertEquals(60, keys!!.lowest) }
         assertTrue(app.runOnUiThread { keys!!.first(KeyEvent(Key.A, KeyEventType.KeyUp)) })  // the note it began, not one of the new octave
-        settle(); picture("desktop-piano"); app.onNodeWithText("Musical typing", substring = true).assertExists()
+        settle(); picture("desktop-piano"); app.onNodeWithContentDescription("Musical typing keyboard").assertIsDisplayed()
+        app.onNodeWithContentDescription("Typing piano").performMouseInput { moveTo(Offset(5f, 100f)); press() }; settle()
+        app.runOnUiThread { assertEquals(setOf(60), keys!!.down) }
+        app.onNodeWithContentDescription("Typing piano").performMouseInput { release() }; settle(); app.runOnUiThread { assertTrue(keys!!.down.isEmpty()) }
+        press(Key.K, ctrl = true); settle(); app.onNodeWithContentDescription("Musical typing keyboard").assertDoesNotExist()
+    }
+
+    @Test fun shortcutsCanBeChanged() {
+        show(); drums()
+        press(Key.Six); app.runOnUiThread { assertEquals(Pane.Plugins, vm.pane); keys!!.showPage() }; settle(); picture("desktop-shortcuts")
+        // While the page is open the keys are not commands.
+        assertFalse(press(Key.C)); app.runOnUiThread { assertFalse(vm.project.loopOn) }
+        app.onNodeWithContentDescription("Shortcut for Cycle on or off: C").performScrollTo().performClick(); settle()
+        press(if (mac) Key.MetaLeft else Key.CtrlLeft); app.runOnUiThread { assertNotNull("held keys wait for another", keys!!.asking) }
+        press(Key.R); settle(); picture("desktop-shortcuts-changed")
+        app.onNodeWithContentDescription("Shortcut for Record: None").assertExists(); app.onNodeWithText("It was Record", substring = true).assertExists()
+        // Kept for the next time.
+        assertEquals(Command.Cycle, Keymap(host.settings).find(Chord(Key.R)))
+        assertEquals(Command.Cycle, Keymap(Host().settings).find(Chord(Key.R)))
+        app.onNodeWithContentDescription("Shortcut for Metronome: K").performScrollTo().performClick(); settle(); press(Key.Escape); settle()
+        app.onNodeWithContentDescription("Shortcut for Metronome: K").assertExists()
+        app.onNodeWithText("Close").performClick(); settle()
+        press(Key.R); app.runOnUiThread { assertTrue(vm.project.loopOn); assertFalse(vm.recording) }; assertFalse(press(Key.C))
+        app.runOnUiThread { keys!!.map.reset(Command.Record); assertEquals(Command.Record, keys!!.map.find(Chord(Key.R))); keys!!.map.resetAll(); assertFalse(keys!!.map.anyChanged) }
+        assertFalse(Keymap(Host().settings).anyChanged)
+    }
+
+    @Test fun everyShortcutIsOneCommand() {
+        val all = Command.entries.flatMap { it.usual }; assertEquals(all.size, all.distinct().size)
+        all.forEach { assertEquals(it, Chord.read(it.saved())) }
     }
 
     @Test fun settingsShowDevicesAndKeys() {
         app.setContent { RiffForgeTheme { SettingsDialog {} } }; settle(); picture("desktop-settings")
         app.onAllNodesWithText("System default").assertCountEquals(2)
-        app.onNodeWithText("Musical typing").assertExists()
+        app.onNodeWithText("Musical typing keyboard").assertExists()
     }
 }

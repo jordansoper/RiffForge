@@ -317,8 +317,9 @@ private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord:
 fun MotionEditor(vm: DawViewModel, track: Track, region: Region, motion: Motion, modifier: Modifier = Modifier) {
     DisposableEffect(Unit) { onDispose { vm.hushed() } }
     Column(modifier.fillMaxSize().background(Studio.Window).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Chords: ${motion.pattern.name}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Text("Chords: ${motion.pattern.name}", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Flow {
+            NotesButton(vm)
             TextToggle("Choose chords", "Open the chords page", false, { vm.pane = Pane.Chords }, height = 40.dp, padding = 12.dp)
             ConvertMenu(vm, region)
         }

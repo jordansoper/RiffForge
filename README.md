@@ -86,7 +86,7 @@ cmake -S app/src/main/cpp/tests -B build-host && cmake --build build-host && cte
 
 The desktop app is the same app: same screens, sounds and project format, and the same engine playing through WASAPI, Core Audio, or PulseAudio, JACK or ALSA. Its projects are in `%APPDATA%\RiffForge`, `~/Library/Application Support/RiffForge` or `~/.local/share/riffforge`. Projects are not yet passed between a phone and a computer.
 
-What a computer adds: a right click for whatever holding a finger does, the wheel to scroll (sideways with Shift, zoom with Ctrl or ⌘, track height with Alt), boxes drawn with the mouse to select regions, Logic's keys for the common commands, musical typing (Ctrl+K or ⌘K), and a choice of audio devices and buffer size. The keys are listed in the settings.
+What a computer adds: a right click for whatever holding a finger does, the wheel to scroll (sideways with Shift, zoom with Ctrl or ⌘, track height with Alt), boxes drawn with the mouse to select regions, Logic's keys for the common commands, a piano along the bottom of the window that the letters play (Ctrl+K or ⌘K), and a choice of audio devices and buffer size. Help > Keyboard Shortcuts lists every command and lets you change its keys.
 
 The packages are not signed, so Windows and macOS warn about them. On Windows choose *More info*, then *Run anyway*. On macOS try to open it once, then allow it in System Settings, Privacy & Security. It needs macOS 12 or later, or a 64-bit Windows 10 or Linux.
 

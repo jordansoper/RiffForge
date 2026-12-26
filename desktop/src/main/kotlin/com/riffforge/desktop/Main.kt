@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.FrameWindowScope
+import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
@@ -46,6 +48,7 @@ private var lock: Any? = null
 
 fun main() {
     System.setProperty("apple.awt.application.name", "RiffForge")
+    System.setProperty("apple.laf.useScreenMenuBar", "true")
     System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua")
     val host = Host.instance
     val file = RandomAccessFile(File(host.files, "open"), "rw")
@@ -63,12 +66,22 @@ fun main() {
             onPreviewKeyEvent = { keys?.first(it) == true }, onKeyEvent = { keys?.last(it) == true },
         ) {
             LaunchedEffect(Unit) { window.minimumSize = Dimension(400, 560) }
+            keys?.let { HelpMenu(it) }
             Desktop(host) { keys = it }
         }
     }
     AudioController.stop()
     Thread.sleep(150)  // for the last note to be let go of
     exitProcess(0)
+}
+
+/** The keys are only written beside the items: [Shortcuts] is what listens for them, and must not hear them twice. */
+@Composable
+private fun FrameWindowScope.HelpMenu(keys: Shortcuts) = MenuBar {
+    Menu("Help", mnemonic = 'H') {
+        Item("Keyboard Shortcuts…", onClick = keys::showPage)
+        CheckboxItem("Musical Typing Keyboard   ${keys.map.text(Command.Typing)}", keys.piano, onCheckedChange = { keys.togglePiano() })
+    }
 }
 
 /** Uses the devices chosen in the settings. */
@@ -78,7 +91,7 @@ internal fun chooseDevices(host: Host) = host.settings.run { NativeDesktop.choos
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun Desktop(host: Host, vm: DawViewModel = viewModel { DawViewModel(host) }, onKeys: (Shortcuts) -> Unit) {
-    val keys = remember(vm) { Shortcuts(vm).also(onKeys) }
+    val keys = remember(vm) { Shortcuts(vm, Keymap(host.settings)).also(onKeys) }
     val usual = LocalViewConfiguration.current
     // A mouse is steadier than a finger.
     val steady = remember(usual) { object : ViewConfiguration by usual { override val touchSlop get() = usual.touchSlop / 6 } }
@@ -86,11 +99,14 @@ internal fun Desktop(host: Host, vm: DawViewModel = viewModel { DawViewModel(hos
         // While a name is being typed its letters are not commands.
         InterceptPlatformTextInput({ request, next -> keys.typing = true; try { next.startInputMethod(request) } finally { keys.typing = false } }) {
             RiffForgeTheme {
-                Box {
-                    DawApp(host, vm)
-                    if (keys.piano) PianoHint(keys, Modifier.align(Alignment.BottomCenter))
-                    Toast(Modifier.align(Alignment.BottomCenter))
+                Column {
+                    Box(Modifier.weight(1f)) {
+                        DawApp(host, vm)
+                        Toast(Modifier.align(Alignment.BottomCenter))
+                    }
+                    if (keys.piano) TypingKeyboard(vm, keys)
                 }
+                if (keys.page) ShortcutsPage(keys)
             }
         }
     }
@@ -100,10 +116,6 @@ internal fun Desktop(host: Host, vm: DawViewModel = viewModel { DawViewModel(hos
 private fun Note(text: String, modifier: Modifier) = Text(
     text, modifier.padding(16.dp).background(Studio.Raised, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Studio.Text,
 )
-
-@Composable
-private fun PianoHint(keys: Shortcuts, modifier: Modifier) =
-    Note("Musical typing: A to ' play from ${com.riffforge.model.noteName(keys.lowest)}, Z and X change the octave, C and V the velocity (${keys.velocity}). ${Command}K ends it.", modifier)
 
 @Composable
 private fun Toast(modifier: Modifier) {

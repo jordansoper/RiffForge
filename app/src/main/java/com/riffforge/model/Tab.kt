@@ -30,7 +30,7 @@ fun fingering(notes: List<Note>, strings: List<Int>): Map<Long, Fret> {
         val taken = HashSet<Int>()
         fun place(n: Note, s: Int) {
             taken += s
-            ringsUntil[s] = n.end
+            ringsUntil[s] = if (n.expression.letRing) Double.POSITIVE_INFINITY else n.end
             result[n.id] = Fret(s, n.pitch - strings[s])
         }
         val (chosen, open) = strum.partition { n -> n.string != null && n.string in strings.indices && n.pitch - strings[n.string] in 0..MaxFret }

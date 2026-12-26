@@ -717,7 +717,14 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private val latches = java.util.concurrent.ConcurrentHashMap<Long, Pair<Track, Latch>>()
     private fun latched(t: Track) = t.instrument.hasAudio && project.track(t.id)?.arping?.latch == true
     /** Lets go of a key, unless it is to go on by itself. */
-    private fun lift(t: Track, pitch: Int) { if (latches[t.id]?.second?.lift(pitch, latched(t)) != false) AudioController.noteOff(t.slot, pitch) }
+    private fun lift(t: Track, pitch: Int) {
+        if (latches[t.id]?.second?.lift(pitch, latched(t)) == false) return
+        if (ringing.computeIfPresent(t.slot to pitch) { _, _ -> true } == null) AudioController.noteOff(t.slot, pitch)
+    }
+    /** Notes played with Let ring, by slot and pitch, which go on after their key or finger is lifted, and whether it has been. MIDI threads come here too. */
+    private val ringing = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, Boolean>()
+    /** Lets go of what only rings on. What is still held stops when it is lifted. */
+    private fun endRinging() = ringing.keys.toList().forEach { k -> if (ringing.remove(k) == true) AudioController.noteOff(k.first, k.second) }
     private fun unlatch(which: (Track) -> Boolean) = latches.values.forEach { (t, l) -> if (which(t)) l.clear().forEach { AudioController.noteOff(t.slot, it) } }
 
     /** The region whose fades are being set. */
@@ -735,6 +742,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Shows the notes of a take folder in the piano roll instead of its takes. */
     var takeNotes by mutableStateOf(false)
+    /** Whether regions made from chords, a pattern or a session player open as their notes. Changing a note makes one an ordinary region. */
+    var madeNotes by mutableStateOf(false)
     /** Show an audio track's input in the editor instead of the region that is selected. */
     var showInput by mutableStateOf(false)
     fun flexToMidi() {
@@ -988,7 +997,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Changes the selected notes, each keeping its other techniques, or else what new notes get. */
     fun changeExpression(f: (Expression) -> Expression) {
-        if (shownNote == null) expression = f(expression) else changeNotes { it.copy(expression = f(it.expression)) }
+        if (shownNote == null) { expression = f(expression); if (!expression.letRing) endRinging() } else changeNotes { it.copy(expression = f(it.expression)) }
     }
 
     fun alternateStrokes() { regionId?.let { r -> edit { it.alternateStrokes(r, notes) } } }
@@ -1074,7 +1083,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     private fun audition(t: Track, played: List<Note>) {
         played.forEach { AudioController.noteOn(t.slot, it.pitch, it.velocity, it.articulation, it.liveTechnique()) }
-        viewModelScope.launch { delay(if (expression == Expression()) 250 else 600); played.forEach { AudioController.noteOff(t.slot, it.pitch) } }
+        viewModelScope.launch { delay(if (played.any { it.expression.letRing }) 2000 else if (expression == Expression()) 250 else 600); played.forEach { AudioController.noteOff(t.slot, it.pitch) } }
     }
 
     fun noteAtCursor(): Note? {
@@ -1228,6 +1237,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     fun stop() {
         unlatch { true }
+        endRinging()
         finishRides()
         val take = take
         if (take != null) { val at = heardBeat(); finishTake(take); endJam(at); return }
@@ -1619,6 +1629,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private fun liveNote(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int?) =
         Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression.written else Expression())
     private fun sound(t: Track, n: Note) {
+        // An arpeggiator has to be told which keys are down.
+        if (n.expression.letRing && project.track(t.id)?.arping == null) ringing[t.slot to n.pitch] = false else ringing -= t.slot to n.pitch
         if (latched(t)) latches.getOrPut(t.id) { t to Latch() }.second.press(n.pitch).forEach { AudioController.noteOff(t.slot, it) }
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
     }

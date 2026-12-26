@@ -6,7 +6,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.riffforge.desktop.ShortcutList
+import com.riffforge.desktop.Command
+import com.riffforge.desktop.Keymap
+import com.riffforge.desktop.MouseList
 import com.riffforge.desktop.chooseDevices
 import com.riffforge.ui.SettingsSection
 import com.riffforge.ui.TextToggle
@@ -31,7 +33,9 @@ fun PlatformSettings() {
         Text("A small buffer answers sooner. Use a larger one if the sound breaks up.", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
     }
     SettingsSection("Keys and mouse") {
-        ShortcutList.forEach { (keys, what) -> Row(Modifier.fillMaxWidth()) { Text(keys, Modifier.width(150.dp), color = Studio.Dim); Text(what, Modifier.weight(1f), color = Studio.Text) } }
+        val map = remember { Keymap(host.settings) }
+        Text("To change these, choose Keyboard Shortcuts in the Help menu.", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
+        (Command.entries.map { map.text(it) to it.label } + MouseList).forEach { (keys, what) -> Row(Modifier.fillMaxWidth()) { Text(keys, Modifier.width(150.dp), color = Studio.Dim); Text(what, Modifier.weight(1f), color = Studio.Text) } }
     }
 }
 

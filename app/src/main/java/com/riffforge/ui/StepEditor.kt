@@ -68,6 +68,7 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
             TextToggle("Crash first", "Start with a crash", pattern.crash != null, { set(null) { it.copy(crash = if (it.crash == null) 49 else null) } }, height = 36.dp)
         }
         Choice("Human feel", humanName(pattern.human), HumanFeels.map { humanName(it) to it }) { h -> set(null) { it.copy(human = h) } }
+        NotesButton(vm, 36.dp)
         TextToggle("To MIDI", "Convert to MIDI region", false, { vm.edit { it.toMidiRegion(region.id) } }, height = 36.dp)
     }
 }

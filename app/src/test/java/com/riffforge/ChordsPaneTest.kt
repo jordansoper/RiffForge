@@ -44,6 +44,21 @@ class ChordsPaneTest : AppTest() {
     @Test fun `unfolded, chords and a pattern make music`() = compose("unfolded")
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, chords and a pattern make music`() = compose("folded")
 
+    @Test fun `chords open in the piano roll and are chords again`() {
+        press("Cancel"); vm.edit { it.addTrack(Instrument.Piano) }; vm.selectTrack(vm.project.tracks[0].id); settle(); tap("Chords")
+        app.onAllNodesWithContentDescription("Add C")[0].performClick(); settle(); tap("Put in the song on Grand Piano")
+        vm.selectRegion(vm.project.tracks[0].regions[0].id); vm.pane = Pane.Roll; settle()
+        tap("Show the notes in the piano roll"); picture("chords-notes")
+        app.onNode(hasContentDescription("Note grid.", substring = true)).assertExists(); assertNotNull(vm.region!!.motion)
+        tap("Show chords"); app.onNode(hasContentDescription("Note grid.", substring = true)).assertDoesNotExist()
+        tap("Show the notes in the piano roll")
+        // Changing a note keeps the rest, and Undo gives the chords back.
+        val n = vm.region!!.notes; app.runOnUiThread { vm.notes = setOf(n[0].id); vm.changeNotes { it.copy(pitch = it.pitch + 1) } }; settle()
+        assertNull(vm.region!!.motion); assertEquals(n.size, vm.region!!.notes.size); assertEquals(n[0].pitch + 1, vm.region!!.notes.find { it.id == n[0].id }!!.pitch)
+        app.onNode(hasContentDescription("Show chords")).assertDoesNotExist()
+        app.runOnUiThread { vm.undo() }; settle(); assertNotNull(vm.region!!.motion)
+    }
+
     @Test fun `what is changed is heard while it plays`() {
         press("Cancel"); vm.edit { it.addTrack(Instrument.Piano).addTrack(Instrument.Bass) }; vm.selectTrack(vm.project.tracks[0].id); settle(); tap("Chords")
         for (c in listOf("C", "F")) { app.onAllNodesWithContentDescription("Add $c")[0].performClick(); settle() }

@@ -140,12 +140,13 @@ private fun Project.performStrings(t: Track): List<PlayNote> {
         order.forEachIndexed { i, k -> k.start = min(first + i * ms / 1000.0 / beat(first), k.end - MinNoteLength / 2) }
     }
 
+    takes.forEach { if (it.note.expression.letRing) it.end = it.limit }
+
     // Each string plays one note at a time, and slurred notes grow out of the one before.
     takes.filter { it.string != null }.groupBy { it.string }.values.forEach { string ->
         val line = string.sortedBy { it.start }
         line.forEachIndexed { i, k ->
             val next = line.getOrNull(i + 1)
-            if (k.note.expression.letRing) k.end = k.limit
             if (next == null) return@forEachIndexed
             val slurred = next.note.articulation.isSlur && next.start - k.end <= SlurReach
             if (slurred || k.end > next.start) k.end = next.start

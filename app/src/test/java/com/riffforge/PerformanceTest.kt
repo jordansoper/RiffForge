@@ -80,6 +80,12 @@ class PerformanceTest {
         assertEquals(2.0, r[0].end, 0.0); assertEquals(4.0, r[1].end, 0.0)
     }
 
+    @Test fun `ringing notes are given strings of their own`() {
+        val e = Expression(letRing = true)
+        val r = play(n(0.0, 52, 0.5, e = e), n(0.5, 48, 0.5, e = e))  // both lie best on the third string
+        assertEquals(2, r.map { it.technique.string }.distinct().size); assertTrue(r.all { it.end == 4.0 })
+    }
+
     @Test fun `strokes alternate by chord`() {
         val p = play().let { listOf(36, 43).fold(base) { q, x -> q.addNote(id, n(0.0, x)) }.addNote(id, n(1.0, 36)).addNote(id, n(2.0, 36)) }
         val r = p.tracks[0].regions[0]

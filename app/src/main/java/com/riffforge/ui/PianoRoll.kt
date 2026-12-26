@@ -61,7 +61,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     vm.region?.let { r -> if (r.isFolder && (r.isAudio || !vm.takeNotes)) { TakeEditor(vm, track, r, modifier); return } }
     vm.region?.let { r -> if (r.clip != null && !vm.showInput) { FlexEditor(vm, track, r, modifier); return } }
     if (!track.instrument.hasNotes) { NoNotes(vm, track, modifier); return }
-    vm.region?.let { r ->
+    if (!vm.madeNotes) vm.region?.let { r ->
         r.session?.let { SessionEditor(vm, track, r, it, modifier); return }
         r.motion?.let { MotionEditor(vm, track, r, it, modifier); return }
         r.pattern?.let { StepEditor(vm, track, r, it, modifier); return }
@@ -98,6 +98,10 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     }
 }
 
+/** Opens the notes of a region that is made from something else. */
+@Composable
+fun NotesButton(vm: DawViewModel, height: androidx.compose.ui.unit.Dp = 40.dp) = TextToggle("Edit notes", "Show the notes in the piano roll", false, { vm.madeNotes = true }, height = height, padding = 12.dp)
+
 @Composable
 fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.() -> Unit = {}) {
     var snapMenu by remember { mutableStateOf(false) }
@@ -111,6 +115,10 @@ fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.()
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (vm.region?.isFolder == true && vm.pane == Pane.Roll) TextToggle("‹ Takes", "Show takes", false, { vm.takeNotes = false }, height = 36.dp)
+        vm.region?.takeIf { it.generated && vm.pane == Pane.Roll }?.let { r ->
+            val what = if (r.motion != null) "Chords" else if (r.session != null) "Player" else "Steps"
+            TextToggle("‹ $what", "Show ${what.lowercase()}", false, { vm.madeNotes = false }, height = 36.dp)
+        }
         StudioButton(R.drawable.ic_pencil, "Draw tool", { vm.tool = Tool.Draw }, on = vm.tool == Tool.Draw, size = 36.dp)
         StudioButton(R.drawable.ic_pointer, "Select tool", { vm.tool = Tool.Select }, on = vm.tool == Tool.Select, size = 36.dp)
         StudioButton(R.drawable.ic_eraser, "Erase tool", { vm.tool = Tool.Erase }, on = vm.tool == Tool.Erase, size = 36.dp)

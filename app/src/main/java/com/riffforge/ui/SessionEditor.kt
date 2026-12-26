@@ -39,6 +39,7 @@ fun SessionEditor(vm: DawViewModel, track: Track, region: Region, session: Sessi
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(player.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextToggle("New take", "Play it differently", false, { set(null) { it.copy(take = it.take + 1) } }, height = 40.dp, padding = 12.dp)
+            NotesButton(vm)
             ConvertMenu(vm, region)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

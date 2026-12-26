@@ -48,6 +48,20 @@ class FretboardTest : AppTest() {
         assertEquals(Articulation.Slide, SilentEngine.how.last())
     }
 
+    @Test fun `strings ring on after the finger is lifted`() {
+        guitar()
+        neck.performTouchInput { down(0, at(0, 2)); up(0) }; settle()
+        assertEquals(listOf(open + 2), SilentEngine.lifted.toList()); SilentEngine.lifted.clear()
+        tap("More techniques"); tap("Let ring")
+        neck.performTouchInput { down(0, at(0, 2)); up(0) }; settle(); neck.performTouchInput { down(0, at(1, 2)) }; settle()
+        assertTrue(SilentEngine.lifted.isEmpty())
+        // Turned off, what rings by itself ends, and what is held goes on until it is lifted.
+        app.runOnUiThread { vm.changeExpression { it.copy(letRing = false) } }; settle()
+        assertEquals(listOf(open + 2), SilentEngine.lifted.toList())
+        neck.performTouchInput { up(0) }; settle()
+        assertEquals(listOf(open + 2, track.strings[1] + 2), SilentEngine.lifted.toList())
+    }
+
     /** What is struck while [seconds] go by. */
     private fun during(seconds: Double): List<Int> { forgetNotes(); Thread.sleep((seconds * 1000).toLong()); return struck }
 
