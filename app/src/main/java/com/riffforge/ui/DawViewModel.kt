@@ -407,32 +407,59 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun forgetProgression(p: SavedProgression) = keepShelf(shelf.copy(progressions = shelf.progressions - p))
 
     private var hearJob: Job? = null
+    /** In nanoseconds. Tests have their own. */
+    internal var clock: () -> Long = System::nanoTime
     /** Whether [hear] is playing. */
     var hearing by mutableStateOf(false); private set
-    /** Plays notes, given from beat 0, on a track at the tempo of the song. Whatever was being heard this way stops. */
-    fun hear(t: Track, played: List<Note>) {
-        hushed()
+    /** What [hear] has down, and how many times: a channel and its keys. */
+    private var hearSlot = -1
+    private val hearDown = HashMap<Int, Int>()
+    /** When beat 0 of what is heard was, and how many milliseconds a beat lasted. */
+    private var hearFrom = 0L
+    private var hearBeat = 500.0
+
+    /**
+     * Plays notes, given from beat 0, on a track at the tempo of the song. Whatever was being heard this way stops.
+     * With [loop] they start again every so many beats. With [carryOn] they take over from what is heard now, at the same place.
+     */
+    fun hear(t: Track, played: List<Note>, loop: Double = 0.0, carryOn: Boolean = false) {
+        val now = clock()
+        var at = if (carryOn && hearing) (now - hearFrom) / 1e6 / hearBeat else 0.0
+        if (loop > 0) at %= loop
+        hearJob?.cancel()
+        if (at <= 0 || hearSlot != t.slot || played.isEmpty()) hushed()
         if (played.isEmpty()) return
         val beat = 60000.0 / project.tempo.bpm(max(0.0, live.beat))
+        hearing = true; hearSlot = t.slot; hearBeat = beat; hearFrom = now - (at * beat * 1e6).toLong()
+        fun strike(n: Note) { AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, n.liveTechnique()) }
+        // Notes that would be sounding by now: those that are down already are left alone.
+        val held = played.filter { it.start < at && it.end > at }.groupBy { it.pitch }
+        (hearDown.keys - held.keys).forEach { AudioController.noteOff(t.slot, it) }
+        held.forEach { (pitch, l) -> if (pitch !in hearDown) strike(l.last()) }
+        hearDown.clear(); held.forEach { (pitch, l) -> hearDown[pitch] = l.size }
+
         val turns = (played.map { Triple(it.end, false, it) } + played.map { Triple(it.start, true, it) }).sortedWith(compareBy({ it.first }, { it.second }))
-        hearing = true
-        val down = HashMap<Int, Int>()
+        val from = hearFrom
         hearJob = viewModelScope.launch {
-            val from = System.nanoTime()
-            try {
-                for ((at, on, n) in turns) {
-                    val left = (at * beat - (System.nanoTime() - from) / 1e6).toLong()
+            var round = 0
+            do {
+                for ((moment, on, n) in turns) {
+                    if (round == 0 && moment < at) continue
+                    val left = ((round * loop + moment) * beat - (clock() - from) / 1e6).toLong()
                     if (left > 0) delay(left)
-                    if (on) { down[n.pitch] = (down[n.pitch] ?: 0) + 1; AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, n.liveTechnique()) }
-                    else down[n.pitch]?.let { k -> if (k > 1) down[n.pitch] = k - 1 else { down -= n.pitch; AudioController.noteOff(t.slot, n.pitch) } }
+                    if (on) { hearDown[n.pitch] = (hearDown[n.pitch] ?: 0) + 1; strike(n) }
+                    else hearDown[n.pitch]?.let { k -> if (k > 1) hearDown[n.pitch] = k - 1 else { hearDown -= n.pitch; AudioController.noteOff(t.slot, n.pitch) } }
                 }
-            } finally {
-                down.keys.forEach { AudioController.noteOff(t.slot, it) }
-                if (hearJob === coroutineContext[Job]) hearing = false
-            }
+                round++
+                if (loop > 0) delay(1)
+            } while (loop > 0)
+            hushed()
         }
     }
-    fun hushed() { hearJob?.cancel(); hearJob = null; hearing = false }
+    fun hushed() {
+        hearJob?.cancel(); hearJob = null; hearing = false
+        hearDown.keys.forEach { AudioController.noteOff(hearSlot, it) }; hearDown.clear()
+    }
 
     /** Puts what is on the chords page into the song. */
     fun putChords(steps: List<ChordStep>, bar: Int, times: Int, on: Collection<Long>, motion: Motion) {
@@ -1196,7 +1223,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
 
     fun togglePlay() {
-        if (live.playing) stop() else AudioController.play(max(0.0, live.beat))
+        if (live.playing) stop() else { hushed(); AudioController.play(max(0.0, live.beat)) }
     }
 
     fun stop() {
@@ -1680,7 +1707,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         project.track(track)?.regions?.find { r -> r.notes.any { it.id >= firstNew } }?.let { recordRegion = it.id; regionId = it.id }
     }
 
-    override fun onCleared() { midi.close(); AudioController.perform(null); saveNow() }
+    override fun onCleared() { hushed(); midi.close(); AudioController.perform(null); saveNow() }
 
     private companion object { const val MaxMidiBytes = 16 shl 20; const val Ahead = 256.0 }
 }

@@ -15,11 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.riffforge.model.*
 import com.riffforge.audio.ParamRange
 import com.riffforge.storage.SavedProgression
 import com.riffforge.ui.theme.Studio
+import kotlinx.coroutines.delay
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -33,15 +36,13 @@ class ChordDesk {
     var at by mutableStateOf<Int?>(null)
     /** Null until something is chosen: then what suits the track. */
     var motion by mutableStateOf<Motion?>(null)
-    /** Null is the selected track. */
-    var targets by mutableStateOf<Set<Long>?>(null)
     var times by mutableIntStateOf(1)
     /** Null is where the playhead is. */
     var bar by mutableStateOf<Int?>(null)
     /** Whether a chord is heard as the pattern plays it, rather than just struck. */
     var withPattern by mutableStateOf(false)
 
-    /** Whether what is heard is the whole progression. */
+    /** Whether what is heard is the whole progression, over and over. */
     var playing by mutableStateOf(false)
 
     fun add(c: Chord) { val i = (at ?: steps.lastIndex) + 1; steps = steps.toMutableList().apply { add(i, ChordStep(c)) }; at = i }
@@ -58,23 +59,43 @@ private val Struck = ChordPattern("", PatternGroup.Held, StepPattern(4, 0.25, ro
 private val Lengths = listOf("¼ bar" to 0.25, "½ bar" to 0.5, "¾ bar" to 0.75, "1 bar" to 1.0, "1½ bars" to 1.5, "2 bars" to 2.0, "3 bars" to 3.0, "4 bars" to 4.0)
 private fun lengthName(bars: Double) = Lengths.find { kotlin.math.abs(it.second - bars) < 1e-6 }?.first ?: "%.2f bars".format(bars)
 
-/** Choose chords, choose how they are played, and put them on any instruments. */
+/** Choose chords, choose how they are played, and put them on the selected instrument. */
 @Composable
 fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
     val desk = vm.desk
     val players = vm.project.tracks.filter { it.instrument.playsChords }
-    val targets = desk.targets?.filter { id -> players.any { it.id == id } }?.toSet() ?: setOfNotNull(vm.track?.takeIf { it.instrument.playsChords }?.id)
-    val hearer = players.find { it.id == vm.trackId } ?: players.find { it.id in targets } ?: players.firstOrNull()
-    val motion = desk.motion ?: (players.find { it.id in targets } ?: hearer)?.newMotion() ?: Motion()
+    val target = vm.track?.takeIf { it.instrument.playsChords }
+    val hearer = target ?: players.firstOrNull()
+    val motion = desk.motion ?: hearer?.newMotion() ?: Motion()
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(desk) {
         if (desk.steps.isEmpty()) vm.project.chords.lastOrNull()?.let { last -> desk.load(vm.project.chordSteps(0, (vm.project.bars.bar(last.beat) + 1).coerceAtMost(64)).once()) }
     }
-    DisposableEffect(Unit) { onDispose { vm.hushed() } }
+    DisposableEffect(Unit) { onDispose { vm.hushed(); desk.playing = false } }
+    val looping = vm.hearing && desk.playing
+    val playAll = { carryOn: Boolean -> if (hearer != null) { vm.hear(hearer, vm.project.hearing(hearer, desk.steps, motion), vm.project.timeSignature.barLength * desk.steps.bars, carryOn); desk.playing = desk.steps.isNotEmpty() } }
+    // Whatever is changed while the progression plays is heard at once, from the same place.
+    LaunchedEffect(desk.steps, motion, hearer, vm.project.bpm) { if (vm.hearing && desk.playing) { delay(60); if (vm.hearing && desk.playing) playAll(true) } }
     val hear = { c: Chord -> if (hearer == null) vm.message = "Add an instrument to hear chords." else { desk.playing = false; vm.hear(hearer, vm.project.hearing(hearer, listOf(ChordStep(c)), if (desk.withPattern) motion else motion.copy(pattern = Struck))) } }
 
-    Column(modifier.fillMaxSize().background(Studio.Window).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
+    val bars = vm.project.bars; val head = bars.bar(max(0.0, vm.live.beat)); val end = bars.bar(bars.up(vm.project.end))
+    Column(modifier.fillMaxSize().background(Studio.Window)) {
+        Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Text(target?.name ?: "No instrument selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = if (target == null) Studio.Dim else Studio.track(target.slot), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (players.isEmpty()) TextToggle("Add an instrument…", "Add an instrument", false, { vm.addingTrack = true }, height = 40.dp, padding = 12.dp)
+            else TextToggle("Put in song", if (target == null) "Write to the chord track" else "Put in the song on ${target.name}", false, {
+                if (desk.steps.isEmpty()) vm.message = "Add chords first." else vm.putChords(desk.steps, desk.bar ?: head, desk.times, setOfNotNull(target?.id), motion)
+            }, height = 40.dp, padding = 12.dp)
+            val on = looping || vm.live.playing
+            TextToggle(if (on) "■  Stop" else "▶  Play", if (on) "Stop playback" else "Play the progression", on, {
+                if (on) { vm.hushed(); desk.playing = false; if (vm.live.playing) vm.togglePlay() }
+                else if (hearer == null) vm.message = "Add an instrument to hear chords."
+                else if (desk.steps.isEmpty()) vm.message = "Add chords first."
+                else playAll(false)
+            }, Modifier.width(88.dp), height = 40.dp, active = Studio.Play)
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
         Group("1  Choose chords") {
             Flow {
                 Choice("Key", "Key of ${PitchNames[desk.key]}", PitchNames.mapIndexed { i, n -> n to i }) { desk.key = it }
@@ -83,19 +104,15 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
                 TextToggle("Any chord…", "Choose any chord or make one", false, { picking = true }, height = 36.dp, padding = 10.dp)
                 TextToggle("Hear with pattern", "Hear chords as the pattern plays them", desk.withPattern, { desk.withPattern = !desk.withPattern }, height = 36.dp, padding = 10.dp)
             }
-            Pads("In the scale. Tap to hear, + to add", desk.scale.chords(desk.key, desk.size), desk, hear)
-            Pads(if (desk.steps.isEmpty()) "Good to start with" else "Often comes next", suggestNext((desk.at ?: desk.steps.lastIndex).let { desk.steps.getOrNull(it) }?.chord, desk.key, desk.scale, desk.size), desk, hear)
+            Pads("In the scale. Tap to hear, + to add", desk.scale.chords(desk.key, desk.size), desk, looping, hear)
+            Pads(if (desk.steps.isEmpty()) "Good to start with" else "Often comes next", suggestNext((desk.at ?: desk.steps.lastIndex).let { desk.steps.getOrNull(it) }?.chord, desk.key, desk.scale, desk.size), desk, looping, hear)
             var more by remember { mutableStateOf(false) }
             TextToggle(if (more) "Hide colours" else "More colours…", "Chords from outside the scale", more, { more = !more }, height = 36.dp, padding = 10.dp)
-            if (more) Pads("From outside the scale", desk.scale.colours(desk.key), desk, hear)
+            if (more) Pads("From outside the scale", desk.scale.colours(desk.key), desk, looping, hear)
         }
         Group("2  Your progression") {
             Flow {
                 ProgressionMenu(vm, desk)
-                val on = vm.hearing && desk.playing
-                TextToggle(if (on) "Stop" else "Play it", if (on) "Stop the progression" else "Play the progression", on, {
-                    if (on) vm.hushed() else if (hearer == null) vm.message = "Add an instrument to hear chords." else if (desk.steps.isNotEmpty()) { vm.hear(hearer, vm.project.hearing(hearer, desk.steps, motion)); desk.playing = true }
-                }, height = 36.dp, padding = 10.dp, active = Studio.Play)
                 if (desk.steps.isNotEmpty()) TextToggle("Clear", "Clear the progression", false, { desk.load(emptyList()) }, height = 36.dp, padding = 10.dp)
             }
             if (desk.steps.isEmpty()) Text("Add chords with + above, or load a progression.", color = Studio.Dim)
@@ -105,7 +122,7 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
                     Column(
                         Modifier.width((56 + 40 * s.bars.coerceAtMost(4.0)).dp).height(56.dp).clip(RoundedCornerShape(8.dp)).background(Studio.Click.copy(alpha = if (on) 0.8f else 0.4f))
                             .border(2.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) { if (on) desk.at = null else { desk.at = i; hear(s.chord) } }
+                            .clickable(role = Role.Button) { if (on) desk.at = null else { desk.at = i; if (!looping) hear(s.chord) } }
                             .semantics { contentDescription = "Chord ${i + 1}, ${s.chord.name}, ${lengthName(s.bars)}"; selected = on }.padding(horizontal = 8.dp),
                         Arrangement.Center,
                     ) {
@@ -124,29 +141,17 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
                     TextToggle("Remove", "Remove the chord", false, { desk.remove(i) }, height = 36.dp, padding = 10.dp)
                 }
             }
-        }
-        Group("3  Choose a pattern") {
-            PatternPanel(vm, hearer, motion, desk.steps.getOrNull(desk.at ?: 0)?.chord ?: Chord(desk.key), { -1 }) { _, f -> desk.motion = f(desk.motion ?: motion) }
-        }
-        Group("4  Put it on instruments") {
-            Flow {
-                players.forEach { t ->
-                    val on = t.id in targets
-                    TextToggle(t.name, "Play on ${t.name}", on, { desk.targets = if (on) targets - t.id else targets + t.id }, height = 36.dp, padding = 10.dp, active = Studio.track(t.slot))
-                }
-                vm.project.tracks.filter { it.instrument.isKit }.forEach { t -> TextToggle("Beats for ${t.name}…", "Beats for ${t.name}", false, { vm.selectTrack(t.id) }, height = 36.dp, padding = 10.dp) }
-                TextToggle("Add an instrument…", "Add an instrument", false, { vm.addingTrack = true }, height = 36.dp, padding = 10.dp)
-            }
-            val bars = vm.project.bars; val head = bars.bar(max(0.0, vm.live.beat)); val end = bars.bar(bars.up(vm.project.end))
             Flow {
                 Choice("Start", desk.bar?.let { "From bar ${it + 1}" } ?: "From the playhead, bar ${head + 1}", listOf<Pair<String, Int?>>("The playhead" to null, "Bar 1" to 0, "After the song, bar ${end + 1}" to end)) { desk.bar = it }
                 Choice("Times", if (desk.times == 1) "Once" else "${desk.times} times", listOf(1, 2, 3, 4, 6, 8).map { (if (it == 1) "Once" else "$it times") to it }) { desk.times = it }
             }
-            Button({ vm.putChords(desk.steps, desk.bar ?: head, desk.times, targets, motion) }, enabled = desk.steps.isNotEmpty()) { Text(if (targets.isEmpty()) "Write to the chord track" else "Put in the song") }
-            Text(
-                "Writes the chord track and replaces what the chosen tracks have in those ${desk.steps.bars * desk.times} bars. To give another instrument its own pattern, choose it, choose the pattern and do this again. Audio tracks have no chords to play, and drum kits have beats instead.",
-                style = MaterialTheme.typography.bodySmall, color = Studio.Dim,
-            )
+            Text("Put in song writes the chord track there" + (target?.let { " and replaces what ${it.name} has in those bars." } ?: ". Select an instrument to have it played."), style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+        }
+        Group("3  Choose a pattern") {
+            PatternPanel(vm, hearer, motion, desk.steps.getOrNull(desk.at ?: 0)?.chord ?: Chord(desk.key), { -1 }, {
+                if (vm.live.playing) { vm.message = "The song is playing. Stop it to hear the pattern."; false } else !(vm.hearing && desk.playing)
+            }) { _, f -> desk.motion = f(desk.motion ?: motion); desk.withPattern = true }
+        }
         }
     }
     if (picking) PickDialog(vm, "Add a chord", Chord(desk.key), "Add", hear, { picking = false }) { desk.add(it) }
@@ -164,7 +169,7 @@ internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) =
 internal fun Flow(content: @Composable FlowRowScope.() -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 
 @Composable
-private fun Pads(title: String, chords: List<Chord>, desk: ChordDesk, hear: (Chord) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun Pads(title: String, chords: List<Chord>, desk: ChordDesk, playing: Boolean, hear: (Chord) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(title, style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
     Flow {
         chords.forEach { c ->
@@ -173,7 +178,7 @@ private fun Pads(title: String, chords: List<Chord>, desk: ChordDesk, hear: (Cho
                     Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(c.numeral(desk.key), style = MaterialTheme.typography.labelSmall, color = Studio.Dim, maxLines = 1)
                 }
-                Box(Modifier.width(38.dp).fillMaxHeight().background(Studio.Click.copy(alpha = 0.35f)).clickable(role = Role.Button) { desk.add(c); hear(c) }.semantics { contentDescription = "Add ${c.name}" }, Alignment.Center) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                Box(Modifier.width(38.dp).fillMaxHeight().background(Studio.Click.copy(alpha = 0.35f)).clickable(role = Role.Button) { desk.add(c); if (!playing) hear(c) }.semantics { contentDescription = "Add ${c.name}" }, Alignment.Center) { Text("+", style = MaterialTheme.typography.titleMedium) }
             }
         }
     }
@@ -257,16 +262,19 @@ fun ShapeDialog(vm: DawViewModel, from: Chord, onClose: () -> Unit, onDone: (Cho
 
 // --- Patterns ------------------------------------------------------------------------------------------
 
-/** Which pattern plays the chords and how, and the steps of it to change. [set]'s key is as for [DawViewModel.edit]. */
+/** Which pattern plays the chords and how, and the steps of it to change. [may] says whether it can be heard on its own now. [set]'s key is as for [DawViewModel.edit]. */
 @Composable
-private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord: Chord, playing: () -> Int, set: (String?, (Motion) -> Motion) -> Unit) {
+private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord: Chord, playing: () -> Int, may: () -> Boolean, set: (String?, (Motion) -> Motion) -> Unit) {
     val now = motion.pattern
     val mine = vm.shelf.patterns
     var group by remember { mutableStateOf<PatternGroup?>(if (mine.any { it.name == now.name && it.plays(now) }) null else now.group) }
     var editing by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val color = track?.let { Studio.track(it.slot) } ?: Studio.Accent
-    val hear = { m: Motion -> if (track != null && !vm.live.playing) { vm.desk.playing = false; vm.hear(track, vm.project.hearing(track, listOf(ChordStep(chord)), m)) } }
+    // For as many bars as the pattern has.
+    val hear = { m: Motion ->
+        if (track != null && may()) { vm.desk.playing = false; vm.hear(track, vm.project.hearing(track, listOf(ChordStep(chord, ceil(m.pattern.grid.length * m.pattern.grid.rate / vm.project.timeSignature.barLength - 1e-6).coerceIn(1.0, 4.0))), m)) }
+    }
     Flow {
         PatternGroup.entries.forEach { g -> TextToggle(g.label, "Patterns: ${g.label}", group == g, { group = g }, height = 36.dp, padding = 10.dp, active = Studio.Text) }
         TextToggle("Your own", "Patterns: your own", group == null, { group = null }, height = 36.dp, padding = 10.dp, active = Studio.Text)
@@ -291,7 +299,7 @@ private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord:
         Choice("Voicing", "Voicing: ${motion.voicing.label}", Voicing.entries.filter { it != Voicing.Strings || track?.instrument?.isStringed == true }.map { "${it.label}. ${it.about}" to it }) { v -> set(null) { it.copy(voicing = v) }; hear(motion.copy(voicing = v)) }
         Choice("Octave", "Octave ${if (motion.octave > 0) "+" else ""}${motion.octave}", (2 downTo -2).map { (if (it > 0) "+$it" else "$it") to it }) { o -> set(null) { it.copy(octave = o) }; hear(motion.copy(octave = o)) }
         Choice("Strum", "Strum: ${motion.strumming.label}", Strumming.entries.map { it.label to it }) { s -> set(null) { it.copy(strumming = s) }; hear(motion.copy(strumming = s)) }
-        Choice("Swing", "Swing ${(now.grid.swing * 100).roundToInt()}%", listOf(50, 54, 58, 62, 67, 72).map { "$it%" to it / 100.0 }) { s -> set(null) { m -> m.copy(pattern = m.pattern.copy(grid = m.pattern.grid.copy(swing = s))) } }
+        Choice("Swing", "Swing ${(now.grid.swing * 100).roundToInt()}%", listOf(50, 54, 58, 62, 67, 72).map { "$it%" to it / 100.0 }) { s -> set(null) { m -> m.copy(pattern = m.pattern.copy(grid = m.pattern.grid.copy(swing = s))) }; hear(motion.copy(pattern = now.copy(grid = now.grid.copy(swing = s)))) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Knob("Strength", motion.level, ParamRange(0.2f, 1.4f, 1f), "${(motion.level * 100).roundToInt()} %", { v -> set("motion-level") { it.copy(level = v) } }, color = color)
@@ -320,7 +328,7 @@ fun MotionEditor(vm: DawViewModel, track: Track, region: Region, motion: Motion,
                 (((beat - bars.barStart(bar)) % beats) / grid.rate).toInt()
             }
         }
-        PatternPanel(vm, track, motion, vm.project.chordAt(region.start), playing) { key, f -> vm.edit(key?.let { "$it${region.id}" }) { p -> p.updateRegion(region.id) { r -> r.copy(motion = r.motion?.let(f)) } } }
+        PatternPanel(vm, track, motion, vm.project.chordAt(region.start), playing, { !vm.live.playing }) { key, f -> vm.edit(key?.let { "$it${region.id}" }) { p -> p.updateRegion(region.id) { r -> r.copy(motion = r.motion?.let(f)) } } }
         Text(if (vm.project.chords.isEmpty()) "Playing on C until the chord track has chords." else "Follows the chord track.", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
     }
 }

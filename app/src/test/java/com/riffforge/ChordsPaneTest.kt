@@ -23,12 +23,15 @@ class ChordsPaneTest : AppTest() {
         picture("$size-chords-1")
         there("Remove the chord"); there("Chord 3, F, 1 bar"); there("Add the chord again"); assertEquals(listOf("C", "Am", "F", "F"), vm.desk.steps.map { it.chord.name })
         there("Patterns: Arpeggios"); there("Pattern Broken chords")
-        there("Play on Electric Guitar"); down(); picture("$size-chords-2"); down(); down(); down(); picture("$size-chords-2b")
-        app.onNodeWithText("Put in the song").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle()
+        down(); picture("$size-chords-2"); down(); down(); down()
+        // The bar stays where it is, and what is made goes on the selected track.
+        app.onNodeWithContentDescription("Play the progression").assertIsDisplayed(); picture("$size-chords-2b")
+        tap("Put in the song on Grand Piano"); assertEquals(listOf(1, 0, 0), vm.project.tracks.map { it.regions.size })
+        vm.selectTrack(vm.project.tracks[1].id); settle(); tap("Put in the song on Electric Guitar")
         assertEquals(listOf(1, 1, 0), vm.project.tracks.map { it.regions.size })
         assertTrue(vm.project.tracks[1].regions[0].notes.isNotEmpty()); assertEquals("Broken chords", vm.region!!.motion!!.pattern.name); assertTrue(vm.showChords)
         // The region has the same choices, and its steps can be edited.
-        vm.pane = Pane.Roll; settle()
+        vm.selectTrack(vm.project.tracks[0].id); vm.selectRegion(vm.project.tracks[0].regions[0].id); vm.pane = Pane.Roll; settle()
         there("Patterns: Rhythms"); there("Pattern Pulse"); assertEquals("Pulse", vm.region!!.motion!!.pattern.name)
         val before = vm.region!!.notes.size
         there("Edit the pattern's steps"); down(); picture("$size-chords-3")
@@ -36,10 +39,30 @@ class ChordsPaneTest : AppTest() {
         assertTrue(vm.region!!.notes.size > before); app.onNodeWithText("Pulse, edited").assertExists()
         app.runOnUiThread { vm.savePattern(vm.region!!.motion!!.pattern.copy(name = "Mine")) }; settle()
         there("Patterns: your own"); there("Pattern Mine"); assertEquals("Mine", vm.region!!.motion!!.pattern.name)
-        vm.undo(); vm.undo(); vm.undo(); vm.undo(); assertTrue(vm.project.tracks[0].regions.isEmpty())
+        repeat(5) { vm.undo() }; assertTrue(vm.project.tracks[0].regions.isEmpty())
     }
     @Test fun `unfolded, chords and a pattern make music`() = compose("unfolded")
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, chords and a pattern make music`() = compose("folded")
+
+    @Test fun `what is changed is heard while it plays`() {
+        press("Cancel"); vm.edit { it.addTrack(Instrument.Piano).addTrack(Instrument.Bass) }; vm.selectTrack(vm.project.tracks[0].id); settle(); tap("Chords")
+        for (c in listOf("C", "F")) { app.onAllNodesWithContentDescription("Add $c")[0].performClick(); settle() }
+        vm.clock = { android.os.SystemClock.uptimeMillis() * 1_000_000 }
+        fun wait(ms: Long): List<Int> { SilentEngine.struck.clear(); org.robolectric.shadows.ShadowLooper.idleMainLooper(ms, java.util.concurrent.TimeUnit.MILLISECONDS); settle(); return SilentEngine.struck.toList() }
+        tap("Play the progression"); assertTrue(vm.hearing && vm.desk.playing); app.onNodeWithContentDescription("Stop playback").assertIsDisplayed()
+        // It goes round until it is stopped: two bars at 120 are four seconds.
+        val long = wait(12000); assertTrue("$long", long.size in 12..40)
+        there("Patterns: Rhythms"); there("Pattern Pulse"); assertTrue(vm.hearing && vm.desk.playing)
+        val pulse = wait(4000); assertTrue("$pulse", pulse.size >= 40)
+        // Steps, chords and the track too.
+        there("Edit the pattern's steps"); there("Whole chord row options"); press("Fill every step"); assertTrue(vm.desk.playing)
+        val full = wait(4000); assertTrue("${pulse.size} ${full.size}", full.size > pulse.size * 1.5)
+        app.onAllNodesWithContentDescription("Add Dm")[0].performClick(); settle(); assertTrue(vm.desk.playing); assertTrue(wait(6000).any { it % 12 == 2 })
+        vm.selectTrack(vm.project.tracks[1].id); settle(); val bass = wait(4000); assertTrue("$bass", bass.isNotEmpty() && bass.max() < full.max())
+        tap("Stop playback"); assertFalse(vm.hearing); assertTrue(wait(3000).isEmpty())
+        // Leaving the page stops it as well.
+        tap("Play the progression"); vm.pane = Pane.Mixer; settle(); assertFalse(vm.hearing)
+    }
 
     @Test fun `any chord can be chosen or made`() {
         press("Cancel"); vm.edit { it.addTrack(Instrument.Piano) }; settle()
