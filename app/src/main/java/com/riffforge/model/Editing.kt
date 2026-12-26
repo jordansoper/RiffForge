@@ -198,7 +198,7 @@ fun Project.splitRegion(id: Long, at: Double): Project {
         // Two players carry on where one was. A pattern can only be cut where it repeats.
         val whole = r.pattern?.let { p -> (cut / (p.length * p.rate)).let { kotlin.math.abs(it - round(it)) < Eps } } ?: true
         if (!whole) return toMidiRegion(id).splitRegion(id, at)
-        return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(r.copy(length = cut, wheels = r.wheels.cut(0.0, cut)), r.copy(id = nextId, start = at, length = r.length - cut, wheels = r.wheels.cut(cut, r.length))) else listOf(x) }) }.copy(nextId = nextId + 1)
+        return updateTrack(t.id) { it.copy(regions = it.regions.flatMap { x -> if (x.id == id) listOf(r.copy(length = cut, wheels = r.wheels.cut(0.0, cut)), r.copy(id = nextId, start = at, length = r.length - cut, pattern = r.pattern?.copy(crash = null), wheels = r.wheels.cut(cut, r.length))) else listOf(x) }) }.copy(nextId = nextId + 1)
     }
     val (before, after) = r.notes.filter { it.start < r.length }.partition { it.start < cut - Eps }
     val first = r.copy(length = cut, fadeOut = null, wheels = r.wheels.cut(0.0, cut), notes = before.map { if (it.end > cut) it.copy(length = max(MinNoteLength, cut - it.start)) else it })

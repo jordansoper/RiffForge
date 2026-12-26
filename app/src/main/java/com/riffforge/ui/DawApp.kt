@@ -49,11 +49,14 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
     }
 }
 
+/** Kits have beats where other instruments have chords. */
+private fun Pane.name(vm: DawViewModel) = if (this == Pane.Chords && vm.track?.instrument?.isKit == true) "Beats" else label
+
 @Composable
 private fun EditorPane(vm: DawViewModel, modifier: Modifier = Modifier) = Box(modifier) {
     when (vm.pane) {
         Pane.Roll -> PianoRoll(vm, Modifier.fillMaxSize())
-        Pane.Chords -> ChordsPane(vm, Modifier.fillMaxSize())
+        Pane.Chords -> if (vm.track?.instrument?.isKit == true) BeatsPane(vm, vm.track!!, Modifier.fillMaxSize()) else ChordsPane(vm, Modifier.fillMaxSize())
         Pane.Tab -> TabEditor(vm, Modifier.fillMaxSize())
         Pane.Play -> PlaySurface(vm, Modifier.fillMaxSize())
         Pane.Mixer -> MixerView(vm, { vm.pane = Pane.Plugins }, Modifier.fillMaxSize())
@@ -72,7 +75,7 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
             Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Pane.entries.forEach { p -> TextToggle(p.label, p.label, vm.pane == p, { vm.pane = p }, height = 36.dp) }
+            Pane.entries.forEach { p -> TextToggle(p.name(vm), p.name(vm), vm.pane == p, { vm.pane = p }, height = 36.dp) }
             Box(
                 Modifier.weight(1f).height(36.dp).semantics { contentDescription = "Drag to resize the editor" }
                     .pointerInput(total) { detectVerticalDragGestures { c, dy -> c.consume(); top = (top + dy / total).coerceIn(0.2f, 0.75f) } },
@@ -97,7 +100,7 @@ private fun SinglePane(vm: DawViewModel) {
         Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextToggle(if (vm.gridShown) "Loops" else "Tracks", if (vm.gridShown) "Show Live Loops" else "Tracks", tracks, { vm.tracksShown = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             Pane.entries.forEach { p ->
-                TextToggle(p.label, p.label, !tracks && vm.pane == p, { vm.pane = p; vm.tracksShown = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+                TextToggle(p.name(vm), p.name(vm), !tracks && vm.pane == p, { vm.pane = p; vm.tracksShown = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             }
         }
     }

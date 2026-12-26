@@ -12,8 +12,8 @@ import kotlin.random.Random
 /** [steps] holds only those that play, by position. */
 @Serializable data class StepRow(val pitch: Int, val steps: Map<Int, Step> = emptyMap(), val muted: Boolean = false)
 
-/** A step sequencer's grid, repeated to fill its region. [rate] is a step's length in beats; [swing] is as in [swing]. */
-@Serializable data class StepPattern(val length: Int = 16, val rate: Double = 0.25, val swing: Double = 0.5, val rows: List<StepRow> = emptyList())
+/** A step sequencer's grid, repeated to fill its region. [rate] is a step's length in beats; [swing] is as in [swing]. [human] is how loosely it is played, up to 1. [crash] is struck once at the start, in place of the cymbal there. */
+@Serializable data class StepPattern(val length: Int = 16, val rate: Double = 0.25, val swing: Double = 0.5, val rows: List<StepRow> = emptyList(), val human: Float = 0f, val crash: Int? = null)
 
 const val MaxSteps = 128
 const val MaxGate = 16f
@@ -33,10 +33,18 @@ internal fun StepPattern.perform(length: Double): List<Note> = buildList {
             val late = if (i % 2 == 1) (swing * 2 - 1) * rate else 0.0
             val start = (pass * this@perform.length + i) * rate + late
             val each = (rate - late) / s.repeats
-            for (k in 0 until s.repeats) add(Note(0, start + k * each, max(MinNoteLength, if (s.repeats > 1) each * min(1f, s.gate) else rate * s.gate), row.pitch, s.velocity))
+            for (k in 0 until s.repeats) {
+                val loose = Random(((pass * 131 + row.pitch) * 131 + i) * 8L + k + 7919)
+                val off = if (human > 0) (loose.nextDouble() - 0.5) * 0.05 * human else 0.0
+                val hard = if (human > 0) 1 + (loose.nextFloat() - 0.5f) * 0.3f * human else 1f
+                add(Note(0, max(0.0, start + k * each + off), max(MinNoteLength, if (s.repeats > 1) each * min(1f, s.gate) else rate * s.gate), row.pitch, (s.velocity * hard).coerceIn(0.05f, 1f)))
+            }
         }
     }
+    if (crash != null) { removeAll { it.start < 0.03 && it.pitch in Cymbals }; add(Note(0, 0.0, max(MinNoteLength, rate), crash, 0.95f)) }
 }
+
+private val Cymbals = setOf(42, 46, 49, 51, 52, 53, 55, 57, 59)
 
 /** Reads notes back as sixteenth steps, for editing what a player made. Null if the region is too long. */
 fun Region.toPattern(): StepPattern? {

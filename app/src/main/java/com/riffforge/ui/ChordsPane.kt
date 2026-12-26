@@ -134,6 +134,7 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
                     val on = t.id in targets
                     TextToggle(t.name, "Play on ${t.name}", on, { desk.targets = if (on) targets - t.id else targets + t.id }, height = 36.dp, padding = 10.dp, active = Studio.track(t.slot))
                 }
+                vm.project.tracks.filter { it.instrument.isKit }.forEach { t -> TextToggle("Beats for ${t.name}…", "Beats for ${t.name}", false, { vm.selectTrack(t.id) }, height = 36.dp, padding = 10.dp) }
                 TextToggle("Add an instrument…", "Add an instrument", false, { vm.addingTrack = true }, height = 36.dp, padding = 10.dp)
             }
             val bars = vm.project.bars; val head = bars.bar(max(0.0, vm.live.beat)); val end = bars.bar(bars.up(vm.project.end))
@@ -143,7 +144,7 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
             }
             Button({ vm.putChords(desk.steps, desk.bar ?: head, desk.times, targets, motion) }, enabled = desk.steps.isNotEmpty()) { Text(if (targets.isEmpty()) "Write to the chord track" else "Put in the song") }
             Text(
-                "Writes the chord track and replaces what the chosen tracks have in those ${desk.steps.bars * desk.times} bars. To give another instrument its own pattern, choose it, choose the pattern and do this again. Drum kits and audio tracks have no chords to play.",
+                "Writes the chord track and replaces what the chosen tracks have in those ${desk.steps.bars * desk.times} bars. To give another instrument its own pattern, choose it, choose the pattern and do this again. Audio tracks have no chords to play, and drum kits have beats instead.",
                 style = MaterialTheme.typography.bodySmall, color = Studio.Dim,
             )
         }
@@ -153,14 +154,14 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
     Text(title, style = MaterialTheme.typography.titleMedium)
     content()
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Flow(content: @Composable FlowRowScope.() -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+internal fun Flow(content: @Composable FlowRowScope.() -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 
 @Composable
 private fun Pads(title: String, chords: List<Chord>, desk: ChordDesk, hear: (Chord) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

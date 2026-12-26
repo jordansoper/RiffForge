@@ -22,6 +22,7 @@ import com.riffforge.platform.Host
 import com.riffforge.platform.logError
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.CaptureInfo
+import com.riffforge.storage.BeatLibrary
 import com.riffforge.storage.CaptureLibrary
 import com.riffforge.storage.ChordLibrary
 import com.riffforge.storage.ChordShelf
@@ -263,7 +264,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
-        hushed(); desk = ChordDesk()
+        hushed(); desk = ChordDesk(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         monitor(null)
         project = p
@@ -441,6 +442,26 @@ class DawViewModel(private val host: Host) : ViewModel() {
         showChords = true
         project.tracks.firstOrNull { it.id in on }?.let { t -> t.regions.find { it.motion != null && abs(it.start - from) < 1e-6 }?.let { selectRegion(it.id) } }
     }
+
+    // --- Beats and fills ---------------------------------------------------------------------------
+
+    /** What is chosen on the beats page. */
+    var drums by mutableStateOf(BeatDesk()); private set
+    private val beatLibrary = BeatLibrary(File(host.files, "beats.json"))
+    /** Beats and fills made by the player, for any project. */
+    var kitBag by mutableStateOf(beatLibrary.load()); private set
+    private fun keepBag(all: List<DrumLoop>) { kitBag = all; if (!beatLibrary.save(all)) message = "Your beats could not be saved." }
+    fun saveGroove(g: DrumLoop) = keepBag((kitBag.filterNot { it.name.equals(g.name, true) && it.fill == g.fill } + g).sortedBy { it.name.lowercase() })
+    fun forgetGroove(g: DrumLoop) = keepBag(kitBag - g)
+
+    fun putDrums(on: Collection<Long>, part: DrumRun, bar: Int) {
+        val n = project.barsIn(part.meter, bar, part.bars)
+        val from = project.bars.barStart(bar)
+        edit { it.putDrums(on, part.copy(bars = n), bar) }
+        if (n < part.bars) message = "Stopped after $n bars, where the time signature changes."
+        project.tracks.firstOrNull { it.id in on }?.regions?.find { abs(it.start - from) < 1e-6 }?.let { selectRegion(it.id) }
+    }
+    fun putFill(on: Collection<Long>, fill: DrumLoop, bar: Int) = edit { it.putFill(on, fill, bar) }
 
     /** Sounds one note, on the selected track unless told otherwise. */
     fun preview(pitch: Int, on: Track? = track) { on?.takeIf { it.instrument.hasNotes }?.let { audition(it, listOf(Note(0, 0.0, 1.0, pitch))) } }

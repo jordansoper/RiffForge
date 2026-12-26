@@ -232,10 +232,7 @@ fun Project.putChords(steps: List<ChordStep>, bar: Int, times: Int, trackIds: Co
     val written = writeChords(steps, bar, count)
     return written.copy(tracks = written.tracks.map { t ->
         if (t.id !in trackIds || !t.instrument.playsChords) return@map t
-        val left = t.regions.flatMap { r -> if (r.end <= from + 1e-6 || r.start >= to - 1e-6) listOf(r)
-            // It carries on as it was on either side.
-            else if (r.motion != null) listOfNotNull(r.copy(length = from - r.start).takeIf { r.start < from - 1e-6 }, r.copy(id = next++, start = to, length = r.end - to).takeIf { r.end > to + 1e-6 })
-            else listOfNotNull(r.within(tempo, Double.NEGATIVE_INFINITY, from) { next++ }, r.within(tempo, to, Double.MAX_VALUE) { next++ }) }
+        val left = t.cleared(tempo, from, to) { next++ }.regions
         t.copy(regions = (left + Region(next++, from, to - from, motion = motion)).sortedBy { it.start })
     }).copy(nextId = next)
 }

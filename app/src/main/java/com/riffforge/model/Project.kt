@@ -67,7 +67,7 @@ data class TimeSignature(val numerator: Int, val denominator: Int) {
     override fun toString() = "$numerator/$denominator"
 
     companion object {
-        val Presets = listOf(4 to 4, 3 to 4, 6 to 8, 7 to 8, 5 to 4, 9 to 8, 12 to 8).map { TimeSignature(it.first, it.second) }
+        val Presets = listOf(4 to 4, 3 to 4, 6 to 8, 7 to 8, 5 to 4, 9 to 8, 12 to 8, 2 to 4, 6 to 4, 5 to 8, 11 to 8, 13 to 8).map { TimeSignature(it.first, it.second) }
     }
 }
 

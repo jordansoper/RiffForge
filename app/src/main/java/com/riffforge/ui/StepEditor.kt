@@ -61,9 +61,19 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
         Choice("Add row", "Add row", (if (track.instrument.isKit) DrumNames.keys.sorted() else (24..96).toList().reversed()).filter { k -> pattern.rows.none { it.pitch == k } }.map { name(it) to it }) { k ->
             set(null) { it.copy(rows = (it.rows + StepRow(k)).sortedByDescending { r -> r.pitch }) }
         }
+        if (track.instrument.isKit) {
+            val meter = vm.project.bars.signature(region.start)
+            val all = vm.kitBag.filter { it.fits(meter) }.let { mine -> mine.map { "★ ${it.name}" to it } + beatsFor(meter).map { "${it.style.label}: ${it.name}" to it } + fillsFor(meter).map { "Fill: ${it.name}" to it } }
+            Choice("Choose a beat", "Beats", all) { g -> vm.edit { p -> p.updateRegion(region.id) { it.copy(pattern = g.pattern.on(track.instrument).copy(crash = pattern.crash), name = g.name) } } }
+            TextToggle("Crash first", "Start with a crash", pattern.crash != null, { set(null) { it.copy(crash = if (it.crash == null) 49 else null) } }, height = 36.dp)
+        }
+        Choice("Human feel", humanName(pattern.human), HumanFeels.map { humanName(it) to it }) { h -> set(null) { it.copy(human = h) } }
         TextToggle("To MIDI", "Convert to MIDI region", false, { vm.edit { it.toMidiRegion(region.id) } }, height = 36.dp)
     }
 }
+
+internal val HumanFeels = listOf(0f, 0.3f, 0.6f, 1f)
+internal fun humanName(h: Float) = if (h <= 0f) "Exact" else if (h < 0.45f) "Tight" else if (h < 0.8f) "Loose" else "Very loose"
 
 /** Rows of steps to tap and drag on. [set] changes the pattern; changes with the same key are undone together. [more] goes after the other settings. */
 @Composable
@@ -77,7 +87,7 @@ fun StepGrid(
         Row(Modifier.fillMaxWidth().background(Studio.Panel).horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             StepMode.entries.forEach { m -> TextToggle(m.label, "Edit ${m.label.lowercase()}", mode == m, { mode = m }, height = 36.dp) }
             Spacer(Modifier.width(6.dp))
-            Choice("Pattern length", "${pattern.length} steps", listOf(8, 12, 14, 16, 20, 24, 32, 48, 64, 128).map { "$it steps" to it }) { n -> page = 0; set(null) { it.copy(length = n) } }
+            Choice("Pattern length", "${pattern.length} steps", listOf(4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 48, 64, 96, 128).map { "$it steps" to it }) { n -> page = 0; set(null) { it.copy(length = n) } }
             Choice("Step rate", Snap.entries.find { abs(it.beats - pattern.rate) < 1e-6 }?.label ?: "Step", Snap.entries.filter { it != Snap.Off }.map { it.label to it.beats }) { r -> set(null) { it.copy(rate = r) } }
             Choice("Pattern swing", "Swing ${(pattern.swing * 100).roundToInt()}%", listOf(50, 54, 58, 62, 67, 72).map { "$it%" to it / 100.0 }) { s -> set(null) { it.copy(swing = s) } }
             more()
