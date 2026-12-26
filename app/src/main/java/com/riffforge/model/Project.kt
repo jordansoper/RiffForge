@@ -90,11 +90,11 @@ data class Note(
 @Serializable
 data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f, val flex: Flex? = null)
 
-/** Holds notes, or on an audio track a [clip], or several [takes] of either. A [session] or [pattern] is what the notes are made from; see [refreshed]. */
+/** Holds notes, or on an audio track a [clip], or several [takes] of either. A [session], [pattern] or [motion] is what the notes are made from; see [refreshed]. */
 @Serializable
 data class Region(
     val id: Long, val start: Double, val length: Double, val notes: List<Note> = emptyList(), val clip: AudioClip? = null,
-    val session: Session? = null, val pattern: StepPattern? = null,
+    val session: Session? = null, val pattern: StepPattern? = null, val motion: Motion? = null,
     /** Several performances of this passage, and which of them is heard when; see Takes.kt. */
     val takes: List<Take> = emptyList(), val comp: List<CompPart> = emptyList(),
     /** For audio; see [heardFades]. */

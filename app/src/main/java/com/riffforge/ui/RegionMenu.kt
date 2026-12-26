@@ -159,7 +159,7 @@ fun RegionDialogs(vm: DawViewModel) {
     val name = all[0].let { (t, r) -> r.name ?: t.name }
     when (dialog) {
         RegionDialog.Repeat -> RepeatDialog(vm, close)
-        RegionDialog.Transpose -> TransposeDialog(vm.transposable, "In semitones. Drums and audio stay as they are." + if (all.any { it.second.session != null }) " A session player's region becomes a MIDI region, as its player would play the old notes again." else "", close, vm::transposeRegions)
+        RegionDialog.Transpose -> TransposeDialog(vm.transposable, "In semitones. Drums and audio stay as they are." + if (all.any { it.second.session != null || it.second.motion != null }) " A session player's or chord region becomes a MIDI region, as it would play the old notes again." else "", close, vm::transposeRegions)
         RegionDialog.Quantize -> QuantizeDialog("Moves the start of every note to the nearest of these. Recordings are quantized with Flex, in their editor.", close, vm::quantizeRegions)
         RegionDialog.Humanize -> HumanizeDialog(close, vm::humanizeRegions)
         RegionDialog.Velocity -> VelocityDialog(close, vm::scaleVelocity)

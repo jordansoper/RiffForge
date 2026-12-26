@@ -53,6 +53,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
 private fun EditorPane(vm: DawViewModel, modifier: Modifier = Modifier) = Box(modifier) {
     when (vm.pane) {
         Pane.Roll -> PianoRoll(vm, Modifier.fillMaxSize())
+        Pane.Chords -> ChordsPane(vm, Modifier.fillMaxSize())
         Pane.Tab -> TabEditor(vm, Modifier.fillMaxSize())
         Pane.Play -> PlaySurface(vm, Modifier.fillMaxSize())
         Pane.Mixer -> MixerView(vm, { vm.pane = Pane.Plugins }, Modifier.fillMaxSize())

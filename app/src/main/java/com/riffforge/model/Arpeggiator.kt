@@ -104,7 +104,7 @@ fun Project.writeArpeggio(trackId: Long): Project {
     val flat = t.regions.filter { it.isFolder }.fold(this) { p, r -> p.flattenTakes(r.id) }
     var next = flat.nextId
     fun Region.written(song: Double) = copy(
-        session = null, pattern = null,
+        session = null, pattern = null, motion = null,
         notes = arp.play(notes.filter { !it.muted && it.start < length }.map { it.copy(start = it.start + song, length = minOf(it.end, length) - it.start) })
             .map { it.copy(id = next++, start = it.start - song) }.filter { it.start < length - 1e-6 },
     )

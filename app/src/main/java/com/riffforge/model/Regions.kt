@@ -61,13 +61,14 @@ fun Project.pasteRegions(trackId: Long, clip: List<CopiedRegion>, at: Double): P
 
 // --- Notes -------------------------------------------------------------------------------------------
 
-/** Turns a player's region into a MIDI region, since it would otherwise play the old notes again. */
-private fun Region.freed() = if (session == null) this else copy(session = null)
+/** Turns a player's or chord region into a MIDI region, since it would otherwise play the old notes again. */
+private fun Region.freed() = if (session == null && motion == null) this else copy(session = null, motion = null)
 private fun Region.mapAllNotes(f: (List<Note>, Double) -> List<Note>) = if (isFolder) copy(takes = takes.map { it.copy(notes = f(it.notes, it.length)) }).settled() else copy(notes = f(notes, length))
 
 /** Makes a region's notes louder or softer. */
 fun Project.scaleVelocity(id: Long, by: Float) = updateRegion(id) { r ->
     if (r.pattern != null) r.copy(pattern = r.pattern.copy(rows = r.pattern.rows.map { row -> row.copy(steps = row.steps.mapValues { (_, s) -> s.copy(velocity = (s.velocity * by).coerceIn(0.05f, 1f)) }) }))
+    else if (r.motion != null) r.copy(motion = r.motion.copy(level = (r.motion.level * by).coerceIn(0.1f, 2f)))
     else r.freed().mapAllNotes { l, _ -> l.map { it.copy(velocity = (it.velocity * by).coerceIn(0.05f, 1f)) } }
 }
 

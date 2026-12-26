@@ -142,7 +142,7 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
     val chosen = r.id == vm.regionId
     val bars = r.length / vm.project.bars.barLength(0.0)
     val length = if (bars == bars.roundToInt().toDouble()) "${bars.roundToInt()}" else "%.1f".format(bars)
-    val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length"
+    val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: r.motion?.pattern?.name ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length"
     Box(
         Modifier.fillMaxSize().rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { vm.selectRegion(r.id); vm.tapCell(t.id, c) }.semantics {
             contentDescription = "${t.name}, ${s.name}"
@@ -193,7 +193,7 @@ private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
         Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = Color(0xFF55555A))
         DropdownMenu(menu, { menu = false }) {
             val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
-            if (t.instrument.hasNotes) RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }
+            if (t.instrument.hasNotes) t.instrument.kinds.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }
             else item("Add audio file…") { choosing = true }
             vm.region?.takeIf { vm.cell == null && t.fits(it) }?.let { r -> item("Copy the selected region here") { vm.regionToCell(r.id, t.id, s.id) } }
             vm.cellClipboard?.takeIf { t.fits(it.region) }?.let { item("Paste") { vm.pasteCell(t.id, s.id) } }

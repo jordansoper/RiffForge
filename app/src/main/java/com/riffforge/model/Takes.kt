@@ -162,7 +162,7 @@ internal fun Region.within(tempo: TempoMap, from: Double, to: Double, new: () ->
             fadeOut = fadeOut, wheels = wheels.cut(cut, length), muted = muted, name = name, color = color,
         )
     }
-    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, wheels = r.wheels.cut(0.0, l), session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
+    if (r.end > to + Eps) r = (to - r.start).let { l -> r.copy(length = l, notes = r.notes.filter { it.start < l - Eps }, wheels = r.wheels.cut(0.0, l), session = null, pattern = null, motion = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList(), fadeOut = null) }
     return r
 }
 

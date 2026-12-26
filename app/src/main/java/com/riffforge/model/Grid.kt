@@ -75,6 +75,7 @@ fun Project.newCell(trackId: Long, scene: Long, kind: RegionKind, bars: Int = 4)
         0, 0.0, bars * this.bars.barLength(0.0),
         session = if (kind == RegionKind.Player && t.instrument.player != null) Session() else null,
         pattern = if (kind == RegionKind.Pattern) t.newPattern() else null,
+        motion = if (kind == RegionKind.Chords && t.instrument.playsChords) t.newMotion() else null,
     ))
 }
 
@@ -129,7 +130,7 @@ private fun Project.written(t: Track, turns: List<Turn>, from: Double, to: Doubl
         val first = max(0, floor((from - turn.at) / length).toInt())
         val last = if (cell.loop) ceil((min(until, to) - turn.at) / length - Eps).toInt() - 1 else 0
         (first..last).mapNotNull { k ->
-            r.copy(id = written(turn.number, k), start = turn.at + k * length, session = null, pattern = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList())
+            r.copy(id = written(turn.number, k), start = turn.at + k * length, session = null, pattern = null, motion = null, takes = if (r.isAudio) r.takes else emptyList(), comp = if (r.isAudio) r.comp else emptyList())
                 .within(tempo, Double.NEGATIVE_INFINITY, until) { 0 }
         }
     }

@@ -23,6 +23,9 @@ import com.riffforge.platform.logError
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.CaptureInfo
 import com.riffforge.storage.CaptureLibrary
+import com.riffforge.storage.ChordLibrary
+import com.riffforge.storage.ChordShelf
+import com.riffforge.storage.SavedProgression
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.storage.ProjectStore
 import com.riffforge.storage.SavedTuning
@@ -44,7 +47,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Pane(val label: String) { Roll("Editor"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
+enum class Pane(val label: String) { Roll("Editor"), Chords("Chords"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
 /** [string] counts from the lowest; [beat] is song time. */
 data class TabCursor(val string: Int, val beat: Double)
 enum class Tool { Draw, Select, Erase }
@@ -208,7 +211,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val edited = f(old)
         if (edited == old) return
         val new = edited.refreshed(old)
-        if (old.regionOf(regionId)?.generated == true && new.regionOf(regionId)?.generated == false) message = "This is now a MIDI region. Undo brings the ${if (region?.session != null) "session player" else "pattern"} back."
+        if (old.regionOf(regionId)?.generated == true && new.regionOf(regionId)?.generated == false) message = "This is now a MIDI region. Undo brings the ${if (region?.session != null) "session player" else if (region?.motion != null) "chords" else "pattern"} back."
         val now = System.currentTimeMillis()
         if (key == null || key != lastKey || now - lastEditAt > 1500) {
             undo.addLast(old)
@@ -260,6 +263,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
+        hushed(); desk = ChordDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         monitor(null)
         project = p
@@ -385,6 +389,58 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun forgetPatch(p: SavedPatch) = keepPatches(patches - p)
     private fun keepPatches(all: List<SavedPatch>) { patches = all; if (!synthLibrary.save(all)) message = "Your patches could not be saved." }
     fun usePatch(t: Track, values: Map<SynthParam, Float>) { edit { it.setSynth(t.id, values) }; demonstrate() }
+
+    // --- Chords ------------------------------------------------------------------------------------
+
+    /** What is being put together on the chords page. */
+    var desk by mutableStateOf(ChordDesk()); private set
+    private val chordLibrary = ChordLibrary(File(host.files, "chords.json"))
+    /** Chords, patterns and progressions made by the player, for any project. */
+    var shelf by mutableStateOf(chordLibrary.load()); private set
+    private fun keepShelf(all: ChordShelf) { shelf = all; if (!chordLibrary.save(all)) message = "Your chords could not be saved." }
+    fun saveShape(s: ChordShape) = keepShelf(shelf.copy(shapes = (shelf.shapes.filterNot { it.name.equals(s.name, true) } + s).sortedBy { it.name.lowercase() }))
+    fun forgetShape(s: ChordShape) = keepShelf(shelf.copy(shapes = shelf.shapes - s))
+    fun savePattern(p: ChordPattern) = keepShelf(shelf.copy(patterns = (shelf.patterns.filterNot { it.name.equals(p.name, true) } + p).sortedBy { it.name.lowercase() }))
+    fun forgetPattern(p: ChordPattern) = keepShelf(shelf.copy(patterns = shelf.patterns.filterNot { it.name == p.name }))
+    fun saveProgression(p: SavedProgression) = keepShelf(shelf.copy(progressions = (shelf.progressions.filterNot { it.name.equals(p.name, true) } + p).sortedBy { it.name.lowercase() }))
+    fun forgetProgression(p: SavedProgression) = keepShelf(shelf.copy(progressions = shelf.progressions - p))
+
+    private var hearJob: Job? = null
+    /** Whether [hear] is playing. */
+    var hearing by mutableStateOf(false); private set
+    /** Plays notes, given from beat 0, on a track at the tempo of the song. Whatever was being heard this way stops. */
+    fun hear(t: Track, played: List<Note>) {
+        hushed()
+        if (played.isEmpty()) return
+        val beat = 60000.0 / project.tempo.bpm(max(0.0, live.beat))
+        val turns = (played.map { Triple(it.end, false, it) } + played.map { Triple(it.start, true, it) }).sortedWith(compareBy({ it.first }, { it.second }))
+        hearing = true
+        val down = HashMap<Int, Int>()
+        hearJob = viewModelScope.launch {
+            val from = System.nanoTime()
+            try {
+                for ((at, on, n) in turns) {
+                    val left = (at * beat - (System.nanoTime() - from) / 1e6).toLong()
+                    if (left > 0) delay(left)
+                    if (on) { down[n.pitch] = (down[n.pitch] ?: 0) + 1; AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, n.liveTechnique()) }
+                    else down[n.pitch]?.let { k -> if (k > 1) down[n.pitch] = k - 1 else { down -= n.pitch; AudioController.noteOff(t.slot, n.pitch) } }
+                }
+            } finally {
+                down.keys.forEach { AudioController.noteOff(t.slot, it) }
+                if (hearJob === coroutineContext[Job]) hearing = false
+            }
+        }
+    }
+    fun hushed() { hearJob?.cancel(); hearJob = null; hearing = false }
+
+    /** Puts what is on the chords page into the song. */
+    fun putChords(steps: List<ChordStep>, bar: Int, times: Int, on: Collection<Long>, motion: Motion) {
+        if (steps.isEmpty()) return
+        val from = project.bars.barStart(bar)
+        edit { it.putChords(steps, bar, times, on, motion) }
+        showChords = true
+        project.tracks.firstOrNull { it.id in on }?.let { t -> t.regions.find { it.motion != null && abs(it.start - from) < 1e-6 }?.let { selectRegion(it.id) } }
+    }
 
     /** Sounds one note, on the selected track unless told otherwise. */
     fun preview(pitch: Int, on: Track? = track) { on?.takeIf { it.instrument.hasNotes }?.let { audition(it, listOf(Note(0, 0.0, 1.0, pitch))) } }

@@ -63,6 +63,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (!track.instrument.hasNotes) { NoNotes(vm, track, modifier); return }
     vm.region?.let { r ->
         r.session?.let { SessionEditor(vm, track, r, it, modifier); return }
+        r.motion?.let { MotionEditor(vm, track, r, it, modifier); return }
         r.pattern?.let { StepEditor(vm, track, r, it, modifier); return }
     }
     val density = LocalDensity.current

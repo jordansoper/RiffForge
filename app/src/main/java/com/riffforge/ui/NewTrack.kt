@@ -52,7 +52,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     val room = MaxTracks - vm.project.tracks.size
     val instrument = if (audio) Instrument.Audio else if (external) Instrument.ExternalMidi else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
-    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if ((external || midi.player == null) && kind == RegionKind.Player) kind = RegionKind.Midi }
+    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if (kind !in (if (external) Instrument.ExternalMidi else midi).kinds) kind = RegionKind.Midi }
     AlertDialog(
         onClose, title = { Text(if (into == null) "New track" else "New track in ${into.name}") },
         text = {
@@ -75,10 +75,10 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 }
 
                 if (instrument.isStringed) Section("Tuning") { TuningChoice(vm, instrument.isBass, tuning) { tuning = it } }
-                val chords = !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty()
+                val chords = !audio && (kind == RegionKind.Player && instrument.player != Player.Drummer || kind == RegionKind.Chords) && vm.project.chords.isEmpty()
                 if (!audio) Section("Start with") {
-                    RegionKind.entries.filter { it != RegionKind.Player || instrument.player != null }.forEach { k ->
-                        TextToggle(if (k == RegionKind.Player) instrument.player!!.label else if (k == RegionKind.Midi) "Empty MIDI track" else "Step pattern", "Start with ${k.label}", kind == k, { kind = k }, height = 40.dp, padding = 12.dp)
+                    instrument.kinds.forEach { k ->
+                        TextToggle(if (k == RegionKind.Player) instrument.player!!.label else if (k == RegionKind.Midi) "Empty MIDI track" else if (k == RegionKind.Chords) "Chords" else "Step pattern", "Start with ${k.label}", kind == k, { kind = k }, height = 40.dp, padding = 12.dp)
                     }
                 }
                 if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
@@ -103,7 +103,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && kind == RegionKind.Player && instrument.player != Player.Drummer && vm.project.chords.isEmpty() }, midiOut, into?.id) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && (kind == RegionKind.Player && instrument.player != Player.Drummer || kind == RegionKind.Chords) && vm.project.chords.isEmpty() }, midiOut, into?.id) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

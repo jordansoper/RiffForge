@@ -70,7 +70,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         }
         if (t.instrument.hasNotes) {
             HorizontalDivider()
-            RegionKind.entries.filter { it != RegionKind.Player || t.instrument.player != null }.forEach { k ->
+            t.instrument.kinds.forEach { k ->
                 item("${if (k == t.regionKind) "✓ " else ""}New regions: ${k.label}") { vm.setTrack(null, t.id) { it.copy(regionKind = k) } }
             }
         }

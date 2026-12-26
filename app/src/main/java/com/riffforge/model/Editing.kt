@@ -221,7 +221,7 @@ fun Project.joinable(id: Long): Region? {
 
 fun Project.joinRegion(id: Long): Project {
     val next = joinable(id) ?: return this
-    regionOf(id)?.takeIf { it.session != null && it.session == next.session && next.start < it.end + Eps && it.wheels.isEmpty() && next.wheels.isEmpty() }?.let { r -> return deleteRegion(next.id).updateRegion(id) { it.copy(length = next.end - r.start) } }
+    regionOf(id)?.takeIf { (it.session != null || it.motion != null) && it.session == next.session && it.motion == next.motion && next.start < it.end + Eps && it.wheels.isEmpty() && next.wheels.isEmpty() }?.let { r -> return deleteRegion(next.id).updateRegion(id) { it.copy(length = next.end - r.start) } }
     return deleteRegion(next.id).toMidiRegion(id).updateRegion(id) { r ->
         val shift = next.start - r.start
         val kept = r.notes.filter { it.start < r.length }.map { if (it.end > r.length) it.copy(length = max(MinNoteLength, r.length - it.start)) else it }

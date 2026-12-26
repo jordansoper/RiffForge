@@ -170,7 +170,7 @@ private fun Project.drums(r: Region, s: Session, bars: List<Bar>): List<Played> 
     }
 }
 
-private fun Chord.tone(i: Int) = if (type == ChordType.Power && i == 1) 7 else type.intervals.getOrElse(i) { 7 }
+private fun Chord.tone(i: Int) = if (shape == null && type == ChordType.Power && i == 1) 7 else intervals.getOrElse(i) { 7 }
 
 /** Times to play in a bar with what is written there, plus any chord change the rhythm would miss. */
 private fun Project.hits(r: Region, b: Bar, rhythm: String, follow: List<Double>?): List<Triple<Double, Char, Boolean>> {
@@ -213,8 +213,8 @@ private fun Project.keys(r: Region, s: Session, bars: List<Bar>): List<Played> =
     val follow = s.follow?.let(::rhythmOf)
     val centre = 65.0 + 12 * s.octave.coerceIn(-1, 1)
     /** The inversion nearest the middle of the keyboard, so that hands move little between chords. */
-    fun voice(c: Chord): List<Int> = (0 until c.type.intervals.size).flatMap { inversion ->
-        val shape = c.type.intervals.mapIndexed { i, x -> x + if (i < inversion) 12 else 0 }.sorted()
+    fun voice(c: Chord): List<Int> = c.intervals.indices.flatMap { inversion ->
+        val shape = c.intervals.mapIndexed { i, x -> x + if (i < inversion) 12 else 0 }.sorted()
         (3..7).map { octave -> shape.map { c.root + it + 12 * octave } }
     }.minBy { abs(it.average() - centre) }
     val loud = 0.4f + 0.45f * s.intensity

@@ -3,14 +3,17 @@ package com.riffforge.model
 import kotlin.math.max
 
 /*
- * Session player and pattern regions keep what they were made from, and their notes besides, so that
+ * Session player, pattern and chord regions keep what they were made from, and their notes besides, so that
  * the engine, the editors and export need to know nothing about them.
  */
 
 /** What double-tapping an empty lane makes. Names are saved in projects. */
-enum class RegionKind(val label: String) { Midi("MIDI"), Pattern("Pattern"), Player("Session Player") }
+enum class RegionKind(val label: String) { Midi("MIDI"), Pattern("Pattern"), Player("Session Player"), Chords("Chords") }
 
-val Region.generated get() = session != null || pattern != null
+/** What regions on a track of this instrument can be. */
+val Instrument.kinds get() = RegionKind.entries.filter { (it != RegionKind.Player || player != null) && (it != RegionKind.Chords || playsChords) }
+
+val Region.generated get() = session != null || pattern != null || motion != null
 
 /**
  * Brings generated regions up to date after an edit to [old]. One whose notes were edited by hand
@@ -32,7 +35,7 @@ fun Project.refreshed(old: Project? = null): Project {
         t.mapMaterial { r ->
             val was = before[r.id]
             val byHand = was != null && was.notes !== r.notes && was.notes != r.notes
-            if (r.generated && (byHand || (r.session != null && t.instrument.player == null))) r.copy(session = null, pattern = null) else r
+            if (r.generated && (byHand || (r.session != null && t.instrument.player == null) || (r.motion != null && !t.instrument.playsChords))) r.copy(session = null, pattern = null, motion = null) else r
         }
     })
 
@@ -43,7 +46,7 @@ fun Project.refreshed(old: Project? = null): Project {
         waiting -= id
         p.track(id)!!.material.forEach { r ->
             val t = p.track(id)!!
-            val notes = (r.session?.let { p.perform(t, r, it.copy(follow = it.follow?.takeIf { f -> f != id })) } ?: r.pattern?.perform(r.length) ?: return@forEach).tidy(r.length)
+            val notes = (r.session?.let { p.perform(t, r, it.copy(follow = it.follow?.takeIf { f -> f != id })) } ?: r.pattern?.perform(r.length) ?: r.motion?.let { p.play(t, r, it) } ?: return@forEach).tidy(r.length)
             if (notes.size == r.notes.size && notes.indices.all { notes[it] == r.notes[it].copy(id = 0) }) return@forEach
             var next = p.nextId
             p = p.updateRegion(r.id) { it.copy(notes = notes.map { n -> n.copy(id = next++) }) }.copy(nextId = next)
@@ -60,7 +63,7 @@ private fun List<Note>.tidy(length: Double): List<Note> = filter { it.start < le
     l.mapIndexed { i, n -> n.copy(length = max(MinNoteLength, minOf(n.length, (l.getOrNull(i + 1)?.start ?: length) - n.start))) }
 }.sortedWith(compareBy({ it.start }, { it.pitch }))
 
-fun Project.toMidiRegion(id: Long) = updateRegion(id) { it.copy(session = null, pattern = null, takes = emptyList(), comp = emptyList()) }
+fun Project.toMidiRegion(id: Long) = updateRegion(id) { it.copy(session = null, pattern = null, motion = null, takes = emptyList(), comp = emptyList()) }
 
 /** Up to eight bars, or as far as the next region. */
 fun Project.addRegion(trackId: Long, bar: Int, kind: RegionKind): Project {
@@ -72,6 +75,7 @@ fun Project.addRegion(trackId: Long, bar: Int, kind: RegionKind): Project {
         nextId, start, end - start,
         session = if (kind == RegionKind.Player && t.instrument.player != null) Session() else null,
         pattern = if (kind == RegionKind.Pattern) t.newPattern() else null,
+        motion = if (kind == RegionKind.Chords && t.instrument.playsChords) t.newMotion() else null,
     )
     return updateTrack(trackId) { it.copy(regions = it.regions + region) }.copy(nextId = nextId + 1)
 }

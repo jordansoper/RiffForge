@@ -73,16 +73,12 @@ private fun ChordDialog(vm: DawViewModel, at: Double, onClose: () -> Unit) {
     val old = vm.project.chords.find { abs(it.beat - at) < 1e-6 }
     var chord by remember { mutableStateOf(old?.chord ?: vm.project.chordAt(at)) }
     var beat by remember { mutableStateOf(at) }
-    val chips = @Composable { content: @Composable () -> Unit -> FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() } }
     AlertDialog(
         onClose, title = { Text("${chord.name} in bar ${bars.bar(at) + 1}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                chips { PitchNames.forEachIndexed { i, n -> TextToggle(n, "Root $n", chord.root == i, { chord = chord.copy(root = i) }, height = 38.dp) } }
-                HorizontalDivider(color = Studio.Line)
-                chips { ChordType.entries.forEach { t -> TextToggle(t.label, "Chord type ${t.label}", chord.type == t, { chord = chord.copy(type = t) }, height = 38.dp) } }
+                ChordPicker(vm, chord) { chord = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Choice("Bass note", "Bass: ${chord.bass?.let { PitchNames[it] } ?: "root"}", listOf<Pair<String, Int?>>("Root" to null) + PitchNames.mapIndexed { i, n -> n to i }) { b -> chord = chord.copy(bass = b) }
                     val beats = (0 until signature.numerator).map { "Beat ${it + 1}" to bar + it * signature.beatLength }
                     Choice("Starts on", beats.find { abs(it.second - beat) < 1e-6 }?.first ?: "Between beats", beats) { beat = it }
                 }

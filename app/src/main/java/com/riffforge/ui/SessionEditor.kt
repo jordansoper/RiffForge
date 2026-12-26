@@ -86,7 +86,7 @@ private fun Chips(title: String, content: @Composable FlowRowScope.() -> Unit) =
 }
 
 @Composable
-private fun ConvertMenu(vm: DawViewModel, region: Region) {
+fun ConvertMenu(vm: DawViewModel, region: Region) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextToggle("Convert ▾", "Convert this region", false, { open = true }, height = 40.dp, padding = 12.dp)
@@ -97,11 +97,11 @@ private fun ConvertMenu(vm: DawViewModel, region: Region) {
 @Composable
 fun ConvertItems(vm: DawViewModel, region: Region, close: () -> Unit) {
     DropdownMenuItem({ Text("Convert to MIDI region") }, { close(); vm.edit { it.toMidiRegion(region.id) } })
-    if (region.session != null) DropdownMenuItem({ Text("Convert to pattern region") }, {
+    if (region.session != null || region.motion != null) DropdownMenuItem({ Text("Convert to pattern region") }, {
         close()
         val pattern = region.toPattern()
         if (pattern == null) vm.message = "A pattern holds up to $MaxSteps steps. Split or shorten the region first."
-        else vm.edit { p -> p.updateRegion(region.id) { it.copy(session = null, pattern = pattern) } }
+        else vm.edit { p -> p.updateRegion(region.id) { it.copy(session = null, motion = null, pattern = pattern) } }
     })
 }
 

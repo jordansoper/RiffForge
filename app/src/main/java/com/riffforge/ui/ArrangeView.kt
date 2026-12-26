@@ -376,7 +376,7 @@ private fun DrawScope.overview(view: TimeViewport, p: Project, s: Stack, top: Fl
 
 /** Its name, and what kind it is. */
 fun Region.title(t: Track): String {
-    val kind = if (isFolder) compName else if (session != null) session.style.label else if (pattern != null) "Pattern" else if (clip?.flex != null) "Flex" else null
+    val kind = if (isFolder) compName else if (session != null) session.style.label else if (motion != null) motion.pattern.name else if (pattern != null) "Pattern" else if (clip?.flex != null) "Flex" else null
     return (if (muted) "Muted · " else "") + (name ?: t.name) + if (kind != null) " · $kind" else ""
 }
 
