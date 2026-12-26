@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import com.riffforge.audio.ParamRange
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -36,9 +37,7 @@ class BeatDesk {
     /** Null is what each beat has. */
     var human by mutableStateOf<Float?>(null)
     var bar by mutableStateOf<Int?>(null)
-    /** Which other kits play along. */
-    var also by mutableStateOf<Set<Long>>(emptySet())
-    /** What is heard: a beat, a fill or all of it. */
+    /** What is heard: a beat, a fill or all of it, which goes round until it is stopped. */
     var playing by mutableStateOf<String?>(null)
 }
 
@@ -57,15 +56,22 @@ fun BeatsPane(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
     val fill = d.fill?.takeIf { it.fits(meter) } ?: fills.filter { it.beats >= meter.barLength / 2 - 1e-6 }.let { l -> l.find { it.style == beat.style } ?: l.firstOrNull() } ?: fills.firstOrNull()
     val every = d.every.coerceAtMost(d.bars)
     val part = DrumRun(beat.mix(d), fill?.mix(d), d.bars, every, d.crash, meter)
-    DisposableEffect(Unit) { onDispose { vm.hushed() } }
+    DisposableEffect(Unit) { onDispose { vm.hushed(); d.playing = null } }
+    val looping = vm.hearing && d.playing == "all"
 
+    val notes = { p: DrumRun -> p.copy(beat = p.beat.copy(pattern = p.beat.pattern.on(track.instrument)), fill = p.fill?.let { it.copy(pattern = it.pattern.on(track.instrument)) }).hearing() }
+    val playAll = { carryOn: Boolean -> vm.hear(track, notes(part), part.length, carryOn); d.playing = "all" }
+    // Whatever is changed while it all plays is heard at once, from the same place.
+    LaunchedEffect(part, track, vm.project.bpm) { if (vm.hearing && d.playing == "all") { delay(60); if (vm.hearing && d.playing == "all") playAll(true) } }
     val play = { what: String, p: DrumRun ->
-        if (vm.live.playing) vm.message = "Stop the song to hear beats on their own." else { vm.hear(track, p.copy(beat = p.beat.copy(pattern = p.beat.pattern.on(track.instrument)), fill = p.fill?.let { it.copy(pattern = it.pattern.on(track.instrument)) }).hearing()); d.playing = what }
+        if (vm.live.playing) vm.message = "The song is playing. Stop it to hear the $what." else if (!(vm.hearing && d.playing == "all")) { vm.hear(track, notes(p)); d.playing = what }
     }
     val hearBeat = { g: DrumLoop -> play("beat", part.copy(beat = g.mix(d), bars = 2, every = 0, crash = false)) }
     val hearFill = { g: DrumLoop -> play("fill", part.copy(fill = g.mix(d), bars = 2, every = 2, crash = false)) }
 
-    Column(modifier.fillMaxSize().background(Studio.Window).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.fillMaxSize().background(Studio.Window)) {
+        PlayBar(vm, track.name, Studio.track(track.slot), "Put in the song on ${track.name}", { vm.putDrums(listOf(track.id), part, bar) }, looping, "Play the beat and fills", { d.playing = null }) { playAll(false) }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
         Group("1  Choose a beat") {
             Flow {
                 Choice("Meter", if (d.meter == null) "$here, as the song" else "$meter", listOf<Pair<String, TimeSignature?>>("$here, as the song" to null) + TimeSignature.Presets.map { "$it" to it }) { d.meter = it }
@@ -103,24 +109,17 @@ fun BeatsPane(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
                 TextToggle("Crash after fills", "Crash at the start and after fills", d.crash, { d.crash = !d.crash }, height = 36.dp, padding = 10.dp)
             }
         }
-        Group("3  Put it in the song") {
-            val kits = vm.project.tracks.filter { it.instrument.isKit && it.id != track.id }
-            val on = d.also.filter { id -> kits.any { it.id == id } } + track.id
+        Group("3  Where it goes") {
             Flow {
                 Choice("Start", if (d.bar == null) "From the playhead, bar ${head + 1}" else "From bar ${bar + 1}", listOf<Pair<String, Int?>>("The playhead" to null, "Bar 1" to 0, "After the song, bar ${end + 1}" to end)) { d.bar = it }
                 Choice("Length", if (d.bars == 1) "1 bar" else "${d.bars} bars", listOf(1, 2, 4, 8, 12, 16, 24, 32).map { (if (it == 1) "1 bar" else "$it bars") to it }) { n -> if (d.every >= d.bars || d.every > n) d.every = n; d.bars = n }
-                kits.forEach { t -> TextToggle("Also ${t.name}", "Also on ${t.name}", t.id in d.also, { d.also = if (t.id in d.also) d.also - t.id else d.also + t.id }, height = 36.dp, padding = 10.dp, active = Studio.track(t.slot)) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button({ vm.putDrums(on, part, bar) }) { Text("Put in the song") }
-                val playing = vm.hearing && d.playing == "all"
-                TextToggle(if (playing) "Stop" else "Hear it all", if (playing) "Stop the beat" else "Hear the beat and fills", playing, { if (playing) vm.hushed() else play("all", part) }, height = 40.dp, padding = 12.dp, active = Studio.Play)
-            }
-            if (fill != null && fill.fits(here)) TextToggle("Only the fill, ending bar ${bar + 1}", "Put only the fill in the song", false, { vm.putFill(on, fill.mix(d), bar) }, height = 36.dp, padding = 10.dp)
+            if (fill != null && fill.fits(here)) TextToggle("Only the fill, ending bar ${bar + 1}", "Put only the fill in the song", false, { vm.putFill(listOf(track.id), fill.mix(d), bar) }, height = 36.dp, padding = 10.dp)
             Text(
-                "Replaces what ${track.name} has there. Each beat and fill becomes a pattern region, so its steps can be changed in the Editor." + if (meter != here) " The song changes to $meter from bar ${bar + 1}, and back after it if there is more to come." else "",
+                "Put in song replaces what ${track.name} has there. Each beat and fill becomes a pattern region, so its steps can be changed in the Editor." + if (meter != here) " The song changes to $meter from bar ${bar + 1}, and back after it if there is more to come." else "",
                 style = MaterialTheme.typography.bodySmall, color = Studio.Dim,
             )
+        }
         }
     }
 }

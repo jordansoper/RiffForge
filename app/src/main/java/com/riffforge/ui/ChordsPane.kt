@@ -81,20 +81,11 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
 
     val bars = vm.project.bars; val head = bars.bar(max(0.0, vm.live.beat)); val end = bars.bar(bars.up(vm.project.end))
     Column(modifier.fillMaxSize().background(Studio.Window)) {
-        Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Text(target?.name ?: "No instrument selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = if (target == null) Studio.Dim else Studio.track(target.slot), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (players.isEmpty()) TextToggle("Add an instrument…", "Add an instrument", false, { vm.addingTrack = true }, height = 40.dp, padding = 12.dp)
-            else TextToggle("Put in song", if (target == null) "Write to the chord track" else "Put in the song on ${target.name}", false, {
-                if (desk.steps.isEmpty()) vm.message = "Add chords first." else vm.putChords(desk.steps, desk.bar ?: head, desk.times, setOfNotNull(target?.id), motion)
-            }, height = 40.dp, padding = 12.dp)
-            val on = looping || vm.live.playing
-            TextToggle(if (on) "■  Stop" else "▶  Play", if (on) "Stop playback" else "Play the progression", on, {
-                if (on) { vm.hushed(); desk.playing = false; if (vm.live.playing) vm.togglePlay() }
-                else if (hearer == null) vm.message = "Add an instrument to hear chords."
-                else if (desk.steps.isEmpty()) vm.message = "Add chords first."
-                else playAll(false)
-            }, Modifier.width(88.dp), height = 40.dp, active = Studio.Play)
-        }
+        PlayBar(
+            vm, target?.name ?: "No instrument selected", target?.let { Studio.track(it.slot) } ?: Studio.Dim, if (target == null) "Write to the chord track" else "Put in the song on ${target.name}",
+            { if (desk.steps.isEmpty()) vm.message = "Add chords first." else vm.putChords(desk.steps, desk.bar ?: head, desk.times, setOfNotNull(target?.id), motion) }.takeIf { players.isNotEmpty() },
+            looping, "Play the progression", { desk.playing = false },
+        ) { if (hearer == null) vm.message = "Add an instrument to hear chords." else if (desk.steps.isEmpty()) vm.message = "Add chords first." else playAll(false) }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
         Group("1  Choose chords") {
             Flow {
@@ -157,6 +148,19 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
     if (picking) PickDialog(vm, "Add a chord", Chord(desk.key), "Add", hear, { picking = false }) { desk.add(it) }
     editing?.let { i -> desk.steps.getOrNull(i)?.let { s -> PickDialog(vm, "Change the chord", s.chord, "Set", hear, { editing = null }) { c -> desk.change(i) { it.copy(chord = c) } } } }
 }
+
+/** Stays above a page: the track it is for, and playing what is on the page. Stop stops the song as well. Without [put] there is no track, and one can be added. */
+@Composable
+internal fun PlayBar(vm: DawViewModel, name: String, color: Color, putting: String, put: (() -> Unit)?, looping: Boolean, playing: String, stopped: () -> Unit, play: () -> Unit) =
+    Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (put == null) TextToggle("Add an instrument…", "Add an instrument", false, { vm.addingTrack = true }, height = 40.dp, padding = 12.dp)
+        else TextToggle("Put in song", putting, false, put, height = 40.dp, padding = 12.dp)
+        val on = looping || vm.live.playing
+        TextToggle(if (on) "■  Stop" else "▶  Play", if (on) "Stop playback" else playing, on, {
+            if (on) { vm.hushed(); stopped(); if (vm.live.playing) vm.togglePlay() } else play()
+        }, Modifier.width(88.dp), height = 40.dp, active = Studio.Play)
+    }
 
 @Composable
 internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

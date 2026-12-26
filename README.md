@@ -2,7 +2,7 @@
 
 A music studio that works the way Logic Pro does, for Android foldables, Windows, macOS and Linux. Kotlin/Compose UI, and a C++20 engine on Oboe on Android and miniaudio elsewhere.
 
-**Status: 0.9.0.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 30 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.10.1.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 30 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
 
 Not built:
 
@@ -209,11 +209,11 @@ A chord region follows the chord track, so changing a chord changes every part. 
 
 ## Beats and fills
 
-With a drum track selected, the Chords page becomes the Beats page:
+With a drum track selected, the Chords page becomes the Beats page. It has the same *Put in song* and *Play* at the top:
 
 1. **Choose a beat.** There are 118, in twelve styles and twelve time signatures: 2/4, 3/4, 4/4, 5/4, 6/4, 5/8, 6/8, 7/8, 9/8, 11/8, 12/8 and 13/8. Any other meter gets a plain one. Tap to hear. Time can move to another cymbal, the feel can be half or double time, and strength and human feel are set for all of it.
 2. **Choose a fill.** There are 53, from one beat to a whole bar, and only those that fit the time signature are offered. Choose how often they come, and whether a crash follows.
-3. **Put it in the song.** The part goes at the playhead, bar 1 or the end. A beat in another time signature changes the song's there, and back after it if there is more to come. A fill can also go in on its own.
+3. **Where it goes.** The part goes at the playhead, bar 1 or the end. A beat in another time signature changes the song's there, and back after it if there is more to come. A fill can also go in on its own.
 
 *Edit the steps* changes any beat or fill, and *Save as your own* keeps it for every project. In the song each is a pattern region. Acoustic kits play the snare for a clap and the ride bell for a cowbell. The beats are written as text in `model/Grooves.kt`.
 
