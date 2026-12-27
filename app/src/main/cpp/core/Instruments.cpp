@@ -103,6 +103,7 @@ std::unique_ptr<const InstrumentPack> InstrumentPack::load(const uint8_t* data, 
     std::atomic<size_t> next{0};
     std::array<std::exception_ptr, 4> failed;
     std::vector<std::thread> workers;
+    if (auto* none = drflac_open_memory("", 0, nullptr)) drflac_close(none);  // sets the decoder up, once, for all threads
     for (size_t w = 0; w < failed.size(); ++w) workers.emplace_back([&, w] {
         try {
             for (size_t i; (i = next++) < spans.size();) decode(blobs + spans[i].first, spans[i].second, pack->mRecordings[i]);

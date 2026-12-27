@@ -33,9 +33,12 @@ void Offline::render(const std::filesystem::path& file, double start, double sec
     if (stems) for (const auto& s : *stems) parts.push_back(std::make_unique<WavWriter>(s.file, 2, kRate, format));
     const auto length = static_cast<int64_t>(std::llround(seconds * kRate));
     int quiet = 0;
+    streamer.fill(start);
+    int since = 0;  // frames since files were last read
     for (int64_t at = 0; at < length || (tail && quiet < kQuiet && at < length + kLongestTail);) {
         if (cancelled) throw std::runtime_error("Export cancelled.");
         const int n = wait > 0 ? std::min(wait, kBlock) : at < length ? static_cast<int>(std::min<int64_t>(kBlock, length - at)) : kBlock;
+        if ((since += n) > kRate / 2) { streamer.fill(core.position()); since = 0; }
         core.render(block.data(), n, 2);
         const bool counts = wait == 0;
         wait -= counts ? 0 : n;
@@ -58,6 +61,7 @@ void Offline::render(const std::filesystem::path& file, double start, double sec
         at += n;
         progress = std::min(1.f, static_cast<float>(at) / static_cast<float>(std::max<int64_t>(length, 1)));
     }
+    if (core.starved()) throw std::runtime_error("Some of the audio could not be read.");
     if (mix) mix->finish();
     for (auto& p : parts) p->finish();
 }

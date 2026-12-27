@@ -8,7 +8,7 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
-- **Streaming from storage.** Audio is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Regions with Flex edits hold a second copy of their part. Imports are limited to 15 minutes.
+- **Flex on long recordings.** Clips longer than 4 seconds are read from storage while they play (`cpp/core/Streamer.h`), but what Flex has worked out for a region is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Flex takes files of up to 20 minutes; imports may last 2 hours.
 - **MIDI clock** on external MIDI tracks, and arpeggiating keys played by hand on them. Their regions are arpeggiated.
 - **Punching in by hand.** The range has to be set before recording starts.
 - **Crossfades between takes.** Inside a take folder, parts are joined with a fixed fade of 4 ms.

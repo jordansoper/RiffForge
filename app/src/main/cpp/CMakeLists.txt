@@ -22,6 +22,7 @@ add_library(riffforge SHARED
     core/Offline.cpp
     core/Recorder.cpp
     core/Sample.cpp
+    core/Streamer.cpp
     core/Synth.cpp
     core/Voice.cpp
     core/Fx.cpp

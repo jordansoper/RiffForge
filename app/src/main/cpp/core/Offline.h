@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <vector>
 
-#include "EngineCore.h"
+#include "Streamer.h"
 
 namespace riff {
 
@@ -11,6 +11,8 @@ namespace riff {
 struct Offline {
     static constexpr int kRate = 48000;
     EngineCore core;
+    Streamer streamer{core};
+    void setArrangement(Arrangement next) { streamer.follow(next, false); core.setArrangement(std::move(next)); }
     std::atomic<float> progress{0.f};
     std::atomic<bool> cancelled{false};
 

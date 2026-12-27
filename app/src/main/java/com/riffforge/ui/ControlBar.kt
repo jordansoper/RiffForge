@@ -120,6 +120,7 @@ private fun AudioStatus(vm: DawViewModel) = Column(Modifier.padding(horizontal =
     Text("${s.sampleRate} Hz, burst ${s.framesPerBurst}, buffer ${s.bufferFrames}", color = Studio.Dim)
     Text("Peak load: ${(s.load * 100).toInt()}%", color = if (s.load > 0.8) Studio.Record else Studio.Dim)
     Text("Underruns: ${s.xRuns}", color = Studio.Dim)
+    if (s.starved > 0) Text("Audio read too late: ${s.starved}", color = Studio.Record)
 }
 
 @Composable

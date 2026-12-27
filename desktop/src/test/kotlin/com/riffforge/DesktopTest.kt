@@ -359,4 +359,27 @@ class DesktopTest {
         f.writeText("something else"); app.runOnUiThread { vm.openProjectFile(f) }; until(10) { vm.filing == null }; settle()
         assertEquals("This is not a RiffForge project file.", said()); assertEquals(p, vm.project)
     }
+
+    private fun memory() = File("/proc/self/status").takeIf { it.exists() }?.readLines()?.first { it.startsWith("RssAnon") }?.filter { it.isDigit() }?.toLong()?.div(1024)
+
+    @Test fun `an hour of audio plays without being held in memory`() {
+        show()
+        // Each second has a level of its own, so that it can be told which one is heard.
+        val names = List(2) { "Long $it.wav" }
+        names.forEach { n -> WavFile(File(vm.audio.dir, n)).use { w -> repeat(1800) { s -> w.write(listOf(FloatArray(48000) { i -> (0.05f + 0.1f * (s % 5)) * kotlin.math.sin(i * 0.1f) })) } } }
+        System.gc(); val before = memory()
+        app.runOnUiThread { names.forEach { vm.placeAudio(it) } }
+        until(30) { AudioController.waveforms.value.keys.containsAll(names) }
+        assertEquals(1800f, AudioController.waveforms.value.getValue(names[0])[0], 0.01f)
+        app.runOnUiThread { AudioController.play(1700.0 * 2) }; Thread.sleep(500); app.runOnUiThread { AudioController.stopTransport() }
+        System.gc(); val used = memory()?.minus(before!!)
+        println("two half hours of audio take $used MB")  // held in memory they took 660
+        assertTrue("$used MB", used == null || used < 150)
+        // An export reads it too, from the middle.
+        val out = File(home, "part.wav"); val r = AudioController.Export().run(vm.project, out, 3001.0 * 2, 3002.0 * 2, false, 32)
+        assertNull(r); assertTrue(out.length() > 48000 * 8)
+        val peak = samples(out, 2)[0].maxOf { kotlin.math.abs(it) }; assertTrue("$peak", peak < 0.001f)  // the song is over by then
+        assertNull(AudioController.Export().run(vm.project, out, 1003.0 * 2, 1004.0 * 2, false, 32))
+        val level = samples(out, 2)[0].let { x -> kotlin.math.sqrt(x.sumOf { (it * it).toDouble() } / x.size) }; assertTrue("$level", level > 0.1)
+    }
 }

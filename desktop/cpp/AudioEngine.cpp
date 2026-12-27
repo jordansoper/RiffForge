@@ -139,12 +139,14 @@ void AudioEngine::stop() {
 }
 
 bool AudioEngine::post(const Event& e) {
+    if (e.type == Event::Type::Play || e.type == Event::Type::Seek) mStreamer.settle(e.position);
     std::lock_guard lock(mProducerLock);
     return mCore.post(e);
 }
 
 void AudioEngine::setArrangement(Arrangement next) {
     std::lock_guard lock(mProducerLock);
+    mStreamer.follow(next);
     mCore.setArrangement(std::move(next));
 }
 
@@ -206,6 +208,7 @@ StreamStats AudioEngine::stats() {
     s.xRuns = mLate.load(std::memory_order_relaxed);
     s.lowLatency = true;
     s.load = mLoad.load(std::memory_order_relaxed);
+    s.starved = mCore.starved();
     s.input = mInput;
     s.latencyMs = milliseconds(p.internalPeriodSizeInFrames, p.internalPeriods, p.internalSampleRate);
     if (mInput) {

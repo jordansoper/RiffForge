@@ -1,5 +1,8 @@
 package com.riffforge.model
 
+/** The audio library files that notes play: a sampler's, and those in place of pieces of a kit. */
+fun Project.sampleFiles(): Set<String> = tracks.flatMapTo(HashSet()) { t -> t.samples.values + t.zones.map { it.file } }
+
 /** Every audio library file the project plays, or could: takes that are not in use count. */
 fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.material.flatMap { r -> r.takes.mapNotNull { it.clip?.file } + listOfNotNull(r.clip?.file) } + t.samples.values + t.zones.map { it.file } }.toSet()
 

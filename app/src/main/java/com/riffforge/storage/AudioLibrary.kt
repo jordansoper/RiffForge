@@ -96,7 +96,7 @@ class AudioLibrary(val dir: File) {
 }
 
 /** The longest file that can be imported. */
-const val MaxSeconds = 15 * 60
+const val MaxSeconds = 2 * 60 * 60
 
 /** Writes 32-bit float WAV. The channel count is that of the first block. */
 class WavFile(file: File) : AutoCloseable {

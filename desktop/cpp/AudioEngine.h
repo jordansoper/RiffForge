@@ -8,6 +8,7 @@
 
 #include "../../app/src/main/cpp/core/EngineCore.h"
 #include "../../app/src/main/cpp/core/Recorder.h"
+#include "../../app/src/main/cpp/core/Streamer.h"
 #include "third_party/miniaudio.h"
 
 namespace riff {
@@ -18,6 +19,7 @@ struct StreamStats {
     bool input = false;
     double latencyMs = -1.0, inputLatencyMs = -1.0;
     double load = 0.0;  // share of each callback spent rendering
+    int starved = 0;    // see EngineCore
 };
 
 // Plays the engine through WASAPI, Core Audio, PulseAudio, JACK or ALSA. The Android app has a class of the same
@@ -59,6 +61,7 @@ private:
 
     EngineCore mCore;
     Recorder mRecorder{mCore};
+    Streamer mStreamer{mCore};
     std::mutex mStreamLock;    // stream lifecycle
     std::mutex mProducerLock;  // keeps events and sequences single-producer
     ma_context mContext{};

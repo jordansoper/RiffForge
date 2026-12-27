@@ -30,7 +30,7 @@ elseif(APPLE)
   set(JNI_SYSTEM darwin)
 endif()
 
-file(GLOB CORE ${ENGINE}/core/*.cpp)
+file(GLOB CORE CONFIGURE_DEPENDS ${ENGINE}/core/*.cpp)
 add_library(riffforge SHARED ${CORE} ${ENGINE}/jni/jni_bridge.cpp AudioEngine.cpp desktop_bridge.cpp miniaudio.c)
 target_compile_options(riffforge PRIVATE -O3 -fno-math-errno -fvisibility=hidden $<$<COMPILE_LANGUAGE:C>:-w>
   $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-missing-field-initializers>)

@@ -10,6 +10,7 @@
 
 #include "../core/EngineCore.h"
 #include "../core/Recorder.h"
+#include "../core/Streamer.h"
 
 namespace riff {
 
@@ -19,6 +20,7 @@ struct StreamStats {
     bool input = false;
     double latencyMs = -1.0, inputLatencyMs = -1.0;
     double load = 0.0;  // share of each callback spent rendering
+    int starved = 0;    // see EngineCore
 };
 
 // Owns the Oboe stream. The mutexes below are only ever taken by control threads;
@@ -59,6 +61,7 @@ private:
 
     EngineCore mCore;
     Recorder mRecorder{mCore};
+    Streamer mStreamer{mCore};
     std::mutex mStreamLock;    // stream lifecycle
     std::mutex mProducerLock;  // keeps events and sequences single-producer
     std::shared_ptr<oboe::AudioStream> mStream;

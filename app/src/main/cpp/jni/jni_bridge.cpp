@@ -60,14 +60,38 @@ jstring attempt(JNIEnv* env, F&& f) {
     }
 }
 
-// Audio files in memory, by path. Arrangements share ownership, so one can be dropped here
-// while it is still playing.
+// Audio files ready to play, by path, and those of the long ones that notes play, which need all of it in memory.
+// Arrangements share ownership, so one can be dropped here while it is still playing.
+using Samples = std::map<std::string, std::shared_ptr<const riff::Sample>>;
 std::mutex gSampleLock;
-std::map<std::string, std::shared_ptr<const riff::Sample>> gSamples;
-std::shared_ptr<const riff::Sample> sampleAt(const std::string& path) {
+Samples gSamples, gWhole;
+std::pair<std::string, std::shared_ptr<const riff::Sample>> gStudied;  // the last one that was looked at closely
+std::shared_ptr<const riff::Sample> sampleAt(const std::string& path, const Samples& in = gSamples) {
     std::lock_guard lock(gSampleLock);
-    const auto it = gSamples.find(path);
-    return it == gSamples.end() ? nullptr : it->second;
+    const auto it = in.find(path);
+    return it == in.end() ? nullptr : it->second;
+}
+// All of a file, for working on it. Null if it has not loaded. Throws std::exception.
+std::shared_ptr<const riff::Sample> study(const std::string& path) {
+    auto s = sampleAt(path);
+    if (!s || !s->stream) return s;
+    if (auto w = sampleAt(path, gWhole)) return w;
+    {
+        std::lock_guard lock(gSampleLock);
+        if (gStudied.first == path) return gStudied.second;
+        gStudied = {};
+    }
+    if (static_cast<double>(s->frames()) > 20 * 60 * s->rate) throw std::runtime_error("It is longer than 20 minutes. Export the part you need first.");
+    s = riff::Sample::load(filePath(path));
+    std::lock_guard lock(gSampleLock);
+    gStudied = {path, s};
+    return s;
+}
+void endStudy(JNIEnv*, jobject) {
+    std::shared_ptr<const riff::Sample> last;
+    std::lock_guard lock(gSampleLock);
+    last = std::move(gStudied.second);
+    gStudied = {};
 }
 
 jboolean start(JNIEnv*, jobject) { return engine().start(); }
@@ -162,16 +186,20 @@ void setArrangement(JNIEnv* env, jobject, jlong h, jdoubleArray times, jintArray
         const size_t used = riff::Technique::decode(x.data() + at, x.size() - at, notes.back().technique);
         at = used ? at + used : x.size();  // after a bad record the rest play plainly
     }
-    std::vector<std::shared_ptr<const riff::Sample>> samples;
+    std::vector<std::shared_ptr<const riff::Sample>> samples, whole;
     for (jsize f = 0; f < env->GetArrayLength(files); ++f) {
         const auto s = static_cast<jstring>(env->GetObjectArrayElement(files, f));
-        samples.push_back(sampleAt(text(env, s)));  // null if it has not loaded, which skips it
+        const std::string path = text(env, s);
+        samples.push_back(sampleAt(path));  // null if it has not loaded, which skips it
+        whole.push_back(samples.back() && samples.back()->stream ? sampleAt(path, gWhole) : samples.back());
+        // What is read ahead belongs to one engine, so an export opens long files anew.
+        if (h && samples.back() && samples.back()->stream) try { samples.back() = riff::Sample::open(filePath(path)); } catch (const std::exception&) { samples.back() = nullptr; }
         env->DeleteLocalRef(s);
     }
     std::vector<jdouble> rest(static_cast<size_t>(env->GetArrayLength(song)));
     env->GetDoubleArrayRegion(song, 0, static_cast<jsize>(rest.size()), rest.data());
-    next.decodeSong(rest.data(), rest.size(), [&](int f) { return f >= 0 && f < static_cast<int>(samples.size()) ? samples[static_cast<size_t>(f)] : nullptr; });
-    if (h) target(h).setArrangement(std::move(next));
+    next.decodeSong(rest.data(), rest.size(), [&](int f, bool notes) { return f >= 0 && f < static_cast<int>(samples.size()) ? (notes ? whole : samples)[static_cast<size_t>(f)] : nullptr; });
+    if (h) offline(h)->setArrangement(std::move(next));
     else engine().setArrangement(std::move(next));
 }
 
@@ -224,20 +252,27 @@ jstring loadInstrument(JNIEnv* env, jobject, jint instrument, jobject pack) {
 
 // --- Audio files ----------------------------------------------------------------------
 
-jstring loadSample(JNIEnv* env, jobject, jstring path) {
+jstring loadSample(JNIEnv* env, jobject, jstring path, jboolean notes) {
     const std::string file = text(env, path);
     return attempt(env, [&] {
-        if (sampleAt(file)) return;
-        auto s = riff::Sample::load(filePath(file));
+        auto s = sampleAt(file);
+        if (!s) {
+            s = riff::Sample::open(filePath(file));
+            std::lock_guard lock(gSampleLock);
+            gSamples[file] = s;
+        }
+        if (!notes || !s->stream || sampleAt(file, gWhole)) return;
+        s = riff::Sample::load(filePath(file));
         std::lock_guard lock(gSampleLock);
-        gSamples[file] = std::move(s);
+        gWhole[file] = std::move(s);
     });
 }
 void dropSample(JNIEnv* env, jobject, jstring path) {
     const std::string file = text(env, path);
-    std::shared_ptr<const riff::Sample> last;  // freed after the lock is let go
+    std::array<std::shared_ptr<const riff::Sample>, 2> last;  // freed after the lock is let go
     std::lock_guard lock(gSampleLock);
-    if (const auto it = gSamples.find(file); it != gSamples.end()) { last = std::move(it->second); gSamples.erase(it); }
+    if (const auto it = gSamples.find(file); it != gSamples.end()) { last[0] = std::move(it->second); gSamples.erase(it); }
+    if (const auto it = gWhole.find(file); it != gWhole.end()) { last[1] = std::move(it->second); gWhole.erase(it); }
 }
 
 std::atomic<bool> gStopFlex{false};
@@ -250,7 +285,7 @@ jstring renderFlex(JNIEnv* env, jobject, jstring path, jstring name, jdoubleArra
     bool stopped = false;
     if (const auto error = attempt(env, [&] {
         if (sampleAt(key)) return;
-        const auto s = sampleAt(file);
+        const auto s = study(file);
         riff::FlexPlan p;
         if (!s) throw std::runtime_error("The audio has not loaded.");
         if (!riff::FlexPlan::decode(data.data(), data.size(), p)) throw std::invalid_argument("The Flex edits make no sense.");
@@ -261,8 +296,11 @@ jstring renderFlex(JNIEnv* env, jobject, jstring path, jstring name, jdoubleArra
     })) return error;
     return stopped ? env->NewStringUTF("") : nullptr;
 }
+std::shared_ptr<const riff::Sample> studied(JNIEnv* env, jstring path) {
+    try { return study(text(env, path)); } catch (const std::exception&) { return nullptr; }
+}
 jdoubleArray transients(JNIEnv* env, jobject, jstring path) {
-    const auto s = sampleAt(text(env, path));
+    const auto s = studied(env, path);
     if (!s) return nullptr;
     const auto at = riff::findTransients(*s);
     const auto out = env->NewDoubleArray(static_cast<jsize>(at.size()));
@@ -270,7 +308,7 @@ jdoubleArray transients(JNIEnv* env, jobject, jstring path) {
     return out;
 }
 jfloatArray pitches(JNIEnv* env, jobject, jstring path) {
-    const auto s = sampleAt(text(env, path));
+    const auto s = studied(env, path);
     if (!s) return nullptr;
     const auto frames = riff::trackPitch(*s, 0, static_cast<int>(static_cast<double>(s->frames()) / s->rate / riff::kPitchHop) + 1);
     std::vector<jfloat> all;
@@ -286,10 +324,21 @@ jfloatArray waveform(JNIEnv* env, jobject, jstring path) {
     if (!s) return nullptr;
     const auto frames = static_cast<size_t>(s->frames()), step = static_cast<size_t>(s->rate / 100.0);
     std::vector<jfloat> out{static_cast<jfloat>(static_cast<double>(frames) / s->rate)};
-    for (size_t at = 0; at < frames; at += step) {
-        float peak = 0.f;
-        for (int c = 0; c < 2; ++c) for (size_t i = at; i < std::min(frames, at + step); ++i) peak = std::max(peak, std::fabs(s->channel(c)[i]));
-        out.push_back(peak);
+    std::vector<float> l, r;  // a long file goes by a stretch at a time
+    const size_t stretch = s->stream ? step * 200 : frames;
+    for (size_t from = 0; from < frames; from += stretch) {
+        const size_t n = std::min(stretch, frames - from);
+        const float *a = s->channel(0).data(), *b = s->channel(1).data();
+        if (s->stream) {
+            l.resize(n); r.resize(n);
+            try { s->stream->file.read(static_cast<int64_t>(from), static_cast<int64_t>(n), l.data(), r.data()); } catch (const std::exception&) { return nullptr; }
+            a = l.data(); b = s->stream->file.channels() == 2 ? r.data() : a;
+        }
+        for (size_t at = 0; at < n; at += step) {
+            float peak = 0.f;
+            for (size_t i = at; i < std::min(n, at + step); ++i) peak = std::max({peak, std::fabs(a[i]), std::fabs(b[i])});
+            out.push_back(peak);
+        }
     }
     const auto array = env->NewFloatArray(static_cast<jsize>(out.size()));
     if (array) env->SetFloatArrayRegion(array, 0, static_cast<jsize>(out.size()), out.data());
@@ -359,12 +408,12 @@ jboolean readClock(JNIEnv* env, jobject, jdoubleArray out) {
     return JNI_TRUE;
 }
 
-// [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs]
+// [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs, starved]
 void readStats(JNIEnv* env, jobject, jdoubleArray out) {
     const auto s = engine().stats();
     const jdouble v[] = {double(s.sampleRate), double(s.framesPerBurst), double(s.bufferFrames), double(s.xRuns),
                          double(s.exclusive), double(s.lowLatency), double(s.mmap), s.latencyMs, s.load,
-                         double(s.input), s.inputLatencyMs};
+                         double(s.input), s.inputLatencyMs, double(s.starved)};
     env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
 }
 
@@ -382,7 +431,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(setFxChain, "(JIJ)V"), METHOD(setFxParam, "(JIIIF)V"),
     METHOD(fxRanges, "([F)V"), METHOD(loadNeural, "(JIILjava/lang/String;)Ljava/lang/String;"),
     METHOD(loadInstrument, "(ILjava/nio/ByteBuffer;)Ljava/lang/String;"),
-    METHOD(loadSample, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(dropSample, "(Ljava/lang/String;)V"),
+    METHOD(loadSample, "(Ljava/lang/String;Z)Ljava/lang/String;"), METHOD(endStudy, "()V"), METHOD(dropSample, "(Ljava/lang/String;)V"),
     METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"),
     METHOD(renderFlex, "(Ljava/lang/String;Ljava/lang/String;[D)Ljava/lang/String;"), METHOD(cancelFlex, "()V"),
     METHOD(transients, "(Ljava/lang/String;)[D"), METHOD(pitches, "(Ljava/lang/String;)[F"),

@@ -135,12 +135,14 @@ void AudioEngine::stop() {
 }
 
 bool AudioEngine::post(const Event& e) {
+    if (e.type == Event::Type::Play || e.type == Event::Type::Seek) mStreamer.settle(e.position);
     std::lock_guard lock(mProducerLock);
     return mCore.post(e);
 }
 
 void AudioEngine::setArrangement(Arrangement next) {
     std::lock_guard lock(mProducerLock);
+    mStreamer.follow(next);
     mCore.setArrangement(std::move(next));
 }
 
@@ -226,6 +228,7 @@ StreamStats AudioEngine::stats() {
     s.lowLatency = mStream->getPerformanceMode() == oboe::PerformanceMode::LowLatency;
     s.mmap = oboe::OboeExtensions::isMMapUsed(mStream.get());
     s.load = mLoad.load(std::memory_order_relaxed);
+    s.starved = mCore.starved();
     s.input = mInput != nullptr;
     if (mInput) if (auto l = mInput->calculateLatencyMillis()) s.inputLatencyMs = l.value();
     if (auto l = mStream->calculateLatencyMillis()) s.latencyMs = l.value();

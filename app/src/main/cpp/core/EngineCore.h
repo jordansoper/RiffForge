@@ -46,6 +46,11 @@ public:
 
     // Same handover for a channel's amp capture or cabinet. An empty unit unloads the slot.
     void setNeural(int channel, NeuralUnit::Kind kind, std::unique_ptr<NeuralUnit> unit);
+    // Waits until a render() that may be under way is over: what was out of its reach before is then safe to free.
+    void afterRender() const;
+    // How often audio was not there when it was to be played, because storage was slow or a file is gone.
+    int starved() const noexcept { return mStarved.load(std::memory_order_relaxed); }
+    void lostAudio() noexcept { mStarved.fetch_add(1, std::memory_order_relaxed); }
     // Frees whatever the audio thread has finished with. Producer thread.
     void reclaim();
 
@@ -58,6 +63,9 @@ public:
     // Tempo and time signature at the start of the song.
     void setBpm(double bpm) noexcept;
     void setTimeSignature(int num, int den) noexcept;
+    double startBpm() const noexcept { return mBpm.load(std::memory_order_relaxed); }
+    // Whether playback goes round a cycle, and which.
+    bool loop(double& start, double& end) const noexcept { start = mLoopStart.load(std::memory_order_relaxed); end = mLoopEnd.load(std::memory_order_relaxed); return mLoop.load(std::memory_order_relaxed); }
     void setMetronome(bool on) noexcept { mMetronome.store(on, std::memory_order_relaxed); }
     void setLoop(bool on, double start, double end) noexcept;
     void setMasterGain(float g) noexcept;
@@ -109,7 +117,7 @@ public:
     const float* right(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].right.data(); }
 
 private:
-    static constexpr int kPlayers = 96;
+    static constexpr int kPlayers = 256;
 
     struct Channel {  // audio-thread state
         FxRack fx;
@@ -134,7 +142,9 @@ private:
         double pos = 0, step = 1;
         float gain = 0, env = 0, slope = 0;  // slope < 0 while fading out
         double start = 0;  // where in the sample the clip begins
+        double end = 0;    // beat at which the clip ends
         Fade in{}, out{};
+        bool dry = false;  // waiting for storage
         DrumTone tone;
         void fade(float frames) { slope = -1.f / frames; }
     };
@@ -219,6 +229,8 @@ private:
 
     std::atomic<int> mMonitor{-1};
 
+    std::atomic<uint32_t> mRenders{0};  // odd while one is under way
+    std::atomic<int> mStarved{0};
     std::atomic<bool> mPlayingOut{false}, mRecordingOut{false};
     std::atomic<double> mPositionOut{0.0};
     // The clock's fields change together: the version is odd while they do.

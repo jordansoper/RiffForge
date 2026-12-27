@@ -18,6 +18,7 @@
 #include "../core/EngineCore.h"
 #include "../core/Instruments.h"
 #include "../core/Offline.h"
+#include "../core/Streamer.h"
 #include "../core/Recorder.h"
 
 using namespace riff;
@@ -1573,6 +1574,84 @@ static void wavFilesRoundTrip() {
     std::filesystem::remove(path); CHECK(refused());
 }
 
+// Long files are read while they play. What comes out must be what would have, had they been in memory.
+static void longFilesPlayFromStorage() {
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto file = [&](const char* n) { return dir / (std::to_string(getpid()) + "riff-long-" + n + ".wav"); };
+    const auto noise = [&](const char* n, int channels, int seconds, uint32_t seed) {
+        WavWriter w(file(n), channels, 48000, WavWriter::Float32);
+        std::vector<float> x(size_t(48000 * channels));
+        for (int s = 0; s < seconds; ++s) { for (auto& v : x) { seed = seed * 1664525u + 1013904223u; v = (float(seed >> 8) / float(1 << 24) - 0.5f) * 0.2f; } w.write(x.data(), 48000); }
+        w.finish();
+    };
+    noise("mono", 1, 60, 1); noise("stereo", 2, 40, 2); noise("short", 1, 3, 3);
+    CHECK(!Sample::open(file("short"))->stream);
+    const auto song = [&](bool whole) {
+        const auto get = [&](const char* n) { return whole ? Sample::load(file(n)) : Sample::open(file(n)); };
+        Arrangement a;
+        a.tempos = {{8, 90}, {20, 150}};
+        const auto mono = get("mono"), stereo = get("stereo");
+        CHECK(whole == !mono->stream && mono->frames() == 48000 * 60 && stereo->channel(1).empty() == !whole);
+        a.clips = {{0, 60, 1, 0, 0.3, 1.f, mono}, {1.5, 40, 2, 1, 5.01, 0.8f, stereo, {0, 1, 1.f}, {}}, {30, 60, 3, 1, 0, 0.8f, mono}, {2, 6, 4, 2, 0, 1.f, get("short")}, {40, 200, 5, 2, 39, 1.f, stereo}};
+        return a;
+    };
+    const auto tracks = [](EngineCore& e) { for (int t = 0; t < 3; ++t) { e.setInstrument(t, int(Instrument::Audio)); e.setTrackMix(t, 0.7f, 0, false, false); } e.setMetronome(false); };
+    const auto same = [](const std::vector<float>& a, const std::vector<float>& b) { float worst = 0; for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::fabs(a[i] - b[i])); return a.size() == b.size() && worst < 1e-6f; };
+    const auto exported = [&](bool whole) {
+        auto o = std::make_unique<Offline>();
+        tracks(o->core); o->setArrangement(song(whole));
+        o->render(file("mix"), 3, 25, false, WavWriter::Float32);
+        CHECK(o->streamer.held() <= Streamer::kSpare + (32u << 20) && (o->streamer.held() > 0) == !whole);
+        return Sample::load(file("mix"))->left;
+    };
+    const auto wanted = exported(true);
+    CHECK(rms(wanted, 0, wanted.size() / 2) > 0.01 && same(wanted, exported(false)));
+
+    // Live, with a thread reading. This goes about ten times as fast as a song does.
+    const auto live = [&](bool whole) {
+        auto e = std::make_unique<EngineCore>();
+        Streamer s(*e);
+        e->prepare(48000); tracks(*e);
+        std::vector<float> all, block(192);
+        const auto go = [&](double seconds) {
+            for (int i = 0; i < int(seconds * 500); ++i) {
+                gForbidAlloc = true; e->render(block.data(), 96, 2); gForbidAlloc = false;
+                all.insert(all.end(), block.begin(), block.end());
+                if (!whole && i % 5 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        const auto jump = [&](Event::Type type, double to) { Event v{type}; v.position = to; s.settle(to); e->post(v); };
+        auto a = song(whole); s.follow(a); e->setArrangement(std::move(a));
+        go(0.1); jump(Event::Type::Play, 2); go(6);
+        jump(Event::Type::Seek, 45); go(4);
+        e->setLoop(true, 3, 8); jump(Event::Type::Seek, 5); go(8);  // round it more than twice
+        e->setLoop(false, 0, 0); jump(Event::Type::Play, 1); go(1);
+        CHECK(e->starved() == 0);
+        return all;
+    };
+    CHECK(same(live(true), live(false)));
+
+    // A file that goes away is silent, and is said to be missing.
+    auto o = std::make_unique<Offline>();
+    tracks(o->core); o->setArrangement(song(false));
+    std::filesystem::remove(file("mono"));
+    bool said = false;
+    try { o->render(file("mix"), 0, 2, false, WavWriter::Float32); } catch (const std::exception&) { said = true; }
+    CHECK(said);
+    // One that comes late starts softly.
+    {
+        auto e = std::make_unique<EngineCore>(); e->prepare(48000); tracks(*e);
+        Arrangement a; a.clips = {{0, 40, 1, 0, 0, 1.f, Sample::open(file("stereo"))}};
+        Streamer s(*e);
+        e->setArrangement(a); e->post({Event::Type::Play});
+        CHECK(rms(run(*e, 4800), 0, 4800) < 1e-6 && e->starved() == 1);
+        s.follow(a, false); s.fill(e->position());
+        const auto x = run(*e, 9600);
+        CHECK(std::fabs(x[1]) < 0.002 && level(x, 0.05, 0.2) > 0.01 && e->starved() == 1);
+    }
+    for (const char* n : {"mono", "stereo", "short", "mix"}) std::filesystem::remove(file(n));
+}
+
 static void clipsFade() {
     // 120 bpm. A second of fade in, a second of fade out, on a two-second clip.
     const auto play = [](Clip c, double from = 0, int frames = 48000 * 3) {
@@ -1802,7 +1881,7 @@ static void pitchToolsAreSoon() {
 }
 static void songsDecodeAndRefuseNonsense() {
     const auto s = sine(100, 0.1);
-    const auto find = [&](int f) { return f == 0 ? s : nullptr; };
+    const auto find = [&](int f, bool) { return f == 0 ? s : nullptr; };
     const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 30, 40, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0.01, 0.05, 0.01, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
     Arrangement a;
     CHECK(a.decodeSong(ok.data(), ok.size(), find));
@@ -1972,12 +2051,17 @@ static void clockFollowsPlayback() {
     done = true; reader.join();
 }
 
-int main() {
+int main(int argc, char**) {
+    if (argc > 1) {  // only what has threads, for the thread sanitizer
+        clockFollowsPlayback(); inputIsMonitoredAndRecorded(); longFilesPlayFromStorage(); punchRecordsOnlyItsRange(); queueIsOrderedAcrossThreads();
+        controlThreadRacesRender(); loadPacks(); controlThreadRacesRender();
+        return gFailures != 0;
+    }
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

@@ -1,7 +1,9 @@
 #include "EngineCore.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <utility>
 
 namespace riff {
@@ -91,6 +93,10 @@ void EngineCore::setNeural(int t, NeuralUnit::Kind kind, std::unique_ptr<NeuralU
     if (!validChannel(t) || !unit) return;
     delete mParams[t].neural[kind].exchange(unit.release(), std::memory_order_acq_rel);
     reclaim();
+}
+void EngineCore::afterRender() const {
+    const uint32_t now = mRenders.load();
+    if (now & 1) while (mRenders.load() == now) std::this_thread::sleep_for(std::chrono::microseconds(200));
 }
 void EngineCore::reclaim() {
     NeuralUnit* u;
@@ -442,7 +448,7 @@ void EngineCore::startClip(const Clip& c, double at) noexcept {
     // Joining part-way through needs a short fade, or it clicks. A true start keeps its attack.
     const bool whole = begin == 0.0;
     freePlayer() = {c.sample.get(), c.id, c.track, 0, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f),
-                     c.offset * c.sample->rate, c.in, c.out};
+                     c.offset * c.sample->rate, c.end, c.in, c.out};
 }
 
 void EngineCore::renderPlayers(int from, int n) noexcept {
@@ -451,7 +457,16 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         auto& ch = mChannels[p.track];
         ch.idleFrames = 0;
         const int64_t frames = p.sample->frames();
-        const float *l = p.sample->channel(0).data(), *r = p.sample->channel(1).data();
+        // The part at hand: all of a sample in memory, or one block of a file.
+        const Stream* const stream = p.sample->stream.get();
+        const float *l = stream ? nullptr : p.sample->channel(0).data(), *r = stream ? nullptr : p.sample->channel(1).data();
+        int64_t first = 0, last = stream ? 0 : frames;
+        const auto at = [&](int64_t k) {
+            if (k >= first && k < last) return;
+            first = k >> Stream::kShift << Stream::kShift; last = first + Stream::kBlock;
+            l = stream->block(k >> Stream::kShift);
+            r = l && stream->file.channels() == 2 ? l + Stream::kBlock : l;
+        };
         const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
         const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
         // A drum that was set goes by way of its shaping.
@@ -467,8 +482,14 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
             const int64_t k1 = std::min(k + 1, frames - 1);
             float g = p.gain * p.env;
             if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
-            outL[i - from] += g * (l[k] + f * (l[k1] - l[k]));
-            outR[i - from] += g * (r[k] + f * (r[k1] - r[k]));
+            at(k);
+            if (l) {
+                const float a = l[k - first], b = r[k - first];
+                at(k1);
+                if (p.dry && p.slope >= 0.f) { p.dry = false; p.env = g = 0.f; p.slope = 1.f / (mSampleRate * 0.004f); }
+                outL[i - from] += g * (a + f * ((l ? l[k1 - first] : 0.f) - a));
+                outR[i - from] += g * (b + f * ((l ? r[k1 - first] : 0.f) - b));
+            } else if (!p.dry) { p.dry = true; lostAudio(); }
             p.pos += p.step;
             p.env = std::min(1.f, p.env + p.slope);
             if (p.env <= 0.f) { p.sample = nullptr; break; }
@@ -542,6 +563,7 @@ void EngineCore::adoptArrangement() noexcept {
             if (std::fabs(at - p.pos) > 48.0) continue;
             keep = true;
             p.gain = c.gain;
+            p.end = c.end;
             p.in = c.in; p.out = c.out;
         }
         if (!keep) p.sample = nullptr;
@@ -628,7 +650,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
     }
     for (auto& p : mPlayers) {
         if (!p.sample || p.clip < 0 || p.slope < 0.f) continue;
-        for (const auto& c : mSong->clips) if (c.id == p.clip && due(c.end)) p.fade(mSampleRate * 0.004f);
+        if (due(p.end)) p.fade(mSampleRate * 0.004f);
     }
     if (mResume && due(mResumeAt)) {
         mResume = false;
@@ -658,6 +680,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
 // --- Audio ------------------------------------------------------------------------
 
 void EngineCore::render(float* out, int frames, int channels, const float* input) noexcept {
+    mRenders.fetch_add(1);
     adoptArrangement();
     adoptNeural();
     mTransport.setBpm(tempo());
@@ -685,6 +708,7 @@ void EngineCore::render(float* out, int frames, int channels, const float* input
     mLapsOut.store(mLaps, std::memory_order_release);
     mClockVersion.store(version + 2, std::memory_order_release);
     mRecordingOut.store(mRecording, std::memory_order_release);
+    mRenders.fetch_add(1);
 }
 
 // The song has the wheels again, wherever the player left theirs.

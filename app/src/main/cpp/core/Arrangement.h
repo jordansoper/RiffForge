@@ -80,7 +80,7 @@ struct Arrangement {
     // Reads everything but the notes from the flat list Kotlin sends (EngineLink.kt):
     // for tempos, meters, clips, zones and lanes in turn, a count and then that many records.
     // Returns false if it is malformed; whatever came before the fault is kept.
-    using Find = std::function<std::shared_ptr<const Sample>(int file)>;
+    using Find = std::function<std::shared_ptr<const Sample>(int file, bool notes)>;
     bool decodeSong(const double* in, size_t size, const Find& find);
     void tidy();  // drops what cannot be played and sorts the rest
 

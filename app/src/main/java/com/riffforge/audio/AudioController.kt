@@ -17,6 +17,7 @@ import com.riffforge.model.Heard
 import com.riffforge.model.Piece
 import com.riffforge.model.pieces
 import com.riffforge.model.audioFiles
+import com.riffforge.model.sampleFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,6 +46,8 @@ data class StreamStats(
     val load: Double,
     val input: Boolean,
     val inputLatencyMs: Double?,
+    /** How often audio was not there in time, as storage was too slow. */
+    val starved: Int = 0,
 )
 
 data class ParamRange(val min: Float, val max: Float, val default: Float)
@@ -148,8 +151,8 @@ object AudioController {
         if (old != null && live.sameArrangement(old, new)) return
         current = new
         send()
-        val files = new.audioFiles()
-        if (files != wantedFiles) { wantedFiles = files; loadAudio() }
+        val files = new.audioFiles(); val notes = new.sampleFiles()
+        if (files != wantedFiles || notes != wantedNotes) { wantedFiles = files; wantedNotes = notes; loadAudio() }
     }
 
     /** An engine channel, and between which beats. */
@@ -212,7 +215,9 @@ object AudioController {
     lateinit var audioDir: File
     @Volatile private var current: Project? = null
     @Volatile private var wantedFiles = emptySet<String>()
-    private val loadedFiles = HashSet<String>()  // touched only on [loader]
+    @Volatile private var wantedNotes = emptySet<String>()
+    private val loadedFiles = HashSet<String>()  // these two are touched only on [loader]
+    private val loadedNotes = HashSet<String>()
 
     /** What is in memory: its length in seconds, then the peak of each hundredth of a second. */
     val waveforms: StateFlow<Map<String, FloatArray>> get() = waves
@@ -221,15 +226,15 @@ object AudioController {
     private val fileErrors = MutableStateFlow(emptyMap<String, String>())
 
     private fun loadAudio() = scope.launch(loader) {
-        val wanted = wantedFiles
-        (loadedFiles - wanted).forEach { NativeEngine.dropSample(File(audioDir, it).path); loadedFiles -= it }
+        val wanted = wantedFiles; val notes = wantedNotes
+        (loadedFiles - wanted).forEach { NativeEngine.dropSample(File(audioDir, it).path); loadedFiles -= it; loadedNotes -= it }
         var added = false
-        (wanted - loadedFiles).forEach { name ->
+        (wanted - loadedFiles + (notes - loadedNotes)).forEach { name ->
             val file = File(audioDir, name)
-            val error = if (file.exists()) NativeEngine.loadSample(file.path) else "$name is missing."
-            if (error == null) { loadedFiles += name; added = true }
+            val error = if (file.exists()) NativeEngine.loadSample(file.path, name in notes) else "$name is missing."
+            if (error == null) { loadedFiles += name; if (name in notes) loadedNotes += name; added = true }
             fileErrors.update { if (error == null) it - name else it + (name to error) }
-            NativeEngine.waveform(file.path)?.let { w -> waves.update { it + (name to w) } }
+            if (name !in waves.value) NativeEngine.waveform(file.path)?.let { w -> waves.update { it + (name to w) } }
         }
         waves.update { w -> w.filterKeys { it in loadedFiles } }
         // The arrangement skipped what had not loaded when it was sent.
@@ -284,6 +289,7 @@ object AudioController {
             if (error == null) { rendered += next.name; withContext(Dispatchers.Main) { send() } }
             else if (error != "") { failed += next.name; fileErrors.update { it + (next.file to error) } }
         }
+        NativeEngine.endStudy()
         rendering = null
         flexes.value = false
         synchronized(rendered) { rendered.filter { it !in kept && it !in pinned }.forEach { rendered -= it; NativeEngine.dropSample(it) } }
@@ -293,6 +299,7 @@ object AudioController {
     suspend fun listen(file: String): Heard? = withContext(flexer) {
         ears[file] ?: File(audioDir, file).path.let { path ->
             val hits = NativeEngine.transients(path); val pitch = NativeEngine.pitches(path)
+            NativeEngine.endStudy()
             if (hits == null || pitch == null) null else Heard(hits, pitch).also { it.notes; ears[file] = it }
         }
     }
@@ -301,7 +308,7 @@ object AudioController {
         withContext(loader) {
             val path = File(audioDir, file).path
             // Unless something comes to use it, it is dropped the next time files are loaded.
-            if (file !in loadedFiles && NativeEngine.loadSample(path) == null) {
+            if (file !in loadedFiles && NativeEngine.loadSample(path, false) == null) {
                 loadedFiles += file
                 NativeEngine.waveform(path)?.let { w -> waves.update { it + (file to w) } }
             }
@@ -353,7 +360,8 @@ object AudioController {
                         if (name != null) NativeEngine.loadNeural(h, slot, kind, File(captureDir, name).path)?.let { error = "$name: $it" }
                     }
                 }
-                project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path)?.let { error = "$name: $it" } }
+                val notes = project.sampleFiles()
+                project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path, name in notes)?.let { error = "$name: $it" } }
                 if (error == null) error = loadInstruments(project.tracks.flatMap { it.sources })
                 if (error != null) return error
                 val plans = project.flexPlans()
@@ -406,7 +414,7 @@ object AudioController {
 
     /** Null while no stream is open. */
     suspend fun stats(): StreamStats? = withContext(streamDispatcher) {
-        val v = DoubleArray(11)
+        val v = DoubleArray(12)
         NativeEngine.readStats(v)
         if (v[0] == 0.0) null else StreamStats(
             sampleRate = v[0].toInt(),
@@ -420,6 +428,7 @@ object AudioController {
             load = v[8],
             input = v[9] != 0.0,
             inputLatencyMs = v[10].takeIf { it >= 0 },
+            starved = v[11].toInt(),
         )
     }
 }

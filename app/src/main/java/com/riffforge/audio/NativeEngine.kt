@@ -64,8 +64,10 @@ internal object NativeEngine {
     external fun loadNeural(target: Long, channel: Int, kind: Int, path: String): String?
     /** Decodes a pack of recordings from a direct buffer. The instrument is synthesised until then. */
     external fun loadInstrument(instrument: Int, pack: ByteBuffer): String?
-    /** Holds a WAV file in memory for arrangements to use. */
-    external fun loadSample(path: String): String?
+    /** Gets a WAV file ready for arrangements to use. A long one is read while it plays, unless [notes] play it. */
+    external fun loadSample(path: String, notes: Boolean): String?
+    /** Lets go of a long file that [renderFlex], [transients] or [pitches] had to have in memory. */
+    external fun endStudy()
     external fun dropSample(path: String)
     /** Seconds, then the peak of each hundredth of a second. Null if the file is not loaded. */
     external fun waveform(path: String): FloatArray?

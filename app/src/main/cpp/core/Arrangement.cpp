@@ -33,12 +33,12 @@ bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
     return records(2, [&](const double* r) { tempos.push_back({r[0], r[1]}); return true; })
         && records(3, [&](const double* r) { meters.push_back({r[0], int(r[1]), int(r[2])}); return true; })
         && records(13, [&](const double* r) {
-               clips.push_back({r[0], r[1], int64_t(r[2]), int(r[3]), r[4], float(r[5]), find(int(r[6])),
+               clips.push_back({r[0], r[1], int64_t(r[2]), int(r[3]), r[4], float(r[5]), find(int(r[6]), false),
                                 {r[7], r[8], float(r[9])}, {r[10], r[11], float(r[12])}});
                return true;
            })
         && records(17, [&](const double* r) {
-               zones.push_back({int(r[0]), int(r[1]), find(int(r[2])), int(r[3]), int(r[4]), float(r[5]), float(r[6]), float(r[7]), float(r[8]), float(r[9]),
+               zones.push_back({int(r[0]), int(r[1]), find(int(r[2]), true), int(r[3]), int(r[4]), float(r[5]), float(r[6]), float(r[7]), float(r[8]), float(r[9]),
                                 r[10], r[11], r[12] != 0, r[13] != 0, r[14], r[15], r[16]});
                return true;
            })
