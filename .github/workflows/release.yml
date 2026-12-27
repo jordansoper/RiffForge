@@ -1,0 +1,21 @@
+# Adds the packages that a run of Desktop made to a release, which may still be a draft.
+name: Release files
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: "Id of the Desktop run", required: true }
+      tag: { description: "Tag of the release", required: true }
+permissions: { contents: write, actions: read }
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ inputs.run }}", TAG: "${{ inputs.tag }}" }
+    steps:
+      - run: gh run download "$RUN" --pattern 'RiffForge-*' --dir in
+      - run: |
+          find in -type f -exec mv -t . {} +
+          ls -l RiffForge-*
+          # Nothing from another version.
+          for f in RiffForge-*; do case "$f" in "RiffForge-${TAG#v}-"*) ;; *) echo "$f is not ${TAG#v}"; exit 1 ;; esac; done
+          sha256sum RiffForge-*
+          gh release upload "$TAG" RiffForge-* --clobber
