@@ -17,7 +17,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| More than 16 tracks and 8 buses | [Logic: 1,000 of each kind](https://support.apple.com/en-us/111899) | M |
 | Record several inputs or tracks at once, with an arm button on each | All | L |
 | Insert, delete, copy and move whole sections of the song | Logic, Cubase, Fender Studio Pro | M |
 | Move or copy a plug-in to another track | All | S |

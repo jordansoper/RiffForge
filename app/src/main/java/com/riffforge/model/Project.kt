@@ -176,9 +176,20 @@ data class Track(
     val strings get() = currentTuning.strings
 }
 
-const val MaxTracks = 16
-const val MaxBuses = 8
+const val MaxTracks = 64
+const val MaxBuses = 16
 const val MasterSlot = MaxTracks + MaxBuses
+
+/** Up to version 0.10 there was room for 16 tracks, and the numbers of buses began there. The master came after them, wherever that was. */
+fun Project.renumbered(): Project {
+    if (master.slot >= MaxTracks) return if (master.slot == MasterSlot) this else copy(master = master.copy(slot = MasterSlot))
+    fun Int.moved() = if (this in 16 until MaxTracks) this + MaxTracks - 16 else this
+    return copy(
+        tracks = tracks.map { t -> t.copy(output = t.output?.moved(), sends = t.sends.mapKeys { it.key.moved() }) },
+        buses = buses.map { it.copy(slot = it.slot.moved()) }, stacks = stacks.map { it.copy(bus = it.bus?.moved()) }, master = master.copy(slot = MasterSlot),
+    )
+}
+
 /** The master channel is part of every project, so its id is fixed. */
 const val MasterId = 0L
 

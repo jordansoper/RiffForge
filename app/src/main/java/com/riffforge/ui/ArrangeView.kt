@@ -91,8 +91,11 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                     vm.resizeTracks(vm.lineHeight * by); vm.keepTrackHeight(); scrollTo = line * with(density) { vm.lineHeight.toPx() } - y
                 }).onSizeChanged { tall = it.height }.verticalScroll(scroll),
         ) {
-            Column(Modifier.width(headerWidth).dropMark(vm)) { vm.lines.forEach { l ->
-                    key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
+            // Headers well out of sight are left out.
+            val rowPx = with(density) { row.toPx() }
+            val near by remember(rowPx) { derivedStateOf { (scroll.value / rowPx).toInt().div(4) * 4 - 8..((scroll.value + tall) / rowPx).toInt().div(4) * 4 + 12 } }
+            Column(Modifier.width(headerWidth).dropMark(vm)) { vm.lines.forEachIndexed { i, l ->
+                    key(l.id) { if (i !in near) Spacer(Modifier.height(row)) else if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
                 } }
             // The lanes take touches in the empty space below them too, where a box may be begun.
             Box(Modifier.weight(1f).height(max(row * vm.lines.size, with(density) { tall.toDp() }))) { Lanes(vm, view, onOpenRegion) { width = it }; Box(Modifier.fillMaxWidth().height(row * vm.lines.size)) {

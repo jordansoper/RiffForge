@@ -6,11 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,23 +42,23 @@ fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = 
     BoxWithConstraints(modifier.background(Studio.Window)) {
         // In a short pane the inserts list gives up its room to the faders.
         val inserts = maxHeight > 330.dp
-        Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-            vm.project.lines().forEach { l ->
-                key(l.id) { if (l.track == null) FolderStrip(vm, l.stack!!, inserts) else Strip(vm, l.track, inserts, onOpenPlugins, l.stack) }
+        LazyRow(Modifier.fillMaxSize()) {  // of many strips only those in sight cost anything
+            items(vm.project.lines(), { "line ${it.id}" }) { l ->
+                if (l.track == null) FolderStrip(vm, l.stack!!, inserts) else Strip(vm, l.track, inserts, onOpenPlugins, l.stack)
             }
-            vm.project.freeBuses.forEach { b -> key(b.id) { Strip(vm, b, inserts, onOpenPlugins) } }
-            if (vm.project.buses.size < MaxBuses) Column(StripModifier.background(Studio.Panel).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            items(vm.project.freeBuses, { "bus ${it.id}" }) { b -> Strip(vm, b, inserts, onOpenPlugins) }
+            item("bus") { if (vm.project.buses.size < MaxBuses) Column(StripModifier.background(Studio.Panel).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 StudioButton(R.drawable.ic_add, "Add bus", { vm.edit { it.addBus() } })
                 Text("Bus", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
-            }
-            Column(StripModifier.background(if (vm.trackId == MasterId) Color(0xFF4A4A50) else Color(0xFF323236)).clickable { vm.selectTrack(MasterId) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            } }
+            item("master") { Column(StripModifier.background(if (vm.trackId == MasterId) Color(0xFF4A4A50) else Color(0xFF323236)).clickable { vm.selectTrack(MasterId) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Stereo Out", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 8.dp))
                 Inserts(vm, vm.project.master, onOpenPlugins, if (inserts) 96.dp else 26.dp)
                 Fader(vm.project.masterGain, "Master volume", vm.live, intArrayOf(MasterSlot, MasterSlot + 1), Modifier.weight(1f), vm.automated(vm.project.master, null to VolumeParam),
                     shown = { vm.shown(vm.project.master, null to VolumeParam) }, onTouch = { vm.touchControl(vm.project.master, null to VolumeParam, it) }) { g -> vm.setControl(vm.project.master, null to VolumeParam, g, "master") }
                 AutoModeMenu(vm, vm.project.master, 26.dp, Modifier.fillMaxWidth())
                 Text("Master", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 6.dp))
-            }
+            } }
         }
     }
 }

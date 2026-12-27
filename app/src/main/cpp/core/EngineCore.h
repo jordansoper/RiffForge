@@ -2,7 +2,9 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "Arp.h"
@@ -119,8 +121,16 @@ public:
 private:
     static constexpr int kPlayers = 256;
 
+    // A channel's plug-ins take more than a megabyte, so they come into being when it first has any. Then they stay.
+    struct Rack {
+        std::atomic<FxRack*> made{nullptr};
+        ~Rack() { delete made.load(); }
+        FxRack* get() const noexcept { return made.load(std::memory_order_acquire); }
+        int latency(uint64_t chain, FxType until = FxType::Count) const noexcept { const auto* r = chain ? get() : nullptr; return r ? r->latency(chain, until) : 0; }
+    };
     struct Channel {  // audio-thread state
-        FxRack fx;
+        Rack fx;
+        uint64_t chain = 0;  // as of this block, so that values and plug-ins always belong together
         std::array<FxValues, kNumFx> values{};
         std::array<NeuralUnit*, NeuralUnit::KindCount> neural{};
         float gainL = 0.f, gainR = 0.f;  // smoothed
@@ -172,6 +182,9 @@ private:
     struct Held { double end; uint8_t track, note, string; };
 
     void handle(const Event& e) noexcept;
+    void makeRack(int channel);
+    // Whether a track may have something to play. One that sleeps costs next to nothing.
+    bool awake(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].idleFrames <= static_cast<int>(mSampleRate * 3.f); }
     void noteOn(int track, int note, float velocity, Articulation art, const Technique& technique) noexcept;
     void noteOff(int track, int note, int string = kAnyString) noexcept;
     struct Arp {
@@ -241,7 +254,9 @@ private:
     std::array<std::atomic<float>, kMeters> mPeaks{};
 
     // Audio-thread state.
-    std::vector<float> mStringMemory;
+    struct Free { void operator()(float* p) const { std::free(p); } };
+    std::unique_ptr<float[], Free> mStringMemory;  // for every voice there can be; the system provides what gets used
+    std::mutex mRackLock;  // between control threads
     std::array<std::array<Voice, kVoicesPerTrack>, kMaxTracks> mVoices;
     std::array<std::array<uint8_t, 128>, kMaxTracks> mTakes{};  // times each note was played
     std::array<Player, kPlayers> mPlayers{};

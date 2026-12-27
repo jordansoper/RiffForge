@@ -57,7 +57,7 @@ class EditingTest {
     }
 
     @Test fun `track count is capped`() {
-        var p = Project(); repeat(20) { p = p.addTrack(Instrument.Piano) }
+        var p = Project(); repeat(MaxTracks + 4) { p = p.addTrack(Instrument.Piano) }
         assertEquals(MaxTracks, p.tracks.size)
     }
 

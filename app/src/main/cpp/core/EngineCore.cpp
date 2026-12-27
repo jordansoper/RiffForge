@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <new>
 #include <thread>
 #include <utility>
 
@@ -23,9 +24,10 @@ void raisePeak(std::atomic<float>& slot, float v) {  // losing a race costs one 
 }
 }  // namespace
 
-EngineCore::EngineCore() : mStringMemory(static_cast<size_t>(kMaxTracks * kVoicesPerTrack * Voice::kLineFloats)),
+EngineCore::EngineCore() : mStringMemory(static_cast<float*>(std::calloc(static_cast<size_t>(kMaxTracks * kVoicesPerTrack * Voice::kLineFloats), sizeof(float)))),
                            mSong(new Arrangement) {
-    float* memory = mStringMemory.data();
+    if (!mStringMemory) throw std::bad_alloc();
+    float* memory = mStringMemory.get();
     uint32_t seed = 0x9E3779B9u;
     for (int t = 0; t < kMaxTracks; ++t) {
         for (auto& v : mVoices[t]) {
@@ -54,6 +56,7 @@ EngineCore::~EngineCore() {
 }
 
 void EngineCore::prepare(double sampleRate) {
+    std::lock_guard racks(mRackLock);
     mSampleRate = static_cast<float>(sampleRate);
     mTransport.setSampleRate(sampleRate);
     mGainSmooth = 1.f - std::exp(-1.f / (0.005f * mSampleRate));
@@ -65,7 +68,7 @@ void EngineCore::prepare(double sampleRate) {
     mRendered = 0;
     for (auto& t : mChannels) {
         for (auto* u : t.neural) if (u) u->prepare(sampleRate);
-        t.fx.prepare(mSampleRate);
+        if (auto* r = t.fx.get()) r->prepare(mSampleRate);
         t.idleFrames = 1 << 30;
         t.late.prepare(mSampleRate);
         t.near = t.far = {};
@@ -91,6 +94,7 @@ void EngineCore::setArrangement(Arrangement next) {
 
 void EngineCore::setNeural(int t, NeuralUnit::Kind kind, std::unique_ptr<NeuralUnit> unit) {
     if (!validChannel(t) || !unit) return;
+    if (!mChannels[t].fx.get()) makeRack(t);
     delete mParams[t].neural[kind].exchange(unit.release(), std::memory_order_acq_rel);
     reclaim();
 }
@@ -129,7 +133,18 @@ void EngineCore::setTrackMix(int t, float gain, float pan, bool mute, bool solo)
     mParams[t].mute.store(mute, kRelaxed);
     mParams[t].solo.store(solo, kRelaxed);
 }
-void EngineCore::setFxChain(int t, uint64_t chain) noexcept { if (validChannel(t)) mParams[t].chain.store(chain, kRelaxed); }
+void EngineCore::makeRack(int t) {
+    std::lock_guard lock(mRackLock);
+    if (mChannels[t].fx.get()) return;
+    auto r = std::make_unique<FxRack>();
+    r->prepare(mSampleRate);
+    mChannels[t].fx.made.store(r.release(), std::memory_order_release);
+}
+void EngineCore::setFxChain(int t, uint64_t chain) noexcept {
+    if (!validChannel(t)) return;
+    if (chain && !mChannels[t].fx.get()) makeRack(t);
+    mParams[t].chain.store(chain, std::memory_order_release);
+}
 void EngineCore::setFxParam(int t, int fx, int p, float v) noexcept {
     if (!validChannel(t) || fx < 0 || fx >= kNumFx || p < 0 || p >= kFxParams || !std::isfinite(v)) return;
     mParams[t].fx[fx][p].store(std::clamp(v, kFxRanges[fx][p].min, kFxRanges[fx][p].max), kRelaxed);
@@ -167,8 +182,8 @@ void EngineCore::setWheel(int t, int wheel, float v) noexcept {
 }
 
 void EngineCore::setArp(int t, uint32_t packed) noexcept { if (validTrack(t)) mParams[t].arp.store(packed, kRelaxed); }
-float EngineCore::reduction(int c, int fx) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx ? mChannels[c].fx.reduction(static_cast<FxType>(fx)) : 0.f; }
-float EngineCore::reading(int c, int fx, int i) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx ? mChannels[c].fx.reading(static_cast<FxType>(fx), i) : 0.f; }
+float EngineCore::reduction(int c, int fx) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx && mChannels[c].fx.get() ? mChannels[c].fx.get()->reduction(static_cast<FxType>(fx)) : 0.f; }
+float EngineCore::reading(int c, int fx, int i) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx && mChannels[c].fx.get() ? mChannels[c].fx.get()->reading(static_cast<FxType>(fx), i) : 0.f; }
 
 void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
     if (!validTrack(t)) return;
@@ -597,7 +612,7 @@ void EngineCore::adoptNeural() noexcept {
             track.neural[k] = incoming.exchange(nullptr, std::memory_order_acq_rel);
             changed = true;
         }
-        if (changed) track.fx.setNeural(track.neural[NeuralUnit::Capture], track.neural[NeuralUnit::Impulse]);
+        if (changed) track.fx.get()->setNeural(track.neural[NeuralUnit::Capture], track.neural[NeuralUnit::Impulse]);
     }
 }
 
@@ -730,7 +745,7 @@ void EngineCore::turnWheels(double position, int frames) noexcept {
     for (int t = 0; t < kMaxTracks; ++t) {
         auto& w = mWheels[t];
         const float bend = std::clamp(w.now[Lane::Bend], -48.f, 48.f), mod = std::clamp(std::max(w.now[Lane::Mod], w.now[Lane::Pressure]), 0.f, 1.f);
-        for (auto& v : mVoices[t]) if (v.active()) v.control(bend, mod);
+        if (awake(t)) for (auto& v : mVoices[t]) if (v.active()) v.control(bend, mod);
     }
 }
 
@@ -756,7 +771,7 @@ void EngineCore::align(int frames, bool input) noexcept {
     std::array<int, kChannels> own{};
     int tracks = 0, buses = 0;
     for (int c = 0; c < kChannels; ++c) {
-        own[c] = mChannels[c].fx.latency(mParams[c].chain.load(kRelaxed));
+        own[c] = mChannels[c].fx.latency(mChannels[c].chain);
         if (c < kMaxTracks) tracks = std::max(tracks, own[c]); else if (c < kMasterChannel) buses = std::max(buses, own[c]);
     }
     const int monitor = input ? mMonitor.load(kRelaxed) : -1;
@@ -778,7 +793,7 @@ const float* EngineCore::keyFor(int c, int frames) noexcept {
     const auto& ch = mChannels[c];
     const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
     if (!validTrack(source)) return nullptr;
-    const int late = ch.arrival + ch.fx.latency(mParams[c].chain.load(kRelaxed), FxType::Compressor);
+    const int late = ch.arrival + ch.fx.latency(ch.chain, FxType::Compressor);
     if (late == 0) return mKeys[source].data();
     Late::Tap tap{late};
     mKeysLate[source].read(tap, late, mKey.data(), mSpare.data(), frames);
@@ -793,8 +808,10 @@ void EngineCore::loadControls(double position) noexcept {
         const auto& p = mParams[c];
         mGain[c] = c == kMasterChannel ? mMasterGain.load(kRelaxed) : p.gain.load(kRelaxed);
         mPan[c] = p.pan.load(kRelaxed);
-        for (int f = 0; f < kNumFx; ++f)
-            for (int k = 0; k < kFxParams; ++k) mChannels[c].values[f][k] = p.fx[f][k].load(kRelaxed);
+        for (uint64_t chain = mChannels[c].chain; chain; chain >>= 8) {  // only of the plug-ins it has
+            const int f = static_cast<int>(chain & 0x7F) - 1;
+            if (f >= 0 && f < kNumFx) for (int k = 0; k < kFxParams; ++k) mChannels[c].values[f][k] = p.fx[f][k].load(kRelaxed);
+        }
     }
     for (int t = 0; t < kMaxTracks; ++t) {
         if (!isPatched(static_cast<Instrument>(mParams[t].instrument.load(kRelaxed)))) continue;
@@ -805,7 +822,7 @@ void EngineCore::loadControls(double position) noexcept {
         if (lane.fx == Lane::Performance) continue;
         // Later, where the sound is.
         const auto& ch = mChannels[lane.channel];
-        const int late = lane.fx == Lane::Synth ? 0 : ch.arrival + (lane.fx != Lane::Mix ? 0 : ch.fx.latency(mParams[lane.channel].chain.load(kRelaxed)));
+        const int late = lane.fx == Lane::Synth ? 0 : ch.arrival + (lane.fx != Lane::Mix ? 0 : ch.fx.latency(ch.chain));
         const float v = lane.value(position - late * mTransport.increment());
         if (lane.fx == Lane::Synth) { mPatches[lane.channel].v[lane.param] = std::clamp(v, kSynthRanges[lane.param].min, kSynthRanges[lane.param].max); continue; }
         if (lane.fx != Lane::Mix) {
@@ -826,8 +843,8 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     const float goalL = gain * std::min(1.f, 1.f - mPan[c]), goalR = gain * std::min(1.f, 1.f + mPan[c]);
     // Once voices and effect tails have died away, an idle channel costs nothing. The next sound finds
     // its levels already there, not on their way from what they were.
-    if (ch.idleFrames > static_cast<int>(mSampleRate * 3.f)) {
-        if (!ch.asleep) ch.fx.rest();
+    if (!awake(c)) {
+        if (auto* r = ch.asleep ? nullptr : ch.fx.get()) r->rest();
         if (mSpectrum.watched() == c) mSpectrum.push(nullptr, nullptr, frames);
         ch.asleep = true;
         return;
@@ -841,7 +858,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     FxTime time = mFxTime;
     time.beat -= ch.arrival * mTransport.increment();
     time.live = ch.live;
-    ch.fx.process(p.chain.load(kRelaxed), ch.values, time, keyFor(c, frames), ch.left.data(), ch.right.data(), frames);
+    if (auto* r = ch.fx.get()) r->process(ch.chain, ch.values, time, keyFor(c, frames), ch.left.data(), ch.right.data(), frames);
     if (mSpectrum.watched() == c) mSpectrum.push(ch.left.data(), ch.right.data(), frames);
 
     float peak = 0.f, raw = 0.f;
@@ -898,7 +915,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     for (int pos = 0; pos < frames;) {
         const int n = runArps(mTransport.playing() ? runDueEvents(frames - pos) : frames - pos);
         turnWheels(mTransport.position(), n);
-        for (int t = 0; t < kMaxTracks; ++t)
+        for (int t = 0; t < kMaxTracks; ++t) if (awake(t))
             for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
         renderPlayers(pos, n);
         renderClick(pos, pos + n);
@@ -929,12 +946,13 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         if (std::fabs(goal - w.level) < 1e-5f) w.level = goal;
     }
 
+    for (int c = 0; c < kChannels; ++c) mChannels[c].chain = mParams[c].chain.load(std::memory_order_acquire);
     align(frames, input != nullptr);
     loadControls(mTransport.position());
-    uint32_t keyed = 0;
-    for (const auto& c : mChannels) keyed |= 1u << static_cast<int>(c.values[static_cast<size_t>(FxType::Compressor)][6]);
+    std::bitset<kMaxTracks + 1> keyed;  // 0 is a compressor that listens to itself
+    for (const auto& c : mChannels) keyed.set(static_cast<size_t>(c.values[static_cast<size_t>(FxType::Compressor)][6]));
     for (int t = 0; t < kMaxTracks; ++t)
-        if (keyed & (2u << t)) {
+        if (keyed[static_cast<size_t>(t) + 1]) {
             for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
             mKeysLate[t].push(mKeys[t].data(), mKeys[t].data(), frames);
         }
@@ -943,14 +961,14 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     const double inc = mTransport.increment();
     mFxTime = {inc * 60.0 * mSampleRate, mTransport.position() - inc * frames, mTransport.playing()};
     for (int c = 0; c < kMasterChannel; ++c) processChannel(c, frames, master.left.data(), master.right.data());
-    const uint64_t chain = mParams[kMasterChannel].chain.load(kRelaxed);
+    const uint64_t chain = master.chain;
     FxTime late = mFxTime;
     late.beat -= master.arrival * inc;
     late.live = master.live;
     // The click waits for the music.
     mClickLate.push(mClick.data(), mClick.data(), frames);
     if (const int by = mTransport.playing() ? lateness() : 0; by > 0 || mClickTap.now > 0 || mClickTap.in > 0.f) mClickLate.read(mClickTap, by, mClick.data(), mSpare.data(), frames);
-    master.fx.process(chain, master.values, late, keyFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
+    if (auto* r = master.fx.get()) r->process(chain, master.values, late, keyFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
     if (mSpectrum.watched() == kMasterChannel) mSpectrum.push(master.left.data(), master.right.data(), frames);
 
     // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.

@@ -382,4 +382,21 @@ class DesktopTest {
         assertNull(AudioController.Export().run(vm.project, out, 1003.0 * 2, 1004.0 * 2, false, 32))
         val level = samples(out, 2)[0].let { x -> kotlin.math.sqrt(x.sumOf { (it * it).toDouble() } / x.size) }; assertTrue("$level", level > 0.1)
     }
+
+    @Test fun `sixty-four tracks stay quick to work with`() {
+        app.runOnUiThread { vm.addTracks(8, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null) }
+        show()
+        fun cost(): Double {
+            val times = List(12) { i -> app.runOnUiThread { vm.edit { p -> p.updateTrack(p.tracks[3].id) { it.copy(gain = 0.3f + i * 0.01f) } } }; val t = System.nanoTime(); app.mainClock.advanceTimeByFrame(); app.onNodeWithText("Editor").fetchSemanticsNode(); (System.nanoTime() - t) / 1e6 }
+            return times.sorted()[6]
+        }
+        val few = cost()
+        app.runOnUiThread { vm.addTracks(MaxTracks - 8, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null) }; settle()
+        assertEquals(64, vm.project.tracks.size)
+        val many = cost(); picture("tracks-64")
+        app.onNodeWithText("Mixer").performClick(); settle(); val mixer = cost(); picture("mixer-64")
+        println("a frame after an edit: $few ms with 8 tracks, $many with 64, $mixer with the mixer")
+        assertTrue("$many", many < 100 && mixer < 150)
+        app.onNodeWithContentDescription("Add track").assertIsNotEnabled()
+    }
 }

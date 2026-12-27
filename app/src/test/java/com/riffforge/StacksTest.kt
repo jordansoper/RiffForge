@@ -109,4 +109,16 @@ class StacksTest {
         val bus = q.stacks[0].bus; assertEquals(listOf(bus, bus, null, null), q.tracks.map { it.output })
         assertEquals(s, s.setMembers(id, emptySet()))
     }
+
+    @Test fun `projects from when there were 16 tracks keep their buses`() {
+        // As version 0.10 wrote them: buses from 16, the master at 24.
+        val p = four.addStack(setOf(four.tracks[0].id), StackKind.Summing)!!.let { q -> q.addBus() }.let { q -> q.updateTrack(q.tracks[1].id) { it.copy(output = MaxTracks + 1, sends = mapOf(MaxTracks to 0.5f, MaxTracks + 1 to 0.2f)) } }
+        fun Int.old() = this - MaxTracks + 16
+        val old = p.copy(
+            tracks = p.tracks.map { t -> t.copy(output = t.output?.old(), sends = t.sends.mapKeys { it.key.old() }) }, buses = p.buses.map { it.copy(slot = it.slot.old()) },
+            stacks = p.stacks.map { it.copy(bus = it.bus?.old()) }, master = p.master.copy(slot = 24),
+        )
+        assertEquals(p, decodeProject(encodeProject(old))); assertEquals(p, decodeProject(encodeProject(p)))
+        assertEquals(16, old.tracks[0].output)
+    }
 }

@@ -4,8 +4,8 @@
 
 namespace riff {
 
-constexpr int kMaxTracks = 16;
-constexpr int kBuses = 8;
+constexpr int kMaxTracks = 64;
+constexpr int kBuses = 16;
 // Mixer channels: the tracks, then the buses, then the stereo output.
 constexpr int kFirstBus = kMaxTracks, kMasterChannel = kFirstBus + kBuses, kChannels = kMasterChannel + 1;
 constexpr int kVoicesPerTrack = 16;

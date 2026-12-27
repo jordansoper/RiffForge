@@ -46,8 +46,8 @@ class MidiInTest {
     }
 
     @Test fun `no more tracks than the mixer has`() {
-        val r = importMidi(file(1, *Array(20) { bytes(0, 0x90, 60, 100, 96, 0x80, 60, 0) }), "many")
-        assertEquals(MaxTracks, r.project.tracks.size); assertEquals(20 - MaxTracks, r.skippedTracks)
+        val r = importMidi(file(1, *Array(MaxTracks + 4) { bytes(0, 0x90, 60, 100, 96, 0x80, 60, 0) }), "many")
+        assertEquals(MaxTracks, r.project.tracks.size); assertEquals(4, r.skippedTracks)
         assertEquals((0 until MaxTracks).toList(), r.project.tracks.map { it.slot })
     }
 

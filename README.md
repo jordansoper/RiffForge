@@ -209,7 +209,7 @@ The file is never changed. `AudioClip.flex` maps seconds of the file to beats, `
 A stack groups tracks under one row that can be closed. *New folder…* is in the project menu, and in the menu of every track along with *New summing stack…*. The stack's own menu adds a new track to it or changes which tracks it has. A stack always has at least one track, and cannot hold another stack. The logic is in `model/Stacks.kt`.
 
 - **Folder stack:** one fader, mute and solo. Nothing changes in the engine: `Project.mixed` works them into the tracks' own settings before they are sent.
-- **Summing stack:** the tracks play into a bus that belongs to the stack, with its own plug-ins and automation. There are eight buses in all.
+- **Summing stack:** the tracks play into a bus that belongs to the stack, with its own plug-ins and automation. There are sixteen buses in all.
 
 A stack can be changed from one kind to the other. Removing a stack (*Remove folder, keep tracks*) keeps the tracks at the level they were heard at.
 
