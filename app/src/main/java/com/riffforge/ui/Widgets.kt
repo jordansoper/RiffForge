@@ -61,6 +61,13 @@ val Instrument.icon: Int
     }
 
 /** Flat rounded button that lights up in [active] colour while on. */
+/**
+ * For a tall dialog with a text field, together with [wideDialog]. Android otherwise tries such a dialog at two widths
+ * each time it is laid out, and the field asks for another layout whenever its width changes, without end.
+ */
+val WideDialog = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+fun Modifier.wideDialog() = padding(horizontal = 24.dp, vertical = 24.dp)
+
 @Composable
 fun StudioButton(
     @DrawableRes icon: Int, description: String, onClick: () -> Unit, modifier: Modifier = Modifier,

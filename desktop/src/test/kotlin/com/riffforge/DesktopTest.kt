@@ -266,7 +266,7 @@ class DesktopTest {
         try {
             app.runOnUiThread { vm.sharing = true }; settle()
             app.onNodeWithText("Share with nearby devices").performClick(); settle()
-            until(10) { vm.nearby.peers.value.isNotEmpty() }; settle(); picture("share-devices")
+            until(10) { vm.nearby.peers.value.any { it.name == "Galaxy Tab" } }; settle(); picture("share-devices")
             app.onNodeWithText("Galaxy Tab").performClick()
             until(10) { tab.state.value is ShareState.Check && vm.nearby.state.value is ShareState.Check }; settle(); picture("share-code")
             val there = tab.state.value as ShareState.Check
@@ -290,5 +290,73 @@ class DesktopTest {
             app.onNodeWithText("Close").performClick(); settle()
             assertEquals(ShareState.Idle, vm.nearby.state.value)
         } finally { tab.close(); app.runOnUiThread { vm.share(false) } }
+    }
+
+    @Test fun `tracks are dragged and coloured, and sounds, settings and templates kept`() {
+        app.runOnUiThread { listOf(Instrument.Drums, Instrument.Bass, Instrument.Piano).forEach { vm.addTracks(1, it, null, emptyList(), it.standardTuning, null) } }
+        show()
+        fun names() = vm.project.tracks.map { it.name }
+        fun tap(d: String) { app.onNodeWithContentDescription(d).performClick(); settle() }
+        fun say(t: String) { app.onNodeWithText(t).performClick(); settle() }
+        val (a, b, c) = names()
+
+        // By its icon, past the one below; it is one step to undo.
+        val row = with(app.density) { vm.lineHeight.toPx() }
+        app.onNodeWithTag("move $a", useUnmergedTree = true).performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, row * 1.2f / 8)) } }
+        settle(); assertNotNull(vm.drop); picture("drag-track")
+        app.onNodeWithTag("move $a", useUnmergedTree = true).performTouchInput { up() }; settle()
+        assertEquals(listOf(b, a, c), names()); assertNull(vm.drop)
+        app.runOnUiThread { vm.undo() }; settle(); assertEquals(listOf(a, b, c), names())
+
+        tap("$b options"); say("Colour…"); picture("track-colour"); tap("Red")
+        assertEquals(8, vm.project.tracks[1].color)
+
+        // Sounds: found by name, marked, and one of one's own.
+        app.runOnUiThread { vm.selectTrack(vm.project.tracks[1].id); vm.browsing = true }; settle()
+        app.onNodeWithText("Search all sounds").performTextInput("growl"); settle()
+        tap("Use Growling Bass"); tap("Add Growling Bass to favourites"); picture("sound-search")
+        say("Clear"); tap("Sounds: Favourites"); app.onNodeWithContentDescription("Use Growling Bass").assertExists()
+        tap("Save the sound of $b"); app.onAllNodes(hasSetTextAction()).let { it[it.fetchSemanticsNodes().size - 1] }.performTextReplacement("My growl"); settle(); say("Save"); picture("sound-mine")
+        app.onNodeWithContentDescription("Use My growl").assertExists(); say("Done")
+        assertEquals(setOf("Growling Bass"), vm.kept.favourites); assertEquals(vm.project.tracks[1].effects, vm.kept.sounds.single().effects)
+
+        // A plug-in's settings, kept and used on another channel.
+        val comp = EffectSlot(EffectType.Compressor, values = mapOf(0 to -31f))
+        app.runOnUiThread { vm.setEffects(vm.project.tracks[1].id) { listOf(comp) }; vm.effect = EffectType.Compressor; vm.patchOpen = false; vm.openPlugins() }; settle()
+        tap("Compressor settings"); say("Save these settings…"); app.onNode(hasSetTextAction()).performTextReplacement("Squash"); settle(); say("Save")
+        tap("Chain presets"); say("Save this chain…"); app.onNode(hasSetTextAction()).performTextReplacement("Bass chain"); settle(); say("Save")
+        app.runOnUiThread { vm.selectTrack(vm.project.tracks[2].id); vm.setEffects(vm.trackId!!) { listOf(EffectSlot(EffectType.Compressor)) }; vm.effect = EffectType.Compressor }; settle()
+        tap("Compressor settings"); picture("own-settings"); say("Squash"); assertEquals(-31f, vm.track!!.effects.single().values[0])
+        app.runOnUiThread { vm.setEffects(vm.trackId!!) { emptyList() } }; settle()
+        tap("Chain presets"); say("Bass chain"); assertEquals(listOf(comp), vm.track!!.effects)
+        // All of it is there at the next start.
+        assertEquals(vm.kept, com.riffforge.storage.SoundShelfFile(File(host.files, "sounds.json")).load())
+
+        // A template, and a project made from it.
+        tap("Project menu"); say("Projects"); picture("projects"); tap("Save this project as a template"); app.onNode(hasSetTextAction()).performTextReplacement("Trio"); settle(); picture("save-template"); say("Save")
+        until(5) { vm.templates.any { it.name == "Trio" } }; val old = vm.currentProjectId
+        tap("New project from a template"); until(5) { vm.templates.isNotEmpty() }; settle(); picture("templates"); say("Trio")
+        assertNotEquals(old, vm.currentProjectId); assertEquals(listOf(a, b, c), names()); assertEquals(8, vm.project.tracks[1].color)
+    }
+
+    @Test fun `a project is saved as a file and opened again`() {
+        drums(); app.runOnUiThread { vm.renameProject("Night drive") }
+        val r = java.util.Random(3); WavFile(File(vm.audio.dir, "Voice.wav")).use { it.write(listOf(FloatArray(48000) { r.nextFloat() / 4 })) }
+        app.runOnUiThread { vm.placeAudio("Voice.wav") }
+        show(); until(10) { "Voice.wav" in vm.project.audioFiles() }
+        assertEquals("Night drive.riffforge", vm.projectFileName)
+        val f = File(home, vm.projectFileName); val p = vm.project; val id = vm.currentProjectId
+        app.runOnUiThread { vm.saveProjectFile(f) }; until(10) { vm.filing == null }; assertTrue(f.length() > 100_000)
+        // Beside the one that is here.
+        app.runOnUiThread { vm.openProjectFile(f) }; until(10) { vm.filing == null && vm.currentProjectId != id }
+        assertEquals(p, vm.project); assertEquals(listOf("Voice.wav"), vm.audio.list())
+        // In its own place once both are gone, with its recording.
+        val second = vm.currentProjectId
+        app.runOnUiThread { vm.deleteProject(id) }; until(10) { vm.projects.none { it.id == id } }
+        app.runOnUiThread { vm.deleteProject(second) }; until(10) { vm.audio.list().isEmpty() && vm.currentProjectId != second }
+        app.runOnUiThread { vm.openProjectFile(f) }; until(10) { vm.filing == null && vm.currentProjectId == id }
+        assertEquals(p, vm.project); assertEquals(listOf("Voice.wav"), vm.audio.list())
+        f.writeText("something else"); app.runOnUiThread { vm.openProjectFile(f) }; until(10) { vm.filing == null }; settle()
+        assertEquals("This is not a RiffForge project file.", said()); assertEquals(p, vm.project)
     }
 }

@@ -57,7 +57,7 @@ fun StepEditor(vm: DawViewModel, track: Track, region: Region, pattern: StepPatt
     val name = { pitch: Int -> if (track.instrument.isKit) track.drumName(pitch) ?: noteName(pitch) else noteName(pitch) }
     // The step being played, if the playhead is in this region.
     val playing = { val local = vm.head.beat - region.start; if (vm.head.playing && local >= 0 && local < region.length) (local / pattern.rate).toInt() % pattern.length else -1 }
-    StepGrid(vm, track.slot, region.id, pattern, name, { vm.preview(it, track) }, playing, set, modifier.fillMaxSize()) {
+    StepGrid(vm, Studio.track(track), region.id, pattern, name, { vm.preview(it, track) }, playing, set, modifier.fillMaxSize()) {
         Choice("Add row", "Add row", (if (track.instrument.isKit) DrumNames.keys.sorted() else (24..96).toList().reversed()).filter { k -> pattern.rows.none { it.pitch == k } }.map { name(it) to it }) { k ->
             set(null) { it.copy(rows = (it.rows + StepRow(k)).sortedByDescending { r -> r.pitch }) }
         }
@@ -79,7 +79,7 @@ internal fun humanName(h: Float) = if (h <= 0f) "Exact" else if (h < 0.45f) "Tig
 /** Rows of steps to tap and drag on. [set] changes the pattern; changes with the same key are undone together. [more] goes after the other settings. */
 @Composable
 fun StepGrid(
-    vm: DawViewModel, slot: Int, id: Any, pattern: StepPattern, name: (Int) -> String, hear: (Int) -> Unit, playing: () -> Int,
+    vm: DawViewModel, color: Color, id: Any, pattern: StepPattern, name: (Int) -> String, hear: (Int) -> Unit, playing: () -> Int,
     set: (String?, (StepPattern) -> StepPattern) -> Unit, modifier: Modifier = Modifier, fixed: Boolean = false, more: @Composable RowScope.() -> Unit = {},
 ) {
     var mode by remember { mutableStateOf(StepMode.OnOff) }
@@ -108,7 +108,7 @@ fun StepGrid(
                     Column(Modifier.width(RowLabel)) {
                         pattern.rows.forEach { row -> key(row.pitch) { RowHeader(hear, row, name(row.pitch), pattern.length, fixed) { f -> set(null) { p -> p.copy(rows = p.rows.mapNotNull { if (it.pitch == row.pitch) f(it) else it }) } } } }
                     }
-                    Grid(vm, slot, pattern, first, shown, mode, set, hear, playing, Modifier.weight(1f).height(StepRowHeight * pattern.rows.size))
+                    Grid(vm, color, pattern, first, shown, mode, set, hear, playing, Modifier.weight(1f).height(StepRowHeight * pattern.rows.size))
                 }
             }
         }
@@ -140,12 +140,11 @@ private fun RowHeader(hear: (Int) -> Unit, row: StepRow, name: String, length: I
 
 @Composable
 private fun Grid(
-    vm: DawViewModel, slot: Int, pattern: StepPattern, first: Int, shown: Int, mode: StepMode,
+    vm: DawViewModel, color: Color, pattern: StepPattern, first: Int, shown: Int, mode: StepMode,
     set: (String?, (StepPattern) -> StepPattern) -> Unit, hear: (Int) -> Unit, playing: () -> Int, modifier: Modifier,
 ) {
     val m = rememberTextMeasurer(128)
     val style = MaterialTheme.typography.labelSmall
-    val color = Studio.track(slot)
     val now by rememberUpdatedState(pattern); val change by rememberUpdatedState(set); val strike by rememberUpdatedState(hear)
     Canvas(
         modifier.clipToBounds().semantics { contentDescription = "Steps ${first + 1} to ${first + shown}" }.pointerInput(first, shown, mode) {

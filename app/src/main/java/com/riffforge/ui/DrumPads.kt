@@ -93,7 +93,7 @@ private fun PadGrid(vm: DawViewModel, track: Track, pads: List<Int>, chosen: Int
                 }, locate = locate),
         ) {
             val w = size.width / cols; val h = size.height / rows; val gap = 4.dp.toPx(); val r = CornerRadius(10.dp.toPx())
-            val color = Studio.track(track.slot)
+            val color = Studio.track(track)
             pads.forEachIndexed { i, p ->
                 val corner = Offset(i % cols * w + gap, i / cols * h + gap); val box = Size(w - 2 * gap, h - 2 * gap)
                 val on = sounding.values.any { it.lane == i }
@@ -153,7 +153,7 @@ private fun PadPanel(vm: DawViewModel, t: Track, index: Int, note: Int, modifier
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Knobs(vm: DawViewModel, t: Track, note: Int, d: DrumSound, name: String, params: List<DrumParam>, top: @Composable () -> Unit) {
-    val color = Studio.track(t.slot)
+    val color = Studio.track(t)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x40000000)).padding(10.dp), Arrangement.spacedBy(8.dp)) {
         Text(name, style = MaterialTheme.typography.labelLarge, color = color)
         top()
@@ -199,11 +199,11 @@ private fun DrumSoundDialog(vm: DawViewModel, t: Track, note: Int, onClose: () -
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     kit.pieces.forEach { p ->
                         val on = note !in t.samples && (d.kit ?: t.instrument) == kit && (d.piece ?: note) == p
-                        TextToggle(DrumNames.getValue(p), "Use ${DrumNames.getValue(p)}", on, { vm.setTrack(null, t.id) { it.withRecording(note, kit, p) }; vm.hearDrum(t.id, note) }, active = Studio.track(t.slot), height = 40.dp, padding = 12.dp)
+                        TextToggle(DrumNames.getValue(p), "Use ${DrumNames.getValue(p)}", on, { vm.setTrack(null, t.id) { it.withRecording(note, kit, p) }; vm.hearDrum(t.id, note) }, active = Studio.track(t), height = 40.dp, padding = 12.dp)
                     }
                 }
                 HorizontalDivider()
-                TextToggle(t.samples[note]?.removeSuffix(".wav") ?: "Your own recording…", "Use your own recording", note in t.samples, { picking = true }, active = Studio.track(t.slot), height = 40.dp, padding = 12.dp)
+                TextToggle(t.samples[note]?.removeSuffix(".wav") ?: "Your own recording…", "Use your own recording", note in t.samples, { picking = true }, active = Studio.track(t), height = 40.dp, padding = 12.dp)
             }
         },
         confirmButton = { TextButton(onClose) { Text("Done") } },

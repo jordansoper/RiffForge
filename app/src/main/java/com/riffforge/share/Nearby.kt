@@ -210,7 +210,7 @@ class Nearby(private val id: String, val name: String, private val system: Strin
         val missing = offer.items.withIndex().filter { (_, i) -> shelves.same(i)?.also { names[i.shelf to i.name] = it } == null }
         val total = missing.sumOf { it.value.size }
         if (total > shelves.space - Spare) refuse("There is not enough space here for “${sent.name}”. It needs ${megabytes(total)}.", "$name has not enough space. The project needs ${megabytes(total)}.")
-        val here = if (Regex("p\\d{1,19}").matches(offer.id)) desk.find(offer.id) else null
+        val here = if (isProjectId(offer.id)) desk.find(offer.id) else null
         if (here != null && missing.isEmpty() && here.first == sent.withFiles(names)) {
             c.output.say(Need, ""); c.output.say(Done, "same")
             return ShareState.Ended(true, "“${sent.name}” is already here, just as it is on $peer.", offer.id)
@@ -236,7 +236,7 @@ class Nearby(private val id: String, val name: String, private val system: Strin
             }
             // Only now, with everything here, does anything take its place.
             parts.forEach { (i, part) -> names[i.shelf to i.name] = shelves.put(i, part).also { put += shelves.file(i.shelf, it) } }
-            val at = desk.place(offer.id.takeIf { place == Place.Replace && Regex("p\\d{1,19}").matches(it) }, sent.withFiles(names), offer.modified)
+            val at = desk.place(offer.id.takeIf { place == Place.Replace && isProjectId(it) }, sent.withFiles(names), offer.modified)
             put.clear()
             runCatching { c.output.say(Done, "") }  // it is here even if the other side does not hear of it
             return ShareState.Ended(true, "“${sent.name}” has arrived from $peer.", at)

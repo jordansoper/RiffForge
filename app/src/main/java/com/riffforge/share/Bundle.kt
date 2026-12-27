@@ -63,6 +63,9 @@ class Shelves(private val audio: AudioLibrary, private val captures: CaptureLibr
         return to.name
     }
 
+    /** Whether a file is what it should be. */
+    fun holds(f: File, i: Item) = sha(f) == i.sha
+
     private fun sha(f: File): String {
         val d = MessageDigest.getInstance("SHA-256"); val b = ByteArray(1 shl 17)
         f.inputStream().use { while (true) { val n = it.read(b); if (n < 0) break; d.update(b, 0, n) } }

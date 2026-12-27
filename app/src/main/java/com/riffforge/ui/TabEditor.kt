@@ -99,7 +99,7 @@ private fun Staff(vm: DawViewModel, track: Track, view: TimeViewport, strings: L
     val m = rememberTextMeasurer(256)
     val fretStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
     val markStyle = MaterialTheme.typography.labelSmall
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val at by rememberUpdatedState(placed)
     var draft by remember { mutableStateOf<Map<Long, Note>>(emptyMap()) }
     var marquee by remember { mutableStateOf<Rect?>(null) }

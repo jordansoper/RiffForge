@@ -24,6 +24,7 @@ fun ProjectMenu(vm: DawViewModel) {
     var audio by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    val saveFile = rememberSave(FileKind.Project, vm::saveProjectFile)
     Box {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
         DropdownMenu(open, { open = false }) {
@@ -33,6 +34,7 @@ fun ProjectMenu(vm: DawViewModel) {
             DropdownMenuItem({ Text(if (vm.showChords) "Hide chord track" else "Show chord track") }, { open = false; vm.showChords = !vm.showChords })
             DropdownMenuItem({ Text("${if (vm.midiTakes) "✓ " else ""}Record MIDI as takes") }, { vm.toggleMidiTakes() })
             DropdownMenuItem({ Text("${if (vm.project.punchOn) "✓ " else ""}Punch recording") }, { open = false; vm.edit { it.copy(punchOn = !it.punchOn) } })
+            DropdownMenuItem({ Text("Save as a file…") }, { open = false; saveFile(vm.projectFileName) })
             DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
             DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
             HorizontalDivider()

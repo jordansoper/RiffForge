@@ -125,7 +125,7 @@ private enum class Swipe { Pending, View, Use, Join }
 private fun TakeLanes(vm: DawViewModel, track: Track, folder: Region, shown: Region, view: TimeViewport, onWidth: (Float) -> Unit, onDraft: (Region?) -> Unit) {
     val waves by AudioController.waveforms.collectAsState()
     val now by rememberUpdatedState(folder)
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     Canvas(
         Modifier.fillMaxSize().clipToBounds().wheelTime(view).semantics { contentDescription = "Take lanes. Swipe across the parts of each take to use." }.pointerInput(folder.id) {
             awaitEachGesture {

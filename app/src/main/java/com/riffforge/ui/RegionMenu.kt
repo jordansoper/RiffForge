@@ -180,7 +180,7 @@ fun RegionDialogs(vm: DawViewModel) {
         RegionDialog.Humanize -> HumanizeDialog(close, vm::humanizeRegions)
         RegionDialog.Velocity -> VelocityDialog(close, vm::scaleVelocity)
         RegionDialog.Rename -> NameDialog(if (all.size == 1) "Rename region" else "Rename ${all.size} regions", name, close, onDone = vm::nameRegions)
-        RegionDialog.Colour -> ColourDialog(all.map { it.second.color }.distinct().singleOrNull(), all[0].first, close, vm::colorRegions)
+        RegionDialog.Colour -> ColourDialog(all.map { it.second.color }.distinct().singleOrNull(), "Same as the track", Studio.track(all[0].first), close, vm::colorRegions)
         RegionDialog.Bounce -> BounceDialog(all, close, vm::bounce)
         RegionDialog.Export -> ExportDialog(all, bits, { bits = it }, close, { saveAudio("${name.fileName()}.wav") }) { saveMidi("${name.fileName()}.mid") }
     }
@@ -259,17 +259,17 @@ private val ColourNames = listOf("Orange", "Blue", "Yellow", "Green", "Purple", 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ColourDialog(now: Int?, t: Track, onClose: () -> Unit, onDone: (Int?) -> Unit) = AlertDialog(
+internal fun ColourDialog(now: Int?, none: String, usual: Color, onClose: () -> Unit, onDone: (Int?) -> Unit) = AlertDialog(
     onClose, title = { Text("Colour") },
     text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Studio.regionColors.forEachIndexed { i, c ->
+                Studio.colors.forEachIndexed { i, c ->
                     Box(Modifier.size(44.dp).clip(CircleShape).background(c).then(if (i == now) Modifier.border(3.dp, Color.White, CircleShape) else Modifier)
                         .clickable(role = Role.Button) { onClose(); onDone(i) }.semantics { contentDescription = ColourNames[i]; selected = i == now })
                 }
             }
-            TextToggle("Same as the track", "Same as the track", now == null, { onClose(); onDone(null) }, height = 40.dp, padding = 12.dp, active = Studio.track(t.slot))
+            TextToggle(none, none, now == null, { onClose(); onDone(null) }, height = 40.dp, padding = 12.dp, active = usual)
         }
     },
     confirmButton = { TextButton(onClose) { Text("Cancel") } },

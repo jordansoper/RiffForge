@@ -82,7 +82,7 @@ fun ChordsPane(vm: DawViewModel, modifier: Modifier = Modifier) {
     val bars = vm.project.bars; val head = bars.bar(max(0.0, vm.live.beat)); val end = bars.bar(bars.up(vm.project.end))
     Column(modifier.fillMaxSize().background(Studio.Window)) {
         PlayBar(
-            vm, target?.name ?: "No instrument selected", target?.let { Studio.track(it.slot) } ?: Studio.Dim, if (target == null) "Write to the chord track" else "Put in the song on ${target.name}",
+            vm, target?.name ?: "No instrument selected", target?.let { Studio.track(it) } ?: Studio.Dim, if (target == null) "Write to the chord track" else "Put in the song on ${target.name}",
             { if (desk.steps.isEmpty()) vm.message = "Add chords first." else vm.putChords(desk.steps, desk.bar ?: head, desk.times, setOfNotNull(target?.id), motion) }.takeIf { players.isNotEmpty() },
             looping, "Play the progression", { desk.playing = false },
         ) { if (hearer == null) vm.message = "Add an instrument to hear chords." else if (desk.steps.isEmpty()) vm.message = "Add chords first." else playAll(false) }
@@ -247,7 +247,7 @@ fun ShapeDialog(vm: DawViewModel, from: Chord, onClose: () -> Unit, onDone: (Cho
     var notes by remember { mutableStateOf(from.intervals.toSet()) }
     var name by remember { mutableStateOf(from.shape?.name.orEmpty()) }
     AlertDialog(
-        onClose, title = { Text("Make a chord") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Make a chord") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Choose its notes, counted from the root. It can then be used on any root, in any project.", color = Studio.Dim)
@@ -274,7 +274,7 @@ private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord:
     var group by remember { mutableStateOf<PatternGroup?>(if (mine.any { it.name == now.name && it.plays(now) }) null else now.group) }
     var editing by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
-    val color = track?.let { Studio.track(it.slot) } ?: Studio.Accent
+    val color = track?.let { Studio.track(it) } ?: Studio.Accent
     // For as many bars as the pattern has.
     val hear = { m: Motion ->
         if (track != null && may()) { vm.desk.playing = false; vm.hear(track, vm.project.hearing(track, listOf(ChordStep(chord, ceil(m.pattern.grid.length * m.pattern.grid.rate / vm.project.timeSignature.barLength - 1e-6).coerceIn(1.0, 4.0))), m)) }
@@ -296,7 +296,7 @@ private fun PatternPanel(vm: DawViewModel, track: Track?, motion: Motion, chord:
         TextToggle("Hear it", "Hear the pattern", false, { hear(motion) }, height = 36.dp, padding = 10.dp)
     }
     if (editing) StepGrid(
-        vm, track?.slot ?: 0, now.name, now.whole.grid, ::chordRowName, { row -> hear(motion.copy(pattern = Struck.copy(grid = Struck.grid.copy(rows = listOf(StepRow(row, mapOf(0 to Step(0.8f, 4f)))))))) }, playing,
+        vm, track?.let { Studio.track(it) } ?: Studio.track(0), now.name, now.whole.grid, ::chordRowName, { row -> hear(motion.copy(pattern = Struck.copy(grid = Struck.grid.copy(rows = listOf(StepRow(row, mapOf(0 to Step(0.8f, 4f)))))))) }, playing,
         { key, f -> set(key) { m -> m.copy(pattern = m.pattern.whole.let { it.copy(grid = f(it.grid)) }) } }, Modifier.fillMaxWidth().height(480.dp), fixed = true,
     )
     Flow {

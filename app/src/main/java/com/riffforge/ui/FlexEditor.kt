@@ -257,7 +257,7 @@ private fun TimingLane(
     onWidth: (Float) -> Unit, onMarker: (Int?) -> Unit, onDraft: (Region?) -> Unit, change: (Region) -> Unit,
 ) {
     val now by rememberUpdatedState(region); val hits by rememberUpdatedState(heard)
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val tempo = vm.project.tempo
     Canvas(
         Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Audio timing. Tap to add a marker, drag to move it." }.pointerInput(region.id) {
@@ -331,7 +331,7 @@ private fun PitchLane(
     onSelect: (Set<Int>) -> Unit, onDraft: (Region?) -> Unit, change: (Region) -> Unit,
 ) {
     val now by rememberUpdatedState(region); val chosen by rememberUpdatedState(selection)
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     Canvas(
         Modifier.fillMaxSize().clipToBounds().onSizeChanged { pitches.height = it.height.toFloat(); onHeight(it.height.toFloat()) }.semantics { contentDescription = "Notes of the recording. Drag up or down to tune, sideways to move." }.pointerInput(region.id) {
             var held = -1; var result: Region? = null

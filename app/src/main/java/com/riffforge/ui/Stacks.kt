@@ -27,7 +27,7 @@ import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 
 /** A summing stack looks like its bus; a folder has no channel of its own. */
-fun stackColor(s: Stack) = s.bus?.let(Studio::track) ?: Color(0xFF9A9AA2)
+fun stackColor(p: Project, s: Stack) = p.sum(s)?.let(Studio::track) ?: s.color?.let(Studio.colors::getOrNull) ?: Color(0xFF9A9AA2)
 
 /** Makes a new stack: its kind, name and tracks. */
 @Composable
@@ -37,7 +37,7 @@ fun StackDialog(vm: DawViewModel, first: Track?, start: StackKind, onClose: () -
     var chosen by remember { mutableStateOf(setOfNotNull(first?.id)) }
     val full = kind == StackKind.Summing && vm.project.buses.size >= MaxBuses
     AlertDialog(
-        onClose, title = { Text(if (kind == StackKind.Folder) "New folder" else "New summing stack") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text(if (kind == StackKind.Folder) "New folder" else "New summing stack") },
         text = {
             // The name stays in sight while the tracks scroll.
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,7 +86,7 @@ private fun TrackChoice(vm: DawViewModel, chosen: Set<Long>, own: Stack?, onChan
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Checkbox(on, null)
-        Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = Studio.track(t.slot))
+        Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = Studio.track(t))
         Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         vm.project.stackOf(t)?.takeIf { it.id != own?.id }?.let { Text("in ${it.name}", color = Studio.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
     }
@@ -112,7 +112,7 @@ fun StackMuteSolo(vm: DawViewModel, s: Stack) {
 fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
     val sum = vm.project.sum(s)
     val on = sum != null && sum.id == vm.trackId
-    val color = stackColor(s)
+    val color = stackColor(vm.project, s)
     var menu by remember { mutableStateOf(false) }
     val short = height < TwoRows
     Row(
@@ -124,7 +124,7 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
         Column(Modifier.weight(1f).padding(end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Disclosure(vm, s)
-                if (s.kind == StackKind.Folder && !compact) Icon(painterResource(R.drawable.ic_folder), null, Modifier.padding(end = 6.dp).size(18.dp), tint = color)
+                if (!compact) Icon(painterResource(if (s.kind == StackKind.Folder) R.drawable.ic_folder else R.drawable.ic_mixer), null, Modifier.dragLine(vm, sum?.id ?: s.id, s.name).padding(5.dp).size(18.dp), tint = color)
                 Text(s.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { StackMuteSolo(vm, s) }
                 Box {

@@ -90,7 +90,7 @@ private fun WheelStrip(vm: DawViewModel, track: Track, number: Int, name: String
         },
     ) {
         val top = 20.dp.toPx(); val travel = size.height - 60.dp.toPx(); val x = 9.dp.toPx(); val w = size.width - 2 * x
-        val color = Studio.track(track.slot)
+        val color = Studio.track(track)
         val y = if (springs) top + travel / 2 * (1 - value) else top + travel * (1 - value)
         val from = if (springs) top + travel / 2 else top + travel
         drawRoundRect(Color(0xFF151517), Offset(x, top - 10.dp.toPx()), Size(w, travel + 20.dp.toPx()), CornerRadius(8.dp.toPx()))
@@ -185,7 +185,7 @@ fun WheelLane(vm: DawViewModel, track: Track, number: Int, view: TimeViewport, m
         fun y(v: Float) = pad + (1 - (v - low) / (1 - low)) * (size.height - 2 * pad)
         if (low < 0) drawLine(Studio.Line, Offset(0f, y(0f)), Offset(size.width, y(0f)), 1.dp.toPx())
         val left = view.x(r.start); val right = view.x(r.end)
-        val points = r.wheels.of(number); val color = Studio.track(track.slot)
+        val points = r.wheels.of(number); val color = Studio.track(track)
         if (points.isEmpty()) {
             wheelRest(number)?.let { v -> drawLine(color.copy(alpha = 0.6f), Offset(left, y(v)), Offset(right, y(v)), 1.5.dp.toPx()) }
             if (right > 0 && left < size.width) label(m, "Draw here", Offset(max(left, 0f) + 8.dp.toPx(), pad), 80.dp.toPx(), style, Studio.Dim)

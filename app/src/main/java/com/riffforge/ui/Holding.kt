@@ -48,11 +48,13 @@ fun UndoItems(vm: DawViewModel, close: () -> Unit) {
 @Composable
 fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
+    var colouring by remember { mutableStateOf(false) }
     var stacking by remember { mutableStateOf<StackKind?>(null) }
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
         if (t.instrument.hasNotes && t.instrument.hasAudio) item("Change sound…") { vm.selectTrack(t.id); vm.browsing = true }
         item("Rename") { renaming = true }
+        item("Colour…") { colouring = true }
         if (t.instrument.isTrack) item("Duplicate") { vm.duplicateTrack(t.id) }
         item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
         if (t.instrument.isKit) item("Edit drum pads") { vm.openPads(t) }
@@ -75,6 +77,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
             }
         }
     }
+    if (colouring) ColourDialog(t.color, "Usual colour", Studio.track(t.slot), { colouring = false }) { c -> vm.setTrack(null, t.id) { it.copy(color = c) } }
     stacking?.let { StackDialog(vm, t, it) { stacking = null } }
     if (renaming) NameDialog("Rename ${if (t.instrument.isTrack) "track" else "bus"}", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }
@@ -82,12 +85,14 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
 @Composable
 fun StackMenu(vm: DawViewModel, s: Stack, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
+    var colouring by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     val word = if (s.kind == StackKind.Folder) "folder" else "stack"
     val sum = vm.project.sum(s)
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
         item("Rename") { renaming = true }
+        item("Colour…") { colouring = true }
         if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.openPlugins() }
         MenuItem("New track in it…", vm.project.tracks.size < MaxTracks) { onClose(); vm.addingInto = s.id; vm.addingTrack = true }
         item("Choose its tracks…") { choosing = true }
@@ -101,6 +106,9 @@ fun StackMenu(vm: DawViewModel, s: Stack, open: Boolean, onClose: () -> Unit) {
         UndoItems(vm, onClose)
     }
     if (renaming) NameDialog("Rename $word", s.name, { renaming = false }) { n -> vm.edit { it.renameStack(s.id, n) } }
+    if (colouring) ColourDialog(if (sum != null) sum.color else s.color, "Usual colour", stackColor(vm.project.copy(buses = emptyList()), s.copy(color = null)), { colouring = false }) { c ->
+        vm.edit { p -> if (sum != null) p.updateTrack(sum.id) { it.copy(color = c) } else p.updateStack(s.id) { it.copy(color = c) } }
+    }
     if (choosing) MembersDialog(vm, s) { choosing = false }
 }
 

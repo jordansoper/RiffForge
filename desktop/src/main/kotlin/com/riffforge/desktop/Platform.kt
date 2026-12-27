@@ -67,7 +67,7 @@ class AtomicFile(private val file: File) {
 
 /** What a file dialog is for, and the endings of such files. The first is given to one that is saved. */
 enum class FileKind(internal vararg val endings: String) {
-    Audio("wav", "mp3", "flac", "ogg", "aif", "aiff", "au"), Wav("wav"), Midi("mid", "midi"), Capture("nam"), Impulse("wav"),
+    Audio("wav", "mp3", "flac", "ogg", "aif", "aiff", "au"), Wav("wav"), Midi("mid", "midi"), Capture("nam"), Impulse("wav"), Project("riffforge"),
 }
 
 class Settings(private val file: File) {

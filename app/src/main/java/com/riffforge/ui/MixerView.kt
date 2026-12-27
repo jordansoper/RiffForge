@@ -90,7 +90,7 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
             if (stack == null && t.instrument == Instrument.Bus) StudioButton(R.drawable.ic_delete, "Delete ${t.name}", { vm.deleteTrack(t.id) }, size = 28.dp)
         }
         if (stack != null) StackName(vm, stack) else Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t.slot)).padding(horizontal = 4.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t)).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(painterResource(t.instrument.icon), null, Modifier.size(14.dp), tint = Color.Black)
@@ -124,7 +124,7 @@ private fun FolderStrip(vm: DawViewModel, s: Stack, inserts: Boolean) {
 
 @Composable
 private fun StackName(vm: DawViewModel, s: Stack) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(stackColor(s).copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically,
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(stackColor(vm.project, s).copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically,
 ) {
     Disclosure(vm, s, 26.dp)
     Text(s.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -144,7 +144,7 @@ private fun Routing(vm: DawViewModel, t: Track) {
                 buses.forEach { b ->
                     val level = t.sends[b.slot] ?: 0f
                     Text("${b.name}: ${if (level > 0) "${gainText(level)} dB" else "off"}", style = MaterialTheme.typography.labelMedium)
-                    MiniFader(level, Studio.track(b.slot), "Send ${t.name} to ${b.name}", { g ->
+                    MiniFader(level, Studio.track(b), "Send ${t.name} to ${b.name}", { g ->
                         vm.setTrack("send${b.slot}.", t.id) { it.copy(sends = if (g < 0.001f) it.sends - b.slot else it.sends + (b.slot to g)) }
                     }, Modifier.fillMaxWidth())
                 }

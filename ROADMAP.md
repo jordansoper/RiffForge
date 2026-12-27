@@ -4,19 +4,23 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 **Seen in** names programs known for the feature, not all that have it. A link leads to a maker's page or a review that a web search showed to name the feature; the pages themselves were not read in full. Entries without a link are from general knowledge and should be checked before they are copied in detail. **Size** is a guess at the work: S small, M medium, L large, XL a project of its own.
 
+## Built since this list was made, not yet released
+
+- Projects between devices on the same network
+- Tracks dragged into place (*Move up* and *Move down* were there before) and colours for them
+- Search, favourites and your own sounds in the sound browser
+- Your own plug-in settings and chains of plug-ins
+- Project templates, five of them included
+- A project saved as one file
+
 ## 1. Gaps met in nearly every session
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Move tracks up and down | All | S |
 | More than 16 tracks and 8 buses | [Logic: 1,000 of each kind](https://support.apple.com/en-us/111899) | M |
 | Record several inputs or tracks at once, with an arm button on each | All | L |
 | Insert, delete, copy and move whole sections of the song | Logic, Cubase, Fender Studio Pro | M |
-| Search and favourites in the sound browser | [Live](https://www.ableton.com/en/live-manual/12/working-with-the-browser/), all | S |
-| Save your own settings of a plug-in, and of a whole channel | All | S |
 | Move or copy a plug-in to another track | All | S |
-| Track colours of your own choice | All | S |
-| Project templates | All | S |
 | Versions of a project to go back to, and automatic backups | Logic, Cubase | M |
 | Freeze a track to save processing | [Logic](https://support.apple.com/guide/logicpro/freeze-tracks-lgcpf1cbfd51/mac), [Pro Tools](https://www.avid.com/pro-tools/pricing) | M |
 | Export as MP3, AAC or FLAC, with dither and normalising | All | M |
@@ -101,10 +105,8 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| **Projects between devices on the same network** | | **Built, not yet released** |
 | Keep a project the same on all your devices by itself | Logic, by iCloud | L |
 | Remember devices, so no code is needed the second time | | S |
-| Save a project as one file, to send or back up | All | S |
 | Work on a song with others over the internet | Pro Tools, FL Studio | XL |
 | Play in time with other apps and devices (Ableton Link) | [Live](https://www.ableton.com/en/shop/live/) | M |
 | MIDI clock, in and out | All | M |
@@ -123,7 +125,7 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 ## A suggested order
 
-1. **Everyday gaps,** all small: reorder and colour tracks, search and favourites, your own plug-in and channel settings, moving plug-ins, templates, sends before the fader, a project as one file, keeping what was just played.
+1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
 2. **Room to grow:** audio played from storage, then more tracks, freeze, and recording several inputs. The first makes the others possible on a phone.
 3. **Song and notes:** song key and scale, ghost notes, inserting and moving sections, clip gain, strip silence, groove from a region.
 4. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.

@@ -43,7 +43,7 @@ private fun DevicesDialog(vm: DawViewModel, onClose: () -> Unit) {
     val access = rememberNetworkAccess { refused = it }
     val active = vm.shares && rememberHost().mayUseNetwork
     AlertDialog(
-        onClose, title = { Text("Share “${vm.project.name}”", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Share “${vm.project.name}”", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(

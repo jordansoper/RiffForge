@@ -198,7 +198,7 @@ private fun Keys(vm: DawViewModel, track: Track, pitches: PitchViewport) {
             },
         ) {
             drawRect(if (drums) Studio.Panel else Color(0xFFE9E9EC))
-            val lit = Studio.track(track.slot)
+            val lit = Studio.track(track)
             for (p in pitches.pitch(size.height)..pitches.pitch(0f)) {
                 val y = pitches.y(p); val h = pitches.row
                 if (drums) {
@@ -263,7 +263,7 @@ private data class Placed(val region: Region, val note: Note) { val start get() 
 private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches: PitchViewport, onSize: (Size) -> Unit) {
     val m = rememberTextMeasurer(256)
     val style = MaterialTheme.typography.labelSmall
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     var draft by remember { mutableStateOf<Map<Long, Note>>(emptyMap()) }  // notes mid-drag, region time
     var created by remember { mutableStateOf<Note?>(null) }                 // new note, song time
     var marquee by remember { mutableStateOf<Rect?>(null) }
@@ -446,7 +446,7 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
 private fun VelocityLane(vm: DawViewModel, track: Track, view: TimeViewport) {
     val m = rememberTextMeasurer(64)
     val style = MaterialTheme.typography.labelSmall
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val strip = if (track.instrument.isStringed) 20.dp else 0.dp
     Canvas(
         Modifier.fillMaxWidth().height(LaneHeight).background(Color(0xFF1E1E20)).clipToBounds()

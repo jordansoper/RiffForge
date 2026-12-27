@@ -128,7 +128,7 @@ private fun TempoDialog(bpm: Int, changes: Boolean, onClose: () -> Unit, onDone:
     val taps = remember { mutableListOf<Long>() }
     val value = text.toIntOrNull()?.takeIf { it in 20..400 }
     AlertDialog(
-        onClose, title = { Text(if (changes) "Tempo at the start" else "Tempo") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text(if (changes) "Tempo at the start" else "Tempo") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(

@@ -75,7 +75,7 @@ private fun SongPointDialog(p: Project, bar: Int, onClose: () -> Unit, onDone: (
     val tempo = bpm.toIntOrNull()?.takeIf { it in 20..400 }
     val valid = tempo != null || (bpm.isEmpty() && !first)
     AlertDialog(
-        onClose, title = { Text("Bar ${bar + 1}") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Bar ${bar + 1}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Section name") }, singleLine = true, placeholder = { Text("Chorus") })

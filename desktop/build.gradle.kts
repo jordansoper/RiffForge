@@ -75,7 +75,7 @@ val resources = layout.buildDirectory.dir("appResources/common").get().asFile.pa
 
 tasks.test {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
-    timeout = Duration.ofMinutes(2)
+    timeout = Duration.ofMinutes(5)  // about one alone, more beside the app's tests
     dependsOn(gather)
     systemProperty("compose.application.resources.dir", resources)
     systemProperty("riffforge.tests", layout.buildDirectory.dir("test-home").get().asFile.path); environment("LC_ALL", "C.UTF-8")

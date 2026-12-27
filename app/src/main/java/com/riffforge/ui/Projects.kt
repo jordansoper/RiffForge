@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
@@ -25,6 +27,9 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
     var renaming by remember { mutableStateOf(false) }
     val pickMidi = rememberOpen(FileKind.Midi) { onClose(); vm.importMidiFile(it) }
+    val pickFile = rememberOpen(FileKind.Project) { onClose(); vm.openProjectFile(it) }
+    var fromTemplate by remember { mutableStateOf(false) }
+    var asTemplate by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.listProjects() }
     AlertDialog(
         onClose, title = { Text("Projects") },
@@ -32,8 +37,11 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp)
+                    TextToggle("New from template", "New project from a template", false, { fromTemplate = true }, height = 36.dp)
                     TextToggle("New from demo", "New project from the demo", false, { onClose(); vm.newDemo() }, height = 36.dp)
                     TextToggle("Import MIDI", "Import a MIDI file as a new project", false, { pickMidi() }, height = 36.dp)
+                    TextToggle("Open file", "Open a project file", false, { pickFile() }, height = 36.dp)
+                    TextToggle("Save as template", "Save this project as a template", false, { asTemplate = true }, height = 36.dp)
                     TextToggle("Duplicate", "Duplicate this project", false, { onClose(); vm.duplicateProject() }, height = 36.dp)
                     TextToggle("Rename", "Rename this project", false, { renaming = true }, height = 36.dp)
                 }
@@ -57,6 +65,8 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
+    if (fromTemplate) TemplatesDialog(vm, { fromTemplate = false }) { fromTemplate = false; onClose() }
+    if (asTemplate) SaveTemplateDialog(vm) { asTemplate = false }
     if (renaming) NameDialog("Rename project", vm.project.name, { renaming = false }, onDone = vm::renameProject)
     deleting?.let { p ->
         AlertDialog(
@@ -68,11 +78,74 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     }
 }
 
+/** Starts a project from one of the app's templates or the player's own. */
+@Composable
+private fun TemplatesDialog(vm: DawViewModel, onClose: () -> Unit, onDone: () -> Unit) {
+    var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
+    LaunchedEffect(Unit) { vm.listTemplates() }
+    @Composable fun Line(name: String, about: String, onDelete: (() -> Unit)? = null, onClick: () -> Unit) = Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Studio.Panel).clickable(onClick = onClick).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(about, style = MaterialTheme.typography.bodySmall, color = Studio.Dim) }
+        if (onDelete != null) StudioButton(R.drawable.ic_delete, "Delete the template $name", onDelete, size = 36.dp)
+    }
+    AlertDialog(
+        onClose, title = { Text("New from template") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(vm.templates, { it.id }) { t -> Line(t.name, "Yours, saved ${timeAgo(t.modified).replaceFirstChar { it.lowercase() }}", { deleting = t }) { onDone(); vm.newFromTemplate(t.id) } }
+                items(Starters, { it.name }) { s -> Line(s.name, s.about) { onDone(); vm.newProject(s.build()) } }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+    deleting?.let { t ->
+        AlertDialog(
+            { deleting = null }, title = { Text("Delete the template “${t.name}”?") }, text = { Text("Projects made from it stay as they are.") },
+            confirmButton = { TextButton({ deleting = null; vm.deleteTemplate(t.id) }) { Text("Delete", color = Studio.Record) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun SaveTemplateDialog(vm: DawViewModel, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(vm.project.name) }
+    var regions by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.listTemplates() }
+    AlertDialog(
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Save as template") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+                Row(Modifier.fillMaxWidth().toggleable(regions, role = Role.Switch) { regions = it }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("With what is in the tracks")
+                        Text("Regions, cells, automation, chords and markers. When off, only tracks, sounds, mixer and tempo are kept.", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+                    }
+                    Switch(regions, null)
+                }
+                if (vm.templates.any { it.name.equals(name.trim(), true) }) Text("Replaces your template of that name.", color = Studio.Cycle, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton({ onClose(); vm.saveTemplate(name.trim(), regions) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+/** While a project file is written or read. */
+@Composable
+fun FilingProgress(vm: DawViewModel) {
+    val what = vm.filing ?: return
+    KeepAwake()
+    AlertDialog({}, title = { Text(what) }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
+}
+
 @Composable
 fun NameDialog(title: String, name: String, onClose: () -> Unit, done: String = "Rename", onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(name) }
     AlertDialog(
-        onClose, title = { Text(title) }, text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text(title) }, text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
         confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = text.isNotBlank()) { Text(done) } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

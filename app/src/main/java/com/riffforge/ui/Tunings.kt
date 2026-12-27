@@ -51,7 +51,7 @@ private fun TuningDialog(vm: DawViewModel, bass: Boolean, from: Tuning, onClose:
     var strings by remember { mutableStateOf(from.strings) }
     val taken = presets.any { it.name.equals(name.trim(), true) }
     AlertDialog(
-        onClose, title = { Text("Custom tuning") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Custom tuning") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, isError = taken, supportingText = if (taken) ({ Text("A preset has this name") }) else null)

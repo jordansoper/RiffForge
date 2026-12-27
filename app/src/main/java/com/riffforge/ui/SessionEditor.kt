@@ -33,7 +33,7 @@ private val Amount = ParamRange(0f, 1f, 0.4f)
 @Composable
 fun SessionEditor(vm: DawViewModel, track: Track, region: Region, session: Session, modifier: Modifier = Modifier) {
     val player = track.instrument.player ?: return
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val set = { key: String?, f: (Session) -> Session -> vm.edit(key?.let { "$it${region.id}" }) { p -> p.updateRegion(region.id) { r -> r.copy(session = r.session?.let(f)) } } }
     Column(modifier.fillMaxSize().background(Studio.Window).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

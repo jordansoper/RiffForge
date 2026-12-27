@@ -168,6 +168,8 @@ data class Track(
     val pads: List<Int> = emptyList(),
     /** The pieces of a kit that were changed, by key. */
     val drums: Map<Int, DrumSound> = emptyMap(),
+    /** One of the colours in Studio.colors, or null for the usual one of its [slot]. */
+    val color: Int? = null,
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

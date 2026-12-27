@@ -22,6 +22,9 @@ import com.riffforge.platform.Host
 import com.riffforge.platform.logError
 import com.riffforge.share.Desk
 import com.riffforge.share.Nearby
+import com.riffforge.share.ProjectEnding
+import com.riffforge.share.ProjectFile
+import com.riffforge.share.isProjectId
 import com.riffforge.share.Peer
 import com.riffforge.share.ShareException
 import com.riffforge.share.Shelves
@@ -34,7 +37,13 @@ import com.riffforge.storage.ChordShelf
 import com.riffforge.storage.SavedProgression
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.storage.ProjectStore
+import com.riffforge.storage.SavedChain
+import com.riffforge.storage.SavedSettings
+import com.riffforge.storage.SavedSound
 import com.riffforge.storage.SavedTuning
+import com.riffforge.storage.SoundShelf
+import com.riffforge.storage.SoundShelfFile
+import com.riffforge.storage.portable
 import com.riffforge.storage.SavedPatch
 import com.riffforge.storage.SynthLibrary
 import com.riffforge.storage.TuningLibrary
@@ -165,6 +174,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     var showChords by mutableStateOf(project.chords.isNotEmpty())
     val automationTargets = mutableStateMapOf<Long, Pair<EffectType?, Int>>()
     /** The rows of the arrangement. With automation showing, buses and the master have rows too. */
+    /** The line of the track list that is being dragged, and which line it would stand above. */
+    var drop by mutableStateOf<Pair<Long, Int>?>(null)
     val lines: List<Line> by derivedStateOf {
         project.lines() + if (automating) (project.freeBuses + project.master).map { Line(null, it) } else emptyList()
     }
@@ -328,6 +339,59 @@ class DawViewModel(private val host: Host) : ViewModel() {
         }
     }
 
+    // --- Templates, and projects as files --------------------------------------------------
+
+    var templates by mutableStateOf(emptyList<ProjectEntry>()); private set
+    fun listTemplates() { viewModelScope.launch { templates = withContext(Dispatchers.IO) { store.templates() } } }
+    fun saveTemplate(name: String, regions: Boolean) {
+        val p = project.asTemplate(name, regions)
+        viewModelScope.launch { message = if (withContext(Dispatchers.IO) { store.saveTemplate(p) }) "“$name” is now a template." else "The template could not be saved."; listTemplates() }
+    }
+    fun newFromTemplate(id: String) { val p = store.template(id); if (p == null) message = "This template could not be read." else newProject(p) }
+    fun deleteTemplate(id: String) {
+        viewModelScope.launch { withContext(Dispatchers.IO) { store.deleteTemplate(id).forEach { File(audio.dir, it).delete() } }; listTemplates() }
+    }
+
+    /** What is being done with a project file. */
+    var filing by mutableStateOf<String?>(null); private set
+    private val shelves = Shelves(audio, captures)
+    val projectFileName get() = project.name.fileName() + ProjectEnding
+
+    fun saveProjectFile(ref: FileRef) {
+        if (filing != null) return
+        saveNow()
+        val p = project; val id = projectId; val modified = store.modified(id)
+        filing = "Saving “${p.name}”"
+        viewModelScope.launch {
+            message = withContext(Dispatchers.IO) {
+                try { ProjectFile.write(host.write(ref), id, p, modified, host.version, shelves); "“${p.name}” is saved as a file." } catch (e: Exception) {
+                    logError("A project file could not be written", e); runCatching { host.delete(ref) }
+                    "The file could not be saved. ${e.message.orEmpty()}".trim()
+                }
+            }
+            filing = null
+        }
+    }
+
+    /** Adds a project from a file, beside any that is here already, and opens it. */
+    fun openProjectFile(ref: FileRef) {
+        if (filing != null || busy) return
+        filing = "Opening the project"
+        viewModelScope.launch {
+            var id: String? = null
+            withContext(Dispatchers.IO) {
+                try {
+                    val u = ProjectFile.read(host.read(ref), host.version, shelves)
+                    val at = u.id.takeIf { isProjectId(it) && store.modified(it) == 0L } ?: store.newId()
+                    if (!store.save(at, u.project, u.modified)) throw IOException("There may be no space left.")
+                    id = at
+                } catch (e: Exception) { logError("A project file could not be read", e); message = (e as? ShareException)?.message ?: "The file could not be opened. ${e.message.orEmpty()}".trim() }
+            }
+            filing = null
+            id?.let { openProject(it) }
+        }
+    }
+
     // --- Sharing with other devices ------------------------------------------------------
 
     private val shareDesk = object : Desk {
@@ -348,7 +412,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
             at
         }
     }
-    val nearby = Nearby(java.util.UUID.randomUUID().toString(), host.deviceName, host.system, host.version, Shelves(audio, captures), shareDesk)
+    val nearby = Nearby(java.util.UUID.randomUUID().toString(), host.deviceName, host.system, host.version, shelves, shareDesk)
     private var multicast: AutoCloseable? = null
     /** Whether the user has turned sharing on. It then is on whenever the app is open. */
     var shares by mutableStateOf(host.settings.flag("nearby", false)); private set
@@ -422,6 +486,22 @@ class DawViewModel(private val host: Host) : ViewModel() {
         project.tracks.firstOrNull { it.id !in old }?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
         if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi) pane = Pane.Plugins
     }
+
+    // --- The player's own sounds, chains and settings, and favourites -----------------------------------
+
+    private val keptFile = SoundShelfFile(File(host.files, "sounds.json"))
+    var kept by mutableStateOf(keptFile.load()); private set
+    private fun keepAll(s: SoundShelf) { kept = s; if (!keptFile.save(s)) message = "This could not be saved." }
+
+    /** [key] is the name of a sound, after [SoundShelf.Own] if it is the player's. */
+    fun toggleFavourite(key: String) = keepAll(kept.copy(favourites = if (key in kept.favourites) kept.favourites - key else kept.favourites + key))
+    /** Saves an instrument with its plug-ins. Like the others here, it replaces one of the same name. */
+    fun saveSound(name: String, t: Track) = keepAll(kept.copy(sounds = (kept.sounds.filterNot { it.name.equals(name, true) } + SavedSound(name, t.instrument, t.effects.map { it.portable() }, t.synth)).sortedBy { it.name.lowercase() }))
+    fun forgetSound(s: SavedSound) = keepAll(kept.copy(sounds = kept.sounds - s, favourites = kept.favourites - (SoundShelf.Own + s.name)))
+    fun saveChain(name: String, t: Track) = keepAll(kept.copy(chains = (kept.chains.filterNot { it.name.equals(name, true) } + SavedChain(name, t.effects.map { it.portable() })).sortedBy { it.name.lowercase() }))
+    fun forgetChain(c: SavedChain) = keepAll(kept.copy(chains = kept.chains - c))
+    fun saveSettings(name: String, slot: EffectSlot) = keepAll(kept.copy(settings = (kept.settings.filterNot { it.slot.type == slot.type && it.name.equals(name, true) } + SavedSettings(name, slot.portable().copy(bypassed = false))).sortedBy { it.name.lowercase() }))
+    fun forgetSettings(s: SavedSettings) = keepAll(kept.copy(settings = kept.settings - s))
 
     // --- Tunings -------------------------------------------------------------------------------
 

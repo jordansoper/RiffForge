@@ -19,6 +19,8 @@ enum class StackKind(val label: String, val about: String) {
 data class Stack(
     val id: Long, val name: String, val bus: Int? = null, val open: Boolean = true,
     val gain: Float = 1f, val muted: Boolean = false, val soloed: Boolean = false,
+    /** Of a folder. A summing stack has that of its bus. */
+    val color: Int? = null,
 ) { val kind get() = if (bus == null) StackKind.Folder else StackKind.Summing }
 
 fun Project.stack(id: Long?) = stacks.find { it.id == id }
@@ -118,6 +120,33 @@ fun Project.moveLine(id: Long, by: Int): Project {
     val units = units()
     val inside = tracks.find { it.id == id }?.takeIf { it.stack != null }
     return copy(tracks = (if (inside != null) units.map { u -> u.moved(u.indexOf(inside)) } else units.moved(units.indexOfFirst { u -> if (u[0].stack == null) u[0].id == id else u[0].stack == id })).flatten())
+}
+
+/**
+ * Puts a track or stack where it was dropped: above line [at] of [lines], or below them all. A track dropped among those
+ * of a stack joins it. Right below its own stack it stays in, unless it was the last one there already.
+ */
+fun Project.dropLine(id: Long, at: Int): Project {
+    val lines = lines(); val below = lines.getOrNull(at); val above = lines.getOrNull(at - 1)
+    val line = lines.find { it.id == id } ?: return this
+    if (below?.id == id || above?.id == id && line.track?.stack == null) return this
+    fun first(l: Line?) = if (l == null) -1 else if (l.stack != null) tracks.indexOfFirst { it.stack == l.stack.id } else tracks.indexOf(l.track)
+    fun put(p: Project, moving: Set<Long>, before: Long?): Project {
+        val (some, rest) = p.tracks.partition { it.id in moving }
+        val i = rest.indexOfFirst { it.id == before }.let { if (it < 0) rest.size else it }
+        return p.copy(tracks = rest.take(i) + some + rest.drop(i))
+    }
+    if (line.stack != null) {
+        val own = members(line.stack).map { it.id }.toSet()
+        // Not into another stack, but below it.
+        val from = if (below?.inside == true) lines.drop(at).firstOrNull { !it.inside } else below
+        return if (from?.id == id) this else put(this, own, tracks.getOrNull(first(from))?.id)
+    }
+    val t = line.track!!
+    val into = if (below?.inside == true) below.track!!.stack else t.stack.takeIf { it != null && above?.inside == true && above.track!!.stack == it && above.id != id }
+    val moved = if (into == t.stack) this else moveToStack(id, into)
+    val before = if (into != null && below?.inside != true) tracks.getOrNull(tracks.indexOfLast { it.stack == into } + 1)?.id else tracks.getOrNull(first(below))?.id
+    return put(moved, setOf(id), before).tidyStacks()
 }
 
 /** Dissolves a stack. Its tracks stay, at the level they were heard at in a folder; a sum's plug-ins are lost. */

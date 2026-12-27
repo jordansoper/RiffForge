@@ -45,7 +45,7 @@ enum class FileKind(internal vararg val types: String) {
     Audio("audio/*", "application/ogg"), Wav("audio/x-wav"),
     Midi("audio/midi", "audio/x-midi", "audio/mid", "application/x-midi", "application/octet-stream"),
     // Neither format has a dependable MIME type; the library checks the contents.
-    Capture("*/*"), Impulse("*/*"),
+    Capture("*/*"), Impulse("*/*"), Project("application/octet-stream", "*/*"),
 }
 
 class Settings(context: Context) {

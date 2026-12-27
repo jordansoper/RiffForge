@@ -45,6 +45,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
         RegionDialogs(vm)
         NoteDialogs(vm)
         ExportProgress(vm)
+        FilingProgress(vm)
         ShareDialogs(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
         if (vm.addingTrack) NewTrackDialog(vm) { vm.addingTrack = false; vm.addingInto = null }

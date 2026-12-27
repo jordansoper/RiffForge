@@ -70,7 +70,7 @@ fun BeatsPane(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
     val hearFill = { g: DrumLoop -> play("fill", part.copy(fill = g.mix(d), bars = 2, every = 2, crash = false)) }
 
     Column(modifier.fillMaxSize().background(Studio.Window)) {
-        PlayBar(vm, track.name, Studio.track(track.slot), "Put in the song on ${track.name}", { vm.putDrums(listOf(track.id), part, bar) }, looping, "Play the beat and fills", { d.playing = null }) { playAll(false) }
+        PlayBar(vm, track.name, Studio.track(track), "Put in the song on ${track.name}", { vm.putDrums(listOf(track.id), part, bar) }, looping, "Play the beat and fills", { d.playing = null }) { playAll(false) }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(16.dp)) {
         Group("1  Choose a beat") {
             Flow {
@@ -88,7 +88,7 @@ fun BeatsPane(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
                 Choice("Feel", d.feel.label, GrooveFeel.entries.map { it.label to it }) { d.feel = it; hearBeat(beat) }
                 Choice("Human feel", d.human?.let(::humanName) ?: "Its own feel", listOf<Pair<String, Float?>>("Its own" to null) + HumanFeels.map { humanName(it) to it }) { d.human = it }
             }
-            Knob("Strength", d.level, ParamRange(0.4f, 1.4f, 1f), "${(d.level * 100).roundToInt()} %", { d.level = it }, color = Studio.track(track.slot))
+            Knob("Strength", d.level, ParamRange(0.4f, 1.4f, 1f), "${(d.level * 100).roundToInt()} %", { d.level = it }, color = Studio.track(track))
         }
         if (fill != null) Group("2  Choose a fill") {
             val own = fills.filter { it.style == beat.style }.let { l -> if (l.size >= 3) l else (l + fills.filter { it.style == GrooveStyle.Rock }).distinct() }.ifEmpty { fills }
@@ -136,8 +136,8 @@ private fun Library(vm: DawViewModel, track: Track, mine: List<DrumLoop>, all: L
     val word = what.lowercase()
     val d = vm.drums
     Flow {
-        mine.forEach { g -> TextToggle("★ ${g.name}", "$what ${g.name}, your own", g == now, { choose(g) }, height = 40.dp, padding = 12.dp, active = Studio.track(track.slot)) }
-        all.forEach { g -> TextToggle(g.name, "$what ${g.name}", g == now, { choose(g) }, height = 40.dp, padding = 12.dp, active = Studio.track(track.slot)) }
+        mine.forEach { g -> TextToggle("★ ${g.name}", "$what ${g.name}, your own", g == now, { choose(g) }, height = 40.dp, padding = 12.dp, active = Studio.track(track)) }
+        all.forEach { g -> TextToggle(g.name, "$what ${g.name}", g == now, { choose(g) }, height = 40.dp, padding = 12.dp, active = Studio.track(track)) }
         TextToggle("New $word", "New $word", false, { choose(blank()); editing = true }, height = 40.dp, padding = 12.dp)
     }
     val playing = vm.hearing && d.playing == word
@@ -153,7 +153,7 @@ private fun Library(vm: DawViewModel, track: Track, mine: List<DrumLoop>, all: L
     if (editing) {
         val name = { p: Int -> track.drumName(p) ?: noteName(p) }
         val set = { f: (StepPattern) -> StepPattern -> now.copy(pattern = f(now.pattern)).let { if (now.fill) d.fill = it else d.beat = it } }
-        StepGrid(vm, track.slot, now.name, now.pattern, name, { vm.preview(it, track) }, { -1 }, { _, f -> set(f) }, Modifier.fillMaxWidth().height((now.pattern.rows.size * 40 + 100).dp)) {
+        StepGrid(vm, Studio.track(track), now.name, now.pattern, name, { vm.preview(it, track) }, { -1 }, { _, f -> set(f) }, Modifier.fillMaxWidth().height((now.pattern.rows.size * 40 + 100).dp)) {
             Choice("Add a drum", "Add a drum", track.instrument.pieces.filter { k -> now.pattern.rows.none { it.pitch == k } }.map { name(it) to it }) { k -> set { it.copy(rows = (it.rows + StepRow(k)).sortedByDescending { r -> r.pitch }) } }
         }
     }

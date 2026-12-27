@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -30,6 +31,7 @@ import com.riffforge.platform.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -89,7 +91,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                     vm.resizeTracks(vm.lineHeight * by); vm.keepTrackHeight(); scrollTo = line * with(density) { vm.lineHeight.toPx() } - y
                 }).onSizeChanged { tall = it.height }.verticalScroll(scroll),
         ) {
-            Column(Modifier.width(headerWidth)) { vm.lines.forEach { l ->
+            Column(Modifier.width(headerWidth).dropMark(vm)) { vm.lines.forEach { l ->
                     key(l.id) { if (l.stack != null) StackHeader(vm, l.stack, compact, row) else TrackHeader(vm, l.track!!, compact, l.inside, row) }
                 } }
             // The lanes take touches in the empty space below them too, where a box may be begun.
@@ -117,11 +119,40 @@ internal fun Corner(vm: DawViewModel, modifier: Modifier) = Row(modifier.fillMax
     ProjectMenu(vm)
 }
 
+/** Lets a line of the track list be dragged to another place by its icon. */
+@Composable
+internal fun Modifier.dragLine(vm: DawViewModel, id: Long, name: String): Modifier {
+    val now by rememberUpdatedState(id)
+    // Not read out with every track: the menus have Move up and Move down.
+    return semantics { testTag = "move $name" }.pointerHoverIcon(PointerIcon.Hand).pointerInput(vm) {
+        var from = 0; var y = 0f
+        detectVerticalDragGestures(
+            onDragStart = { from = vm.lines.indexOfFirst { it.id == now }; y = 0f },
+            onDragEnd = { vm.drop?.let { (id, at) -> vm.edit { it.dropLine(id, at) } }; vm.drop = null }, onDragCancel = { vm.drop = null },
+        ) { c, dy ->
+            c.consume(); y += dy
+            // Over a line above it goes before that one, and over one below, after it.
+            val over = ((from + 0.5f) + y / vm.lineHeight.toPx()).let { kotlin.math.floor(it).toInt() }.coerceIn(0, vm.project.lines().lastIndex)
+            vm.drop = now to if (over > from) over + 1 else over
+        }
+    }
+}
+
+/** Shows where a dragged line would go. */
+private fun Modifier.dropMark(vm: DawViewModel) = drawWithContent {
+    drawContent()
+    vm.drop?.let { (id, at) ->
+        val h = vm.lineHeight.toPx(); val i = vm.lines.indexOfFirst { it.id == id }
+        if (i >= 0) drawRect(Color(0x33FFFFFF), Offset(0f, i * h), Size(size.width, h))
+        drawLine(Studio.Accent, Offset(0f, at * h), Offset(size.width, at * h), 3.dp.toPx())
+    }
+}
+
 @Composable
 internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: Boolean, height: Dp = RowHeight) {
     val short = height < TwoRows
     val selected = t.id == vm.trackId
-    val color = Studio.track(t.slot)
+    val color = Studio.track(t)
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp)
@@ -129,13 +160,13 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
             .holdable("Track options", onHold = { if (t.instrument.isTrack) { vm.selectTrack(t.id); menu = true } }) { vm.selectTrack(t.id) }
             .semantics { this.selected = selected; contentDescription = "${t.name} track" },
     ) {
-        if (inside) Box(Modifier.width(10.dp).fillMaxHeight().background(vm.project.stackOf(t)?.let(::stackColor)?.copy(alpha = 0.45f) ?: Studio.Panel))
+        if (inside) Box(Modifier.width(10.dp).fillMaxHeight().background(vm.project.stackOf(t)?.let { stackColor(vm.project, it) }?.copy(alpha = 0.45f) ?: Studio.Panel))
         Box(Modifier.width(5.dp).fillMaxHeight().background(color))
         Column(Modifier.weight(1f).padding(start = 8.dp, end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!short || !compact) Icon(painterResource(t.instrument.icon), null, Modifier.size(18.dp), tint = color)
+                if (!short || !compact) Icon(painterResource(t.instrument.icon), null, Modifier.dragLine(vm, t.id, t.name).padding(vertical = 5.dp).padding(end = 4.dp).size(18.dp), tint = color)
                 Text(
-                    t.name, Modifier.weight(1f).padding(start = if (short && compact) 0.dp else 6.dp), style = MaterialTheme.typography.labelLarge,
+                    t.name, Modifier.weight(1f).padding(start = if (short && compact) 0.dp else 2.dp), style = MaterialTheme.typography.labelLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t) }
@@ -458,7 +489,7 @@ fun DrawScope.noteStrip(view: TimeViewport, notes: List<Note>, start: Double, le
     }
 }
 
-fun Region.tint(t: Track) = color?.let(Studio.regionColors::getOrNull) ?: Studio.track(t.slot)
+fun Region.tint(t: Track) = color?.let(Studio.colors::getOrNull) ?: Studio.track(t)
 
 internal fun DrawScope.region(
     view: TimeViewport, r: Region, t: Track, top: Float, height: Float, selected: Boolean, muted: Boolean,

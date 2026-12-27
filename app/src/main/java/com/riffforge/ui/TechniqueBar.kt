@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 /** How notes are struck: applies to the selection, and to whatever is entered next. */
 @Composable
 fun ArticulationButtons(vm: DawViewModel, track: Track) {
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val chosen = vm.shownNote?.articulation ?: vm.articulation
     Articulation.entries.forEach { a -> TextToggle(a.tag, a.label, a == chosen, { vm.chooseArticulation(a) }, active = color, height = 36.dp) }
     val used = (vm.shownNote?.expression ?: vm.expression) != Expression()
@@ -29,7 +29,7 @@ fun ArticulationButtons(vm: DawViewModel, track: Track) {
 @Composable
 fun TechniqueBar(vm: DawViewModel, track: Track) {
     if (!vm.showTechniques || !track.instrument.isStringed) return
-    val color = Studio.track(track.slot)
+    val color = Studio.track(track)
     val e = vm.shownNote?.expression ?: vm.expression
     val articulation = vm.shownNote?.articulation ?: vm.articulation
     val set = { f: (Expression) -> Expression -> vm.changeExpression(f) }

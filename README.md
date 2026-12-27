@@ -30,6 +30,15 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
 
+## Tracks, sounds and templates
+
+- **Moving tracks:** drag a track or stack by its icon in the track list; a line shows where it goes. Dropped among the tracks of an open stack, a track joins it. *Move up* and *Move down* in its menu do the same a step at a time.
+- **Colours:** *Colour…* in the menu of a track, bus or stack. Regions without a colour of their own follow it.
+- **Sounds:** the browser searches names, instruments and plug-ins in all families. ☆ keeps a sound under *Favourites*. *Save this sound…* keeps the instrument and plug-ins of the track under *My sounds*. A sampler's cannot be saved, as its recordings belong to the project.
+- **Plug-ins:** *Settings > Save these settings…* keeps those of one plug-in, and *Presets > Save this chain…* all of a channel, for every project. A compressor's sidechain is not saved with them.
+- **Templates:** *Projects > New from template* has five to start from, and your own. *Save as template* keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
+- **One file:** *Save as a file…* in the project menu puts the project and everything it uses in a `.riffforge` file, to keep or send. *Projects > Open file* opens it on any device, beside the projects there. It is a zip file; see `share/ProjectFile.kt`.
+
 ## Sharing projects between devices
 
 *Share with a device…* in the project menu sends the open project, with its recordings, samples, amp captures and cabinets, straight to another phone, tablet or computer on the same network.

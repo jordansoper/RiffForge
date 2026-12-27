@@ -91,7 +91,8 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                         }, height = 36.dp, padding = 10.dp)
                     }
                     val presets = ChainPresets.filter { instrument in it.instruments && (!audio || source == Source.Guitar) }
-                    if (presets.isNotEmpty()) Choice("Load a preset", "Load a preset", presets.map { it.name to it.effects }) { chain = it }
+                    val all = vm.kept.chains.map { "★ ${it.name}" to it.effects } + presets.map { it.name to it.effects }
+                    if (all.isNotEmpty()) Choice("Load a preset", "Load a preset", all) { chain = it }
                     if (chain.isNotEmpty()) TextToggle("Clear", "Clear plug-ins", false, { chain = emptyList() }, height = 36.dp, padding = 10.dp)
                 }
                 Section(if (external) "Number of tracks" else "Output and number of tracks") {

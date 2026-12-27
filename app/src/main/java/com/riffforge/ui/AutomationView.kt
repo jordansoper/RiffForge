@@ -60,7 +60,7 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
     Row(modifier, Arrangement.spacedBy(4.dp)) {
     AutoModeMenu(vm, t, 28.dp)
     Box(Modifier.weight(1f)) {
-        TextToggle(control(target).name, "Automate ${t.name}: ${control(target).name}", used, { open = true }, Modifier.fillMaxWidth(), active = Studio.track(t.slot), height = 28.dp)
+        TextToggle(control(target).name, "Automate ${t.name}: ${control(target).name}", used, { open = true }, Modifier.fillMaxWidth(), active = Studio.track(t), height = 28.dp)
         DropdownMenu(open, { open = false }) {
             if (used) {
                 DropdownMenuItem({ Text("Clear this automation", color = Studio.Record) }, { open = false; vm.setAutomation(t, emptyList()) })
@@ -153,7 +153,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport) {
         val h = vm.lineHeight.toPx(); val pad = 8.dp.toPx()
         vm.lines.forEachIndexed { row, line ->
             val t = line.track ?: return@forEachIndexed
-            val target = vm.automationTarget(t); val c = control(target); val color = Studio.track(t.slot)
+            val target = vm.automationTarget(t); val c = control(target); val color = Studio.track(t)
             fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
             val points = t.automationOf(target)?.points.orEmpty()
             if (points.isEmpty()) {

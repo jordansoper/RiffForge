@@ -140,7 +140,7 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
                 Modifier.fillMaxSize().semantics { contentDescription = "Piano keyboard" }
                     .playable(vm, track, sounding, velocity = { p, s -> 0.45f + 0.55f * (p.y / s.height).coerceIn(0f, 1f) }, locate = locate),
             ) {
-                val lit = Studio.track(track.slot)
+                val lit = Studio.track(track)
                 val down = sounding.values.flatMap { it.pitches }.toSet()
                 val w = size.width / whites
                 val r = CornerRadius(5.dp.toPx())
@@ -214,7 +214,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
                     drawLine(Color(0xFFC9C6BC), Offset(0f, y), Offset(size.width, y), (1f + 2.6f * (1f - s.toFloat() / strings.size).pow(1.3f)).dp.toPx())
                     for (f in 0 until frets) {
                         val on = down[s]?.let { open + f == it.pitches[0] || it.trill > 0 && open + f == it.pitches[0] + it.trill } == true
-                        if (on) drawCircle(Studio.track(track.slot), 17.dp.toPx(), Offset((f + 0.5f) * fw, y))
+                        if (on) drawCircle(Studio.track(track), 17.dp.toPx(), Offset((f + 0.5f) * fw, y))
                         if (on || f == 0) label(m, noteName(open + f), Offset(f * fw, y - (if (on) 6 else 18).dp.toPx()), fw, style, Color.White, centered = true)
                     }
                 }

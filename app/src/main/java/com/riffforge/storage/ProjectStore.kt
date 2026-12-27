@@ -24,6 +24,7 @@ data class ProjectEntry(val id: String, val name: String, val modified: Long)
 /** One autosaved file per project. AtomicFile keeps the previous version if a write is cut short. */
 class ProjectStore(private val home: File) {
     private val dir = File(home, "projects").apply { mkdirs() }
+    private val templateDir = File(home, "templates")
     private val currentFile = File(home, "current-project")
 
     /** The project to open at launch. */
@@ -56,9 +57,10 @@ class ProjectStore(private val home: File) {
     fun newId(): String = generateSequence(System.currentTimeMillis()) { it + 1 }.map { "p$it" }.first { !file(it).exists() }
 
     /** Newest first. */
-    fun list(): List<ProjectEntry> = dir.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull { f ->
+    fun list() = entries(dir).sortedByDescending { it.modified }
+    private fun entries(dir: File): List<ProjectEntry> = dir.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull { f ->
         runCatching { ProjectEntry(f.nameWithoutExtension, json.decodeFromString(Title.serializer(), f.readText()).name, f.lastModified()) }.getOrNull()
-    }.sortedByDescending { it.modified }
+    }
 
     fun load(id: String): Project? {
         if (!file(id).exists()) return null
@@ -74,15 +76,17 @@ class ProjectStore(private val home: File) {
 
     /** Leaves the file alone if nothing has changed, so that its time says when something last did. False if it could not be written. [modified] is for a project that was changed elsewhere. */
     @Synchronized
-    fun save(id: String, p: Project, modified: Long? = null): Boolean {
-        val target = AtomicFile(file(id)); val bytes = encodeProject(p).encodeToByteArray()
-        if (file(id).let { it.length() == bytes.size.toLong() && runCatching { it.readBytes() }.getOrNull().contentEquals(bytes) }) return true
+    fun save(id: String, p: Project, modified: Long? = null) = write(file(id), p, modified)
+
+    private fun write(to: File, p: Project, modified: Long?): Boolean {
+        val target = AtomicFile(to); val bytes = encodeProject(p).encodeToByteArray()
+        if (to.let { it.length() == bytes.size.toLong() && runCatching { it.readBytes() }.getOrNull().contentEquals(bytes) }) return true
         return try {
             val out = target.startWrite()
             try {
                 out.write(bytes)
                 target.finishWrite(out)
-                if (modified != null) file(id).setLastModified(modified.coerceIn(1, System.currentTimeMillis()))
+                if (modified != null) to.setLastModified(modified.coerceIn(1, System.currentTimeMillis()))
                 true
             } catch (e: java.io.IOException) { target.failWrite(out); throw e }
         } catch (e: java.io.IOException) { logError("Autosave failed", e); false }
@@ -96,12 +100,33 @@ class ProjectStore(private val home: File) {
         return unused(used)
     }
 
-    /** Those of these audio files that no project uses. */
+    /** Those of these audio files that no project or template uses. */
     @Synchronized
     fun unused(used: Set<String>): Set<String> {
         if (used.isEmpty()) return used
-        val others = dir.listFiles().orEmpty().filter { it.extension == "json" }.map { f -> runCatching { decodeProject(f.readText()) }.getOrNull() }
+        val others = listOf(dir, templateDir).flatMap { it.listFiles().orEmpty().toList() }.filter { it.extension == "json" }.map { f -> runCatching { decodeProject(f.readText()) }.getOrNull() }
         if (others.any { it == null }) return emptySet()  // no telling what an unreadable one needs
         return used - others.flatMap { it!!.audioFiles() }.toSet()
+    }
+
+    // --- Templates: projects that others are started from ----------------------------------------------
+
+    fun templates() = entries(templateDir).sortedBy { it.name.lowercase() }
+
+    /** One of the same name is replaced. */
+    @Synchronized
+    fun saveTemplate(p: Project): Boolean {
+        templateDir.mkdirs()
+        val id = templates().find { it.name.equals(p.name, true) }?.id ?: generateSequence(System.currentTimeMillis()) { it + 1 }.map { "t$it" }.first { !File(templateDir, "$it.json").exists() }
+        return write(File(templateDir, "$id.json"), p, null)
+    }
+    fun template(id: String): Project? = runCatching { decodeProject(File(templateDir, "$id.json").readText()) }.getOrNull()
+
+    /** Returns the audio files that only it used. */
+    @Synchronized
+    fun deleteTemplate(id: String): Set<String> {
+        val used = template(id)?.audioFiles().orEmpty()
+        File(templateDir, "$id.json").delete()
+        return unused(used)
     }
 }

@@ -78,14 +78,21 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
 @Composable
 private fun PresetMenu(vm: DawViewModel, track: Track) {
     var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val choose = { chain: List<EffectSlot> -> open = false; vm.effect = null; vm.arpOpen = false; vm.setEffects(track.id) { chain } }
     Box {
         TextToggle("Presets", "Chain presets", false, { open = true }, height = 40.dp)
         DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Save this chain…") }, { open = false; naming = true }, enabled = track.effects.isNotEmpty())
+            HorizontalDivider()
+            vm.kept.chains.forEach { c -> OwnItem(c.name, { vm.forgetChain(c) }) { choose(c.effects) } }
+            if (vm.kept.chains.isNotEmpty()) HorizontalDivider()
             ChainPresets.filter { track.instrument in it.instruments }.forEach { p ->
-                DropdownMenuItem({ Text(p.name) }, { open = false; vm.effect = null; vm.arpOpen = false; vm.setEffects(track.id) { p.effects } })
+                DropdownMenuItem({ Text(p.name) }, { choose(p.effects) })
             }
         }
     }
+    if (naming) NameDialog("Save plug-in chain", "", { naming = false }, "Save") { vm.saveChain(it, track) }
 }
 
 @Composable
@@ -144,7 +151,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // Where there is little room, the chain above says which it is.
             BoxWithConstraints(Modifier.weight(1f)) { if (maxWidth > 150.dp) Text(type.label, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1) }
-            SettingsMenu(slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
+            SettingsMenu(vm, slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
             AutoModeMenu(vm, track, 36.dp)
             StudioButton(R.drawable.ic_back, "Move earlier in the chain", { move(-1) }, enabled = index > 0, size = 36.dp)
             StudioButton(R.drawable.ic_forward, "Move later in the chain", { move(1) }, enabled = index < track.effects.lastIndex, size = 36.dp)
@@ -195,18 +202,32 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
 
 /** Settings to start from, for this plug-in alone. */
 @Composable
-private fun SettingsMenu(slot: EffectSlot, onChoose: (EffectSlot) -> Unit) {
+private fun SettingsMenu(vm: DawViewModel, slot: EffectSlot, onChoose: (EffectSlot) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val mine = vm.kept.settings.filter { it.slot.type == slot.type }
+    // What it is connected to stays as it is.
+    fun mine(s: EffectSlot) = s.copy(bypassed = slot.bypassed, values = s.values + slot.values.filterKeys { slot.type == EffectType.Compressor && it == SidechainParam })
     val presets = EffectPresets[slot.type].orEmpty()
     val current = presets.find { slot.with(it).values == slot.values }
     Box {
-        TextToggle((current?.name ?: "Settings") + " ▾", "${slot.type.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
+        TextToggle((mine.find { mine(it.slot) == slot }?.name ?: current?.name ?: "Settings") + " ▾", "${slot.type.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
         DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Save these settings…") }, { open = false; naming = true })
+            HorizontalDivider()
+            mine.forEach { s -> OwnItem(s.name, { vm.forgetSettings(s) }) { open = false; onChoose(mine(s.slot)) } }
+            if (mine.isNotEmpty()) HorizontalDivider()
             DropdownMenuItem({ Text("Default") }, { open = false; onChoose(slot.with(null)) })
             presets.forEach { p -> DropdownMenuItem({ Text(p.name) }, { open = false; onChoose(slot.with(p)) }) }
         }
     }
+    if (naming) NameDialog("Save ${slot.type.label} settings", "", { naming = false }, "Save") { vm.saveSettings(it, slot) }
 }
+
+/** Something of the player's own in a menu, which can be forgotten. */
+@Composable
+internal fun OwnItem(name: String, onForget: () -> Unit, onClick: () -> Unit) =
+    DropdownMenuItem({ Text(name) }, onClick, trailingIcon = { StudioButton(R.drawable.ic_delete, "Forget $name", onForget, size = 32.dp) })
 
 /** Picks the track whose dry sound drives the compressor, such as a kick ducking the bass. */
 @Composable
