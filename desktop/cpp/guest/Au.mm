@@ -50,7 +50,7 @@ public:
     void start(double rate, int block, bool offline) override {
         AudioStreamBasicDescription f{};
         f.mSampleRate = rate; f.mFormatID = kAudioFormatLinearPCM;
-        f.mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved;
+        f.mFormatFlags = static_cast<AudioFormatFlags>(kAudioFormatFlagsNativeFloatPacked) | static_cast<AudioFormatFlags>(kAudioFormatFlagIsNonInterleaved);
         f.mBytesPerPacket = f.mBytesPerFrame = 4; f.mFramesPerPacket = 1; f.mBitsPerChannel = 32; f.mChannelsPerFrame = 2;
         mRate = rate;
         mIn = mOut = 2;
@@ -183,7 +183,7 @@ public:
                 NSString* name = CFBridgingRelease(info->mCocoaAUViewClass[0]);
                 Class type = [[NSBundle bundleWithURL:url] classNamed:name];
                 id<AUCocoaUIBase> maker = [[type alloc] init];
-                if ([maker respondsToSelector:@selector(uiViewForAudioUnit:withSize:)]) view = [maker uiViewForAudioUnit:mUnit withSize:NSMakeSize(width, height)];
+                if ([(NSObject*)maker respondsToSelector:@selector(uiViewForAudioUnit:withSize:)]) view = [maker uiViewForAudioUnit:mUnit withSize:NSMakeSize(width, height)];
             }
         }
         if (!view) view = [[AUGenericView alloc] initWithAudioUnit:mUnit displayFlags:AUViewParametersDisplayFlag | AUViewTitleDisplayFlag];

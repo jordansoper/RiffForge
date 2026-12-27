@@ -44,7 +44,10 @@ private:
     std::string mName;
     bool mMade = false;
     Wire* mWire = nullptr;
-    void *mFile = nullptr, *mBell = nullptr;
+    void* mBell = nullptr;
+#ifdef _WIN32
+    void* mFile = nullptr;
+#endif
 };
 
 }  // namespace riff

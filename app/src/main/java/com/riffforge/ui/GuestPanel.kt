@@ -51,7 +51,7 @@ internal fun ColumnScope.GuestPanel(vm: DawViewModel, track: Track, slot: Effect
     val about = listOf(h.maker, h.format.label).filter { it.isNotBlank() }.joinToString(" · ")
     val live = Guests.live.collectAsState().value[Guests.Key(track.id, slot.type)]
     if (!Guests.here) { Away(about, h, "Plug-ins like this run on computers only."); return@Column }
-    if (live == null) { Text(about, color = Studio.Dim); Text(if (track.frozen != null) "The track is frozen, so the plug-in rests. Unfreeze it to change this." else "Starting…"); return@Column }
+    if (live == null) { Text(about, color = Studio.Dim); Text(if (track.frozen != null) "The track is frozen, so the plug-in rests. Unfreeze it to change this." else "Starting…", color = Studio.Text); return@Column }
     val status by live.status.collectAsState(); val why by live.why.collectAsState()
     val params by live.params.collectAsState(); val page by live.page.collectAsState(); val late by live.latency.collectAsState()
     when (status) {
@@ -61,7 +61,7 @@ internal fun ColumnScope.GuestPanel(vm: DawViewModel, track: Track, slot: Effect
         }
         Guests.Status.Stopped -> {
             Text(about, color = Studio.Dim)
-            Text("It is not running. ${why.orEmpty()}".trim() + if (h.plays) " The track is silent." else " Sound goes past it unchanged.")
+            Text("It is not running. ${why.orEmpty()}".trim() + (if (h.plays) " The track is silent." else " Sound goes past it unchanged."), color = Studio.Text)
             TextToggle("Start it again", "Start ${h.name} again", false, { Guests.restart(live) }, height = 40.dp, padding = 12.dp); return@Column
         }
         else -> {}
@@ -100,7 +100,7 @@ private fun Float.stepped(steps: Int) = if (steps > 0) (this * steps).roundToInt
 @Composable
 private fun Away(about: String, h: Hosted, why: String) {
     Text(about, color = Studio.Dim)
-    Text("$why " + if (h.plays) "The track is silent." else "Sound goes past it unchanged.")
+    Text("$why " + (if (h.plays) "The track is silent." else "Sound goes past it unchanged."), color = Studio.Text)
     Hint("Its settings are kept. To hear the track on another device, bounce it to audio where the plug-in runs.")
 }
 
@@ -109,7 +109,7 @@ private fun Parameter(vm: DawViewModel, t: Track, slot: EffectSlot, h: Hosted, l
     val knob = h.knobs.indexOfFirst { it?.id == p.id }
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(p.name, color = Studio.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             Text(listOf(p.group, p.text).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
         }
         Slider(
@@ -134,7 +134,7 @@ internal fun PluginBrowser(vm: DawViewModel, plays: Boolean, onClose: () -> Unit
     var search by remember { mutableStateOf("") }
     var folders by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { Guests.scan() }  // it only looks into what is new
-    val all = remember(list) { list.files.flatMap { it.found }.distinctBy { it.format to it.id }.sortedWith(compareBy({ it.name.lowercase() }, { it.format })) }
+    val all = remember(list) { list.files.flatMap { it.found }.distinctBy { Triple(it.format, it.id, it.name) }.sortedWith(compareBy({ it.name.lowercase() }, { it.format })) }
     val words = search.trim().split(' ')
     val found = all.filter { f -> f.plays == plays && words.all { "${f.name} ${f.maker} ${f.kind} ${f.format.label}".contains(it, true) } }
     val failed = list.files.filter { it.error != null }
@@ -144,7 +144,7 @@ internal fun PluginBrowser(vm: DawViewModel, plays: Boolean, onClose: () -> Unit
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(search, { search = it.take(40) }, Modifier.fillMaxWidth(), placeholder = { Text("Search by name, maker or kind") }, singleLine = true)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(found, { "${it.format} ${it.id}" }) { f -> PluginRow(f) { onClose(); vm.addPlugin(f, plays) } }
+                    items(found, { "${it.format} ${it.id} ${it.name}" }) { f -> PluginRow(f) { onClose(); vm.addPlugin(f, plays) } }
                 }
                 if (found.isEmpty() && scanning == null) Text(if (search.isNotBlank()) "None is called that." else "None was found on this computer. Install some, or choose the folder that they are in.", color = Studio.Dim)
                 scanning?.let { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("Looking… $it", color = Studio.Dim, maxLines = 1) } }
@@ -166,7 +166,7 @@ private fun PluginRow(f: FoundPlugin, onClick: () -> Unit) = Row(
         .semantics(mergeDescendants = true) { contentDescription = "Use ${f.name}, ${f.format.label}" }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f)) {
-        Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(f.name, color = Studio.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOf(f.maker, f.kind).filter { it.isNotBlank() }.joinToString(" · "), color = Studio.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Text(f.format.label, color = Studio.Dim, style = MaterialTheme.typography.labelMedium)

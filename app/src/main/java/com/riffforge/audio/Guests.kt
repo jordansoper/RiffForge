@@ -97,7 +97,8 @@ object Guests {
         }
     }
     fun setFolders(f: List<String>) { lists.update { it.copy(folders = f) }; scan() }
-    private fun find(h: Hosted): FoundPlugin? = lists.value.files.firstNotNullOfOrNull { f -> f.found.find { it.format == h.format && it.id == h.id } }?.takeIf { it.format == PluginFormat.Au || File(it.path).exists() }
+    /** Some makers gave several plug-ins the same id, so the name helps to choose. It may have changed since. */
+    private fun find(h: Hosted): FoundPlugin? = lists.value.files.flatMap { it.found }.filter { it.format == h.format && it.id == h.id && (it.format == PluginFormat.Au || File(it.path).exists()) }.let { l -> l.find { it.name == h.name } ?: l.firstOrNull() }
 
     // --- Those that play -------------------------------------------------------------------------------------------
 

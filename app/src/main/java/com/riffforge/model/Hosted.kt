@@ -21,7 +21,7 @@ data class Hosted(
     /** By number. Null for one that turns nothing, and empty until the plug-in has first run. */
     val knobs: List<HostedKnob?> = emptyList(),
 ) {
-    fun same(o: Hosted?) = o != null && format == o.format && id == o.id
+    fun same(o: Hosted?) = o != null && format == o.format && id == o.id && name == o.name
 }
 
 const val HostedKnobs = 16
