@@ -6,7 +6,7 @@ import org.junit.Test
 import java.io.File
 
 class SoundsTest {
-    private val playable = Instrument.entries.filter { it.hasNotes && it.hasAudio && it != Instrument.Sampler }
+    private val playable = Instrument.entries.filter { it.hasNotes && it.hasAudio && it != Instrument.Sampler && it != Instrument.Plugin }
 
     @Test fun `instruments are the engine's, in its order`() {
         val text = File("src/main/cpp/core/Types.h").readText()
