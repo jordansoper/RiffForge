@@ -23,7 +23,7 @@ import java.io.IOException
 ) { companion object { const val Own = "own:" } }
 
 /** A plug-in without what ties it to its project: the slot of the track that drives a compressor. */
-fun EffectSlot.portable() = if (type == EffectType.Compressor) copy(values = values - SidechainParam) else this
+fun EffectSlot.portable() = if (type.keyed) copy(values = values - SidechainParam) else this
 
 class SoundShelfFile(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }

@@ -102,6 +102,8 @@ class LiveState : Playhead {
         set(slot) { if (field != slot) { field = slot; AudioController.watchSpectrum(slot); spectrum.fill(-120f) } }
     val spectrum = FloatArray(120) { -120f }
     private val fresh = FloatArray(120)
+    /** Adds up what is being looked at, while there is one. */
+    var heard: SpectrumMean? = null
     var spectrumTick by mutableIntStateOf(0); private set
 
     fun poll() {
@@ -120,6 +122,7 @@ class LiveState : Playhead {
         watched?.takeIf { it.second.listens }?.let { (slot, type) -> AudioController.readings(slot, type, found); readings = found.toList() }
         if (looking != null) {
             AudioController.spectrum(fresh)
+            heard?.add(fresh)
             // Up at once, down slowly, so that the eye can follow.
             for (i in fresh.indices) spectrum[i] = max(fresh[i], spectrum[i] - 0.9f)
             spectrumTick++
@@ -1587,7 +1590,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Also sets the cabinet to match: a capture made through a cabinet must not get a second one. */
     fun chooseNeural(trackId: Long, kind: NeuralFile, name: String?, info: CaptureInfo?) = setEffects(trackId) { l ->
         l.map { e ->
-            if (e.type != EffectType.Neural) e
+            if (kind == NeuralFile.Space) { if (e.type == EffectType.Convolution) e.copy(impulse = name) else e }
+            else if (e.type != EffectType.Neural) e
             else if (kind == NeuralFile.Impulse) e.copy(impulse = name, values = e.values + (NeuralCabinet to if (name == null) 1f else 2f))
             else e.copy(capture = name, values = when (info?.includesCabinet) {
                 true -> e.values + (NeuralCabinet to 0f)

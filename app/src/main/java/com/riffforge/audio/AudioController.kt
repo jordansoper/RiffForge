@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.EffectSlot
 import com.riffforge.model.Click
 import com.riffforge.model.AudioInput
 import com.riffforge.model.withFrozen
@@ -146,10 +147,7 @@ object AudioController {
         sent = new
         midi?.update(played(new))
         sendLoop(new)
-        live.sendControls(old, new) { slot, neural ->
-            want(slot, NeuralFile.Capture, neural?.capture)
-            want(slot, NeuralFile.Impulse, neural?.impulse)
-        }
+        live.sendControls(old, new) { slot, effects -> NeuralFile.entries.forEach { want(slot, it, effects.file(it)) } }
         val played = new.tracks.flatMapTo(HashSet()) { it.sources }
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         // Those of frozen tracks too: they are still drawn.
@@ -386,9 +384,9 @@ object AudioController {
             try {
                 val link = EngineLink(h)
                 var error: String? = null
-                link.sendControls(null, project) { slot, neural ->
-                    listOf(neural?.capture, neural?.impulse).forEachIndexed { kind, name ->
-                        if (name != null) NativeEngine.loadNeural(h, slot, kind, File(captureDir, name).path)?.let { error = "$name: $it" }
+                link.sendControls(null, project) { slot, effects ->
+                    NeuralFile.entries.forEach { kind ->
+                        effects.file(kind)?.let { name -> NativeEngine.loadNeural(h, slot, kind.ordinal, kind.at(captureDir, name).path)?.let { error = "$name: $it" } }
                     }
                 }
                 val notes = project.sampleFiles()
@@ -419,7 +417,8 @@ object AudioController {
 
     // --- Neural captures ---------------------------------------------------------------
 
-    enum class NeuralFile { Capture, Impulse }
+    /** Shared with NeuralUnit::Kind in cpp/core/Neural.h. */
+    enum class NeuralFile { Capture, Impulse, Space }
 
     /** Where capture file names resolve. Set before the first [sync]. */
     lateinit var captureDir: File
@@ -435,7 +434,7 @@ object AudioController {
         if (wanted.getAndSet(i, name) == name) return
         scope.launch(loader) {
             if (wanted.get(i) != name) return@launch  // superseded while queued
-            val file = name?.let { File(captureDir, it) }
+            val file = name?.let { kind.at(captureDir, it) }
             val error = if (file != null && !file.exists()) "$name is missing. Import it again."
                 else NativeEngine.loadNeural(0, slot, kind.ordinal, file?.path.orEmpty())
             if (error != null) NativeEngine.loadNeural(0, slot, kind.ordinal, "")  // not the previous amp by surprise
@@ -462,4 +461,12 @@ object AudioController {
             starved = v[11].toInt(),
         )
     }
+}
+
+/** Rooms have a folder of their own, as cabinets are WAV files too. */
+fun AudioController.NeuralFile.at(captures: File, name: String) = File(if (this == AudioController.NeuralFile.Space) File(captures, "rooms") else captures, name)
+
+/** The file of a kind that a chain plays. */
+fun List<EffectSlot>.file(kind: AudioController.NeuralFile): String? = firstNotNullOfOrNull { e ->
+    when (kind) { AudioController.NeuralFile.Capture -> e.capture; AudioController.NeuralFile.Impulse -> e.cabinet; AudioController.NeuralFile.Space -> e.room }
 }

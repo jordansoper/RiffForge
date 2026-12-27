@@ -9,7 +9,7 @@ fun Project.putEffect(from: Long, type: EffectType, to: Long, move: Boolean): Pr
     val slot = source.effects.find { it.type == type } ?: return this
     if (from == to || !target.instrument.hasAudio || !target.takes(type)) return this
     // A compressor cannot listen to the channel it is on.
-    val new = if (slot.values[SidechainParam]?.toInt() == target.slot + 1 && type == EffectType.Compressor) slot.copy(values = slot.values - SidechainParam) else slot
+    val new = if (slot.values[SidechainParam]?.toInt() == target.slot + 1 && type.keyed) slot.copy(values = slot.values - SidechainParam) else slot
     val lanes = source.automation.filter { it.effect == type }
     val put = updateTrack(to) { t -> t.copy(
         effects = if (t.effects.any { it.type == type }) t.effects.map { if (it.type == type) new else it } else t.effects + new,

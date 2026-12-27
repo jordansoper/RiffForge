@@ -150,8 +150,7 @@ void AudioEngine::setArrangement(Arrangement next) {
 }
 
 void AudioEngine::loadNeural(int track, NeuralUnit::Kind kind, const std::filesystem::path& path) {
-    auto unit = path.empty() ? std::make_unique<NeuralUnit>()
-                             : kind == NeuralUnit::Capture ? NeuralUnit::loadCapture(path, mRate) : NeuralUnit::loadImpulse(path, mRate);
+    auto unit = NeuralUnit::load(kind, path, mRate);
     std::lock_guard lock(mProducerLock);
     mCore.setNeural(track, kind, std::move(unit));
 }

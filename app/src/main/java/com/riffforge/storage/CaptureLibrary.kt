@@ -1,6 +1,7 @@
 package com.riffforge.storage
 
 import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.audio.at
 import com.riffforge.platform.FileRef
 import com.riffforge.platform.Host
 import kotlinx.serialization.json.*
@@ -25,44 +26,49 @@ fun parseCaptureInfo(json: String): CaptureInfo {
     )
 }
 
-/** Amp captures and cabinet impulse responses, copied into app storage so projects keep working. */
+/** Amp captures, cabinet impulse responses and rooms, copied into app storage so projects keep working. */
 class CaptureLibrary(val dir: File) {
     fun list(kind: NeuralFile): List<String> =
-        dir.list().orEmpty().filter { it.endsWith(kind.extension, ignoreCase = true) }.sortedBy { it.lowercase() }
+        kind.at(dir, "").list().orEmpty().filter { it.endsWith(kind.extension, ignoreCase = true) }.sortedBy { it.lowercase() }
+
+    fun file(kind: NeuralFile, name: String) = kind.at(dir, name)
 
     fun info(name: String): CaptureInfo = parseCaptureInfo(File(dir, name).readText())
 
     fun installStarters(host: Host) {
-        dir.mkdirs()
-        host.assets("captures").filter { !File(dir, it).exists() }.forEach { name -> store(name) { host.open("captures/$name") } }
+        for ((kind, assets) in listOf(NeuralFile.Capture to "captures", NeuralFile.Space to "rooms")) {
+            file(kind, "").mkdirs()
+            host.assets(assets).filter { !file(kind, it).exists() }.forEach { name -> store(file(kind, name)) { host.open("$assets/$name") } }
+        }
     }
 
     /** Returns the stored file name. Throws with a readable message if the file is unsuitable. */
     fun import(host: Host, ref: FileRef, kind: NeuralFile): String {
         val base = safeName(host.name(ref)?.removeSuffix(kind.extension), "Imported")
-        val name = generateSequence(1) { it + 1 }.map { if (it == 1) "$base${kind.extension}" else "$base ($it)${kind.extension}" }.first { !File(dir, it).exists() }
-        store(name) { host.read(ref) }
+        val name = generateSequence(1) { it + 1 }.map { if (it == 1) "$base${kind.extension}" else "$base ($it)${kind.extension}" }.first { !file(kind, it).exists() }
+        file(kind, "").mkdirs()
+        store(file(kind, name)) { host.read(ref) }
         try {
             when (kind) {
                 NeuralFile.Capture -> info(name)
-                NeuralFile.Impulse -> File(dir, name).inputStream().use { s ->
+                NeuralFile.Impulse, NeuralFile.Space -> file(kind, name).inputStream().use { s ->
                     val head = ByteArray(4)
                     require(s.read(head) == 4 && head.decodeToString() == "RIFF") { "This is not a WAV file." }
                 }
             }
         } catch (e: Exception) {
-            File(dir, name).delete()
+            file(kind, name).delete()
             throw if (e is kotlinx.serialization.SerializationException) IllegalArgumentException("This is not a Neural Amp Modeler file.") else e
         }
         // Importing the same file twice should not fill the list with copies.
-        val same = list(kind).find { it != name && File(dir, it).let { f -> f.length() == File(dir, name).length() && f.readBytes().contentEquals(File(dir, name).readBytes()) } }
-        if (same != null) File(dir, name).delete()
+        val same = list(kind).find { it != name && file(kind, it).let { f -> f.length() == file(kind, name).length() && f.readBytes().contentEquals(file(kind, name).readBytes()) } }
+        if (same != null) file(kind, name).delete()
         return same ?: name
     }
 
     /** Written aside and renamed, so an interrupted copy never looks like a usable file. */
-    private fun store(name: String, open: () -> InputStream) {
-        val part = File(dir, "$name.part")
+    private fun store(to: File, open: () -> InputStream) {
+        val part = File(to.path + ".part")
         try {
             open().use { input ->
                 part.outputStream().use { out ->
@@ -77,7 +83,7 @@ class CaptureLibrary(val dir: File) {
                     }
                 }
             }
-            if (!part.renameTo(File(dir, name))) throw IOException("The file could not be saved.")
+            if (!part.renameTo(to)) throw IOException("The file could not be saved.")
         } finally { part.delete() }
     }
 

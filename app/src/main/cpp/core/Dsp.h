@@ -68,6 +68,10 @@ struct Biquad {
         set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
     }
     // What the two halves of a Crossover add up to.
+    void bandPass(float hz, float q, float sr) {  // as loud as it was in the middle
+        const float w = omega(hz, sr), a = std::sin(w) / (2.f * q);
+        set(a, 0.f, -a, 1.f + a, -2.f * std::cos(w), 1.f - a);
+    }
     void allPass(float hz, float q, float sr) {
         const float w = omega(hz, sr), c = std::cos(w), al = std::sin(w) / (2 * q);
         set(1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al);

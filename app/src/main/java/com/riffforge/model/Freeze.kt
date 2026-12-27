@@ -29,7 +29,7 @@ fun Project.withFrozen(): Project = if (tracks.none { it.frozen != null }) this 
 })
 
 /** The channels that the compressors of a track listen to. */
-internal fun Track.listened(): List<Int> = effects.mapNotNull { e -> e.values[SidechainParam]?.takeIf { e.type == EffectType.Compressor }?.let { it.toInt() - 1 } }
+internal fun Track.listened(): List<Int> = effects.mapNotNull { e -> e.values[SidechainParam]?.takeIf { e.type.keyed }?.let { it.toInt() - 1 } }
 
 /** Everything about a track that is in its file. */
 private fun Track.sounding() = copy(

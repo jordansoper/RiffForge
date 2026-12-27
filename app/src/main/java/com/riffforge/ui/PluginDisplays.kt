@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -19,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -224,27 +227,14 @@ internal fun EqCurve(vm: DawViewModel, slot: Int, color: Color, value: (Int) -> 
             },
     ) {
         val w = size.width; val h = size.height
-        listOf(50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0).forEach { drawLine(Color(0x22FFFFFF), Offset(x(it, w), 0f), Offset(x(it, w), h)) }
-        listOf(-12.0, 0.0, 12.0).forEach { drawLine(Color(if (it == 0.0) 0x55FFFFFF else 0x22FFFFFF), Offset(0f, y(it, h)), Offset(w, y(it, h))) }
-
-        // The spectrum, tilted by 3 dB an octave, as music falls off towards the top.
-        vm.live.spectrumTick
-        val spectrum = vm.live.spectrum
-        if (spectrum.any { it > -90 }) {
-            val shape = Path().apply { moveTo(0f, h) }
-            spectrum.forEachIndexed { i, db ->
-                val part = (i + 0.5f) / spectrum.size
-                shape.lineTo(part * w, h * (1 - ((db + 3 * (part - 0.566f) * 9.97f + 84) / 84).coerceIn(0f, 1f)))
-            }
-            shape.lineTo(w, h); shape.close()
-            drawPath(shape, Color(0x33C8D4E0))
-        }
+        drawGrid()
+        drawSpectrum(vm)
 
         val v = List(15, now)
         val line = Path(); val steps = 200
         for (i in 0..steps) {
             val hz = 20 * 1000.0.pow(i.toDouble() / steps)
-            var db = v[14] + shelfDb(hz / v[8], v[1]) + peakDb(hz / v[2], v[3], v[10]) + peakDb(hz / v[4], v[5], v[11]) + shelfDb(v[9] / hz, v[6])
+            var db = v[14] + shelfDb(hz / v[8], v[1]) + bellDb(hz / v[2], v[3], v[10]) + bellDb(hz / v[4], v[5], v[11]) + shelfDb(v[9] / hz, v[6])
             if (v[0] > 20.5f) db += cutDb(v[0] / hz, v[12])
             if (v[7] < 19900) db += cutDb(hz / v[7], v[13])
             val at = Offset(w * i / steps, y(db, h).coerceIn(-10f, h + 10f))
@@ -260,6 +250,108 @@ internal fun EqCurve(vm: DawViewModel, slot: Int, color: Color, value: (Int) -> 
     }
 }
 
+private fun DrawScope.drawGrid() {
+    val w = size.width; val h = size.height
+    listOf(50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0).forEach { drawLine(Color(0x22FFFFFF), Offset(x(it, w), 0f), Offset(x(it, w), h)) }
+    listOf(-12.0, 0.0, 12.0).forEach { drawLine(Color(if (it == 0.0) 0x55FFFFFF else 0x22FFFFFF), Offset(0f, y(it, h)), Offset(w, y(it, h))) }
+}
+
+/** What the channel sounds like now, tilted by 3 dB an octave, as music falls off towards the top. */
+private fun DrawScope.drawSpectrum(vm: DawViewModel) {
+    vm.live.spectrumTick
+    val spectrum = vm.live.spectrum; val w = size.width; val h = size.height
+    if (spectrum.none { it > -90 }) return
+    val shape = Path().apply { moveTo(0f, h) }
+    spectrum.forEachIndexed { i, db ->
+        val part = (i + 0.5f) / spectrum.size
+        shape.lineTo(part * w, h * (1 - ((db + 3 * (part - 0.566f) * 9.97f + 84) / 84).coerceIn(0f, 1f)))
+    }
+    shape.lineTo(w, h); shape.close()
+    drawPath(shape, Color(0x33C8D4E0))
+}
+
+private fun DrawScope.drawCurve(color: Color, db: (Double) -> Double) {
+    val line = Path(); val steps = 200
+    for (i in 0..steps) {
+        val at = Offset(size.width * i / steps, y(db(20 * 1000.0.pow(i.toDouble() / steps)), size.height).coerceIn(-10f, size.height + 10f))
+        if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
+    }
+    drawPath(Path().apply { addPath(line); lineTo(size.width, y(0.0, size.height)); lineTo(0f, y(0.0, size.height)); close() }, color.copy(alpha = 0.22f))
+    drawPath(line, color, style = Stroke(2.dp.toPx()))
+}
+
+/** Shows the spectrum of a channel for as long as it is on the screen. */
+@Composable
+private fun Look(vm: DawViewModel, slot: Int) = DisposableEffect(slot) { vm.live.looking = slot; onDispose { if (vm.live.looking == slot) vm.live.looking = null } }
+
+private fun Modifier.screen(says: String) = fillMaxWidth().height(150.dp).clip(RoundedCornerShape(8.dp)).background(Screen).semantics { contentDescription = says }
+
+/** How far each band may go. */
+@Composable
+internal fun DynamicCurve(vm: DawViewModel, slot: Int, color: Color, value: (Int) -> Float) {
+    Look(vm, slot)
+    Canvas(Modifier.screen("Dynamic EQ curve")) {
+        drawGrid(); drawSpectrum(vm)
+        val v = List(12, value)
+        drawCurve(color) { hz -> (0..2).sumOf { bellDb(hz / v[4 * it], v[4 * it + 3], v[4 * it + 1]) } }
+        for (b in 0..2) { val at = Offset(x(v[4 * b].toDouble(), size.width), y(v[4 * b + 3].toDouble(), size.height)); drawCircle(Color.White, 7.dp.toPx(), at); drawCircle(color, 5.dp.toPx(), at) }
+    }
+}
+
+/** Listens to the sound as it is and to one it should be like, and works out the difference. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MatchPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
+    val color = slot.type.color
+    var mine by remember(track.id) { mutableStateOf<List<Double>?>(null) }
+    var goal by remember(track.id) { mutableStateOf<List<Double>?>(null) }
+    // What is being listened to: a channel, and whether it is the goal.
+    var ear by remember(track.id) { mutableStateOf<Pair<Track, Boolean>?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    val amount = slot.values[MatchBands] ?: 100f
+    val db = List(MatchBands) { slot.values[it] ?: 0f }
+    val to = ear?.first?.slot ?: track.slot
+    Look(vm, to)
+    DisposableEffect(track.id) { onDispose { vm.live.heard = null } }
+    val start = { t: Track, isGoal: Boolean -> ear = t to isGoal; vm.live.heard = null; vm.live.looking = t.slot; vm.live.heard = SpectrumMean() }
+    val stop = {
+        val (t, isGoal) = ear!!; val got = vm.live.heard
+        ear = null; vm.live.heard = null
+        if (got != null && got.count > 0) {
+            // It is heard after the plug-in, so what the plug-in does is taken off again.
+            val on = t.id == track.id && !slot.bypassed; val now = db.map { it * amount / 100 }
+            val mean = got.mean().mapIndexed { i, v -> if (on) v - matchCurve(SpectrumMean.hz(i), now) else v }
+            if (isGoal) goal = mean else mine = mean
+            val a = mine; val b = goal
+            if (a != null && b != null) vm.setEffects(track.id) { l -> l.map { e -> if (e.type != EffectType.MatchEq) e else e.copy(values = e.values + matchGains(a, b).withIndex().associate { it.index to it.value }) } }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Canvas(Modifier.screen("Match EQ curve")) { drawGrid(); drawSpectrum(vm); drawCurve(color) { hz -> matchCurve(hz, db.map { it * amount / 100 }) } }
+        val heard = if (ear != null) { vm.live.spectrumTick; vm.live.heard?.count ?: 0 } else 0
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val busy = ear
+            if (busy != null) TextToggle("Stop listening", "Stop listening to ${busy.first.name}", true, stop, active = color, height = 36.dp)
+            else {
+                TextToggle(if (mine == null) "1. Hear this sound" else "1. This sound ✓", "Listen to this sound", mine != null, { start(track, false) }, active = color, height = 36.dp)
+                Box {
+                    TextToggle(if (goal == null) "2. Hear the one to match ▾" else "2. The one to match ✓ ▾", "Listen to the sound to match", goal != null, { menu = true }, active = color, height = 36.dp)
+                    DropdownMenu(menu, { menu = false }) {
+                        vm.project.channels.filter { it.id != track.id && it.instrument.hasAudio }.forEach { t -> DropdownMenuItem({ Text(t.name) }, { menu = false; start(t, true) }) }
+                    }
+                }
+                if (db.any { it != 0f }) TextToggle("Clear", "Clear the match", false, { mine = null; goal = null; vm.setEffects(track.id) { l -> l.map { e -> if (e.type != EffectType.MatchEq) e else e.copy(values = e.values.filterKeys { it >= MatchBands }) } } }, height = 36.dp)
+            }
+        }
+        Hint(when {
+            ear != null && heard == 0 -> "Play ${ear!!.first.name} now."
+            ear != null -> "Listening to ${ear!!.first.name}. Ten seconds or more tell enough."
+            mine == null || goal == null -> "Put a song or recording you like on a track of its own. Then listen to both, in any order, while each plays."
+            else -> "Matched. Amount says how far to go."
+        })
+    }
+}
+
 private const val Span = 24f  // dB from the middle to the edge
 private fun x(hz: Double, width: Float) = (ln(hz / 20) / ln(1000.0) * width).toFloat()
 private fun y(db: Double, height: Float) = (height / 2 - db / Span * height / 2).toFloat()
@@ -267,10 +359,6 @@ private fun y(db: Double, height: Float) = (height / 2 - db / Span * height / 2)
 // Analogue prototypes of the engine's biquads, as gain in dB at a frequency ratio.
 /** [slope]: 12, 24 or 48 dB an octave. */
 private fun cutDb(ratio: Double, slope: Float) = -10 * log10(1 + ratio.pow(4 * (1 shl slope.roundToInt())))
-private fun peakDb(r: Double, db: Float, q: Float): Double {
-    val a = 10.0.pow(db / 40.0); val re = 1 - r * r
-    return 10 * log10((re * re + (a * r / q).pow(2)) / (re * re + (r / (a * q)).pow(2)))
-}
 private fun shelfDb(r: Double, db: Float): Double {  // low shelf; pass the inverse ratio for a high shelf
     val a = 10.0.pow(db / 40.0); val k = sqrt(2 * a) * r
     val num = (a - r * r).pow(2) + k * k; val den = (1 - a * r * r).pow(2) + k * k

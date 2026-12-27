@@ -26,6 +26,8 @@ add_library(riffforge SHARED
     core/Synth.cpp
     core/Voice.cpp
     core/Fx.cpp
+    core/FxMore.cpp
+    core/Room.cpp
     core/Neural.cpp)
 
 # Optimise even in debug builds: an -O0 callback underruns and hides real latency.

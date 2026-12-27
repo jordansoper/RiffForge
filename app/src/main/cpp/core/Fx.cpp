@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Room.h"
+
 namespace riff {
 using namespace dsp;
 
 namespace {
 constexpr FxRange pick(int count, int def = 0) { return {0.f, static_cast<float>(count - 1), static_cast<float>(def), true}; }
-constexpr FxRange kPercent{0, 100, 0}, kAll{0, 100, 100}, kGainDb{-12, 12, 0}, kLowCut{20, 1000, 20};
+constexpr FxRange kPercent{0, 100, 0}, kAll{0, 100, 100}, kGainDb{-12, 12, 0}, kLowCut{20, 1000, 20}, kMatch{-18, 18, 0};
 }  // namespace
 
 // What was added to an effect later defaults to doing nothing, so that older projects sound as they did.
@@ -65,6 +67,23 @@ const FxRange kFxRanges[kNumFx][kFxParams] = {
     /* Ring modulator: Hz, kind (ring, shift up, shift down), mix % */ {{1, 5000, 200}, pick(3), {0, 100, 50}},
     /* Exciter: above Hz, amount %, level %, listen (all, only what is added) */ {{1000, 10000, 3500}, {0, 100, 40}, {0, 100, 30}, pick(2)},
     /* Graphic EQ: 31 Hz to 16 kHz in octaves, level, all dB */ {kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb, kGainDb},
+    /* Convolution: mix %, pre-delay ms, length %, low cut Hz, high cut Hz, width %, level dB, dry (kept, faded) */
+    {{0, 100, 25}, {0, 190, 0}, {10, 100, 100}, kLowCut, {1000, 20000, 20000}, {0, 150, 100}, {-24, 12, 0}, pick(2)},
+    /* Dynamic EQ: for each of three bands Hz, Q, threshold dB and range dB; then attack ms, release ms, listen (all, or what one band hears) */
+    {{30, 1000, 250}, {0.3f, 10, 1}, {-60, 0, -30}, {-18, 18, -6}, {200, 8000, 2500}, {0.3f, 10, 1.5f}, {-60, 0, -30}, {-18, 18, -6},
+     {1000, 16000, 7000}, {0.3f, 10, 1.5f}, {-60, 0, -36}, {-18, 18, -6}, {0.5f, 100, 8}, {20, 1000, 120}, pick(4)},
+    /* Match EQ: fourteen bands from 40 Hz to 16 kHz in dB, amount %, level dB */
+    {kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kMatch, kAll, kMatch},
+    /* Spectral: kind (freeze, blur, clean, whisper), amount %, hold (off, on), threshold dB, mix % */
+    {pick(4), {0, 100, 50}, pick(2), {-90, -10, -50}, kAll},
+    /* Beat repeat: length (1/4 1/8 1/8T 1/16 1/16T 1/32), every (1 2 4 8 16 beats), where in it and for how long (in eighths of it), chance %, fading %,
+       semitones each time, direction (forwards, backwards, in turn), song (replaced, kept), now (off, on) */
+    {pick(6, 3), pick(5, 2), pick(8, 6), pick(8, 1), kAll, {0, 60, 0}, {-12, 12, 0, true}, pick(3), pick(2), pick(2)},
+    /* Vocoder: carrier (this track, saw, wide saws, noise), note, chord (one, octave, fifth, major, minor, fourth), pitch (the note, the voice's), bands (8 12 20 32),
+       shift semitones, voice from (0 this track, else track + 1), attack ms, release ms, consonants %, mix %, level dB */
+    {pick(4, 1), {24, 84, 48, true}, pick(6), pick(2), pick(4, 2), {-12, 12, 0}, {0, kMaxTracks, 0, true}, {1, 50, 3}, {5, 500, 40}, {0, 100, 40}, kAll, {-24, 24, 0}},
+    /* Harmonizer: key, scale, steps and level % of three voices, width %, human %, dry %, A4 in Hz */
+    {pick(12), pick(7, 1), {-7, 7, 2, true}, {0, 100, 70}, {-7, 7, 0, true}, {0, 100, 70}, {-7, 7, 0, true}, {0, 100, 70}, {0, 100, 60}, {0, 100, 30}, kAll, {430, 450, 440}},
 };
 
 namespace {
@@ -143,6 +162,9 @@ void FxRack::prepare(float sr) {
         }
         for (auto& c : mLim.between[f]) c /= sum;
     }
+    for (auto& l : mConv.pre) l.prepare(static_cast<int>(sr * 0.2f) + 2);
+    if (mSpace && mSpace->room()) mSpace->room()->prepare(sr);
+    mSpectral.prepare(); mRepeat.prepare(sr); mVocoder.prepare(sr); mHarmony.prepare(sr);
     mFresh.fill(true);
 }
 
@@ -191,6 +213,13 @@ void FxRack::onEnabled(FxType t) {
         case FxType::RingMod: mRing = {}; break;
         case FxType::Exciter: mExcite = {}; break;
         case FxType::GraphicEq: for (auto& b : mGraphic) b.clear(); break;
+        case FxType::Convolution: for (auto& l : mConv.pre) l.reset(); mConv.low[0] = mConv.low[1] = mConv.high[0] = mConv.high[1] = mConv.fade = 0.f; mConv.quiet = 0; mConv.asleep = true; break;
+        case FxType::DynamicEq: mDynamic.reset(); break;
+        case FxType::MatchEq: for (auto& b : mMatch) b.clear(); break;
+        case FxType::Spectral: mSpectral.reset(); break;
+        case FxType::BeatRepeat: mRepeat.reset(); break;
+        case FxType::Vocoder: mVocoder.reset(); break;
+        case FxType::Harmonizer: mHarmony.reset(); break;
         default: break;
     }
 }
@@ -272,6 +301,8 @@ void FxRack::update(FxType t, const FxValues& v) {
         mExcite.out.highPass(v[0], 0.707f, mSr);
     } else if (t == FxType::GraphicEq) {
         for (int k = 0; k < 10; ++k) mGraphic[k].peak(31.25f * std::exp2(static_cast<float>(k)), 1.41f, v[k], mSr);
+    } else if (t == FxType::MatchEq) {
+        for (int k = 0; k < kMatchBands; ++k) mMatch[k].peak(40.f * std::pow(400.f, static_cast<float>(k) / (kMatchBands - 1)), 2.1f, v[k] * v[14] * 0.01f, mSr);
     } else if (t == FxType::Multiband) {
         const float high = std::max(v[5], v[4] * 1.5f);
         mMulti.low.design(v[4], mSr);
@@ -295,11 +326,12 @@ int FxRack::latency(uint64_t chain, FxType until) const {
         if (t == FxType::Limiter) sum += mLim.size + 5;  // looking ahead, and between the samples
         else if (t == FxType::PitchShift) sum += mShift.late;
         else if (t == FxType::PitchCorrect) sum += mCorrect.late;
+        else if (t == FxType::Spectral) sum += SpectralFx::kSize;
     }
     return sum;
 }
 
-void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const float* key, float* l, float* r, int n) {
+void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const FxKeys& keys, float* l, float* r, int n) {
     uint64_t present = 0;
     const float step = 1.f / (0.008f * mSr);
     for (int s = 0; s < kFxSlots; ++s) {
@@ -317,7 +349,7 @@ void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values,
         }
         const bool fading = u.blend != goal;
         if (fading) { std::copy_n(l, n, mDry[0].data()); std::copy_n(r, n, mDry[1].data()); }
-        run(t, values[static_cast<size_t>(id)], time, key, l, r, n);
+        run(t, values[static_cast<size_t>(id)], time, keys, l, r, n);
         if (fading) {
             for (int i = 0; i < n; ++i) {
                 u.blend = goal > u.blend ? std::min(goal, u.blend + step) : std::max(goal, u.blend - step);
@@ -332,7 +364,7 @@ void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values,
 }
 
 // Runs an effect in short pieces for as long as a knob is on its way to where it was put.
-void FxRack::run(FxType t, const FxValues& goal, const FxTime& time, const float* key, float* l, float* r, int n) {
+void FxRack::run(FxType t, const FxValues& goal, const FxTime& time, const FxKeys& keys, float* l, float* r, int n) {
     constexpr int kPiece = 16;
     auto& now = mUnits[static_cast<size_t>(t)].now;
     const auto& ranges = kFxRanges[static_cast<size_t>(t)];
@@ -349,15 +381,15 @@ void FxRack::run(FxType t, const FxValues& goal, const FxTime& time, const float
         FxTime then = time;
         then.beat += at * time.bpm / (60.0 * mSr);
         update(t, now);
-        apply(t, now, then, key ? key + at : nullptr, l + at, r + at, piece);
+        apply(t, now, then, keys.after(at), l + at, r + at, piece);
         at += piece;
     }
 }
 
-void FxRack::apply(FxType t, const FxValues& v, const FxTime& time, const float* key, float* l, float* r, int n) {
+void FxRack::apply(FxType t, const FxValues& v, const FxTime& time, const FxKeys& keys, float* l, float* r, int n) {
     switch (t) {
         case FxType::Gate: gate(v, l, r, n); break;
-        case FxType::Compressor: compressor(v, key, l, r, n); break;
+        case FxType::Compressor: compressor(v, keys.compressor, l, r, n); break;
         case FxType::Overdrive: overdrive(v, l, r, n); break;
         case FxType::Amp: amp(v, l, r, n); break;
         case FxType::Eq: eq(v, l, r, n); break;
@@ -386,6 +418,13 @@ void FxRack::apply(FxType t, const FxValues& v, const FxTime& time, const float*
         case FxType::RingMod: ringMod(v, l, r, n); break;
         case FxType::Exciter: exciter(v, l, r, n); break;
         case FxType::GraphicEq: graphicEq(v, l, r, n); break;
+        case FxType::Convolution: convolution(v, l, r, n); break;
+        case FxType::DynamicEq: dynamicEq(v, l, r, n); break;
+        case FxType::MatchEq: matchEq(v, l, r, n); break;
+        case FxType::Spectral: spectral(v, l, r, n); break;
+        case FxType::BeatRepeat: beatRepeat(v, time, l, r, n); break;
+        case FxType::Vocoder: vocoder(v, keys.vocoder, l, r, n); break;
+        case FxType::Harmonizer: harmonizer(v, l, r, n); break;
         default: break;
     }
 }
@@ -1187,6 +1226,87 @@ void FxRack::graphicEq(const FxValues& v, float* l, float* r, int n) {
         for (int i = 0; i < n; ++i) { l[i] = mGraphic[k].tick(l[i], 0); r[i] = mGraphic[k].tick(r[i], 1); }
     }
     if (v[10] != 0.f) { const float g = dbToGain(v[10]); for (int i = 0; i < n; ++i) { l[i] *= g; r[i] *= g; } }
+}
+
+// --- Rooms, spectra and voices -----------------------------------------------------
+
+// A recorded room. It sleeps once all it was given has died away.
+void FxRack::convolution(const FxValues& v, float* l, float* r, int n) {
+    Room* const room = mSpace ? mSpace->room() : nullptr;
+    if (!room) return;  // the sound as it is, until a room is chosen
+    float peak = 0.f;
+    for (int i = 0; i < n; ++i) peak = std::max(peak, std::max(std::fabs(l[i]), std::fabs(r[i])));
+    mConv.quiet = peak > 1e-6f ? 0 : mConv.quiet + n;
+    const bool faded = chosen(v[7]);
+    const float mix = v[0] * 0.01f, wet = wetPart(faded, mix) * dbToGain(v[6]), dry = dryPart(faded, mix, 1.f);
+    if (mConv.quiet > static_cast<int64_t>((room->seconds() + 0.4) * mSr)) { mConv.asleep = true; for (int i = 0; i < n; ++i) { l[i] *= dry; r[i] *= dry; } return; }
+    if (mConv.asleep) { room->clear(); for (auto& p : mConv.pre) p.reset(); mConv.asleep = false; }
+    const int pre = static_cast<int>(v[1] * 0.001f * mSr) + 1;
+    float* in[2] = {mDip.data(), mSwap.data()};
+    float* ch[2] = {l, r};
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { mConv.pre[c].push(ch[c][i]); in[c][i] = mConv.pre[c].read(pre); }
+    room->process(in[0], in[1], mWet[0].data(), mWet[1].data(), n, v[2] * 0.01f);
+    const bool cutLow = v[3] > 20.5f, cutHigh = v[4] < 19900.f;
+    const float low = onePole(v[3], mSr), high = onePole(v[4], mSr), width = v[5] * 0.01f, ease = 1.f - decayCoef(0.01f, mSr);
+    for (int i = 0; i < n; ++i) {
+        mConv.fade += (1.f - mConv.fade) * ease;
+        float y[2] = {mWet[0][i], mWet[1][i]};
+        for (int c = 0; c < 2; ++c) {
+            if (cutLow) { mConv.low[c] += (y[c] - mConv.low[c]) * low; y[c] -= mConv.low[c]; }
+            if (cutHigh) { mConv.high[c] += (y[c] - mConv.high[c]) * high; y[c] = mConv.high[c]; }
+        }
+        const float mid = 0.5f * (y[0] + y[1]), side = 0.5f * (y[0] - y[1]) * width, w = wet * mConv.fade;
+        l[i] = dry * l[i] + w * (mid + side); r[i] = dry * r[i] + w * (mid - side);
+    }
+}
+
+void FxRack::dynamicEq(const FxValues& v, float* l, float* r, int n) {
+    std::array<DynamicEq::Band, DynamicEq::kBands> bands;
+    for (size_t b = 0; b < bands.size(); ++b) bands[b] = {v[b * 4], v[b * 4 + 1], v[b * 4 + 2], v[b * 4 + 3]};
+    reduced(FxType::DynamicEq, mDynamic.process(bands, v[12] * 0.001f, v[13] * 0.001f, choice(v[14]), mSr, l, r, n));
+}
+
+void FxRack::matchEq(const FxValues& v, float* l, float* r, int n) {
+    for (int k = 0; k < kMatchBands; ++k) {
+        if (v[k] == 0.f) continue;
+        for (int i = 0; i < n; ++i) { l[i] = mMatch[k].tick(l[i], 0); r[i] = mMatch[k].tick(r[i], 1); }
+    }
+    const float g = dbToGain(v[15]);
+    for (int i = 0; i < n; ++i) { l[i] *= g; r[i] *= g; }
+}
+
+void FxRack::spectral(const FxValues& v, float* l, float* r, int n) {
+    mSpectral.process(static_cast<SpectralFx::Kind>(choice(v[0])), v[1] * 0.01f, chosen(v[2]), dbToGain(v[3]), v[4] * 0.01f, mSr, l, r, n);
+}
+
+void FxRack::beatRepeat(const FxValues& v, const FxTime& time, float* l, float* r, int n) {
+    static constexpr double kLengths[6] = {1, 0.5, 1.0 / 3, 0.25, 1.0 / 6, 0.125};
+    BeatRepeat::Setting s;
+    s.length = kLengths[choice(v[0])];
+    s.every = static_cast<double>(1 << choice(v[1]));
+    s.from = s.every * choice(v[2]) / 8.0; s.lasts = s.every * (choice(v[3]) + 1) / 8.0;
+    s.chance = v[4] * 0.01f; s.fade = v[5] * 0.01f; s.pitch = v[6]; s.reverse = choice(v[7]); s.keep = chosen(v[8]); s.now = chosen(v[9]);
+    mRepeat.process(s, time.beat, time.bpm, time.playing, l, r, n);
+}
+
+void FxRack::vocoder(const FxValues& v, const float* voice, float* l, float* r, int n) {
+    static constexpr int kBands[4] = {8, 12, 20, 32};
+    if (!voice) { for (int i = 0; i < n; ++i) mDip[i] = 0.5f * (l[i] + r[i]); voice = mDip.data(); }
+    Vocoder::Setting s;
+    s.carrier = choice(v[0]); s.note = v[1]; s.chord = choice(v[2]); s.follow = chosen(v[3]); s.bands = kBands[choice(v[4])]; s.shift = v[5];
+    s.attack = v[7] * 0.001f; s.release = v[8] * 0.001f; s.hiss = v[9] * 0.01f;
+    std::copy_n(l, n, mWet[0].data()); std::copy_n(r, n, mWet[1].data());
+    mVocoder.process(s, voice, mWet[0].data(), mWet[1].data(), n);
+    const float mix = v[10] * 0.01f, g = dbToGain(v[11]);
+    for (int i = 0; i < n; ++i) { l[i] += mix * (mWet[0][i] * g - l[i]); r[i] += mix * (mWet[1][i] * g - r[i]); }
+}
+
+void FxRack::harmonizer(const FxValues& v, float* l, float* r, int n) {
+    Harmonizer::Setting s;
+    s.key = choice(v[0]); s.scale = choice(v[1]);
+    for (size_t k = 0; k < Harmonizer::kVoices; ++k) { s.steps[k] = static_cast<int>(std::lround(v[2 + 2 * k])); s.level[k] = v[3 + 2 * k] * 0.01f; }
+    s.spread = v[8] * 0.01f; s.human = v[9] * 0.01f; s.dry = v[10] * 0.01f; s.a4 = v[11];
+    mHarmony.process(s, l, r, n);
 }
 
 }  // namespace riff

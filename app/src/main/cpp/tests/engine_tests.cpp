@@ -18,6 +18,7 @@
 #include "../core/EngineCore.h"
 #include "../core/Instruments.h"
 #include "../core/Offline.h"
+#include "../core/Room.h"
 #include "../core/Streamer.h"
 #include "../core/Recorder.h"
 
@@ -529,7 +530,7 @@ static void colourAndWidth() {
     for (int id = 0; id < kNumFx; ++id) {
         const auto t = static_cast<FxType>(id);
         // How loud the knobs alone may make it.
-        const double bound = t == FxType::Neural ? 2000 : t == FxType::Multiband || t == FxType::Amp || t == FxType::Gain || t == FxType::Eq || t == FxType::GraphicEq || t == FxType::Compressor || t == FxType::Transient ? 400 : 60;
+        const double bound = t == FxType::Neural ? 2000 : t == FxType::Multiband || t == FxType::Amp || t == FxType::Gain || t == FxType::Eq || t == FxType::GraphicEq || t == FxType::Compressor || t == FxType::Transient || t == FxType::DynamicEq || t == FxType::MatchEq ? 400 : 60;
         for (int turn = 0; turn < 40; ++turn) {
             Rack x(turn % 2 ? 48000 : 192000);
             for (int p = 0; p < kFxParams; ++p) { const auto g = kFxRanges[int(t)][p]; x.at(t, p) = turn % 4 == 0 ? g.max : turn % 4 == 1 ? g.min : g.min + (g.max - g.min) * rng.unipolar(); }
@@ -620,6 +621,109 @@ static void pitchToolsAreInTune() {
         f.at(FxType::RingMod, 1) = float(kind); auto a = tone(1000, 0.4f), b = a; f.run(FxType::RingMod, a, b);
         const double up = part(a, 1100), down = part(a, 900); CHECK(kind == 2 ? up < 0.004 : up > (kind ? 0.39 : 0.19)); CHECK(kind == 1 ? down < 0.004 : down > (kind ? 0.39 : 0.19));
     }
+}
+
+static void roomsAreAsRecorded() {
+    // Against plain convolution, through all three ways it is worked out, in blocks of odd sizes.
+    dsp::Rng rng;
+    Sample h; h.rate = 48000; h.left.resize(30000); h.right.resize(30000);
+    for (size_t i = 0; i < h.left.size(); ++i) { const float e = std::exp(-float(i) / 7000); h.left[i] = rng.bipolar() * e; h.right[i] = rng.bipolar() * e; }
+    h.left[0] = h.right[0] = 1;
+    double energy = 0; for (const auto* x : {&h.left, &h.right}) for (size_t i = 0; i < x->size(); ++i) { const double v = double((*x)[i]) * std::min(1.0, double(x->size() - 1 - i) / 1500); energy += v * v; }
+    const double gain = 0.7 / std::sqrt(0.5 * energy);
+    Room room(h, 48000);
+    std::vector<float> l(40000), r(40000), a(40000), b(40000); for (size_t i = 0; i < 3000; ++i) { l[i] = rng.bipolar(); r[i] = rng.bipolar(); }
+    gAllocs = 0; gForbidAlloc = true;
+    for (size_t i = 0, k = 0; i < l.size(); ++k) { const int n = int(std::min<size_t>(1 + k * 37 % 256, l.size() - i)); room.process(&l[i], &r[i], &a[i], &b[i], n, 1.f); i += size_t(n); }
+    gForbidAlloc = false; CHECK(gAllocs == 0);
+    double off = 0, size = 0;
+    for (size_t i : {0u, 1u, 127u, 128u, 129u, 2000u, 8191u, 8192u, 8300u, 12287u, 12288u, 20000u, 31000u, 32900u, 39000u}) {
+        for (int c = 0; c < 2; ++c) {
+            const auto &x = c ? r : l, &t = c ? h.right : h.left; const auto& y = c ? b : a;
+            double want = 0; for (size_t k = 0; k < 3000 && k <= i; ++k) if (i - k < t.size()) want += double(x[k]) * t[i - k] * std::min(1.0, double(t.size() - 1 - (i - k)) / 1500) * gain;
+            off = std::max(off, std::fabs(want - y[i])); size = std::max(size, std::fabs(want));
+        }
+    }
+    std::printf("room: %.6f off, of %.3f\n", off, size); CHECK(off < 1e-4 * size);
+
+    // As an effect: silent rooms are refused, a shorter one dies sooner, and with none chosen the sound stays as it is.
+    bool refused = false; try { Sample none; none.left.resize(1000); Room x(none, 48000); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
+    const auto path = writeWav("room.wav", h.left, 48000);
+    auto unit = NeuralUnit::load(NeuralUnit::Space, path, 48000); std::filesystem::remove(path);
+    double late[2];
+    for (int k = 0; k < 2; ++k) {
+        Rack x; x.fx.setNeural(nullptr, nullptr, unit.get()); x.at(FxType::Convolution, 0) = 100; x.at(FxType::Convolution, 7) = 1; x.at(FxType::Convolution, 2) = k ? 30.f : 100.f;
+        auto p = tone(500, 0.4f, 48000); std::fill(p.begin() + 12000, p.end(), 0.f); auto q = p; x.run(FxType::Convolution, p, q);
+        CHECK(level(p, 6000, 12000) > 0.02); late[k] = level(p, 24000, 30000); CHECK(loudest(std::vector<float>(p.begin() + 47000, p.end())) < 1e-6);
+    }
+    CHECK(late[1] < 0.3 * late[0]); CHECK(late[0] > 1e-4);
+    Rack none; auto p = tone(500, 0.4f), q = p; const auto dry = p; none.run(FxType::Convolution, p, q); CHECK(p == dry);
+}
+
+static void equalisersListen() {
+    // Loud lows are turned down and soft ones left alone; the highs stay.
+    const auto through = [](float hz, float at, float range) { Rack k; k.at(FxType::DynamicEq, 0) = 200; for (int b : {1, 2}) k.at(FxType::DynamicEq, 4 * b + 3) = 0; k.at(FxType::DynamicEq, 3) = range; auto l = tone(hz, at), r = l; k.run(FxType::DynamicEq, l, r); return db(level(l, 24000, 48000), at / std::sqrt(2)); };
+    CHECK(through(200, 0.5f, -9) < -8.5); CHECK(std::fabs(through(200, 0.01f, -9)) < 0.1); CHECK(std::fabs(through(5000, 0.5f, -9)) < 0.2); CHECK(through(200, 0.5f, 6) > 5.5);
+    Rack m; m.at(FxType::MatchEq, 7) = 9;
+    const double hz = 40 * std::pow(400, 7 / 13.0);
+    const auto at = [&](double f) { Rack k; k.v = m.v; auto l = tone(f, 0.1f), r = l; k.run(FxType::MatchEq, l, r); return db(level(l, 24000, 48000), 0.1 / std::sqrt(2)); };
+    CHECK(std::fabs(at(hz) - 9) < 0.2); CHECK(std::fabs(at(hz / 6)) < 0.5); m.at(FxType::MatchEq, 14) = 0; CHECK(std::fabs(at(hz)) < 0.01);
+}
+
+static void spectraFreezeAndClean() {
+    // With nothing to do it gives back what it got, as late as it says.
+    Rack k; k.at(FxType::Spectral, 0) = 0; auto l = tone(440, 0.3f), r = l; const auto dry = l; k.run(FxType::Spectral, l, r, {}, 113);
+    double off = 0; for (size_t i = 6000; i < l.size(); ++i) off = std::max<double>(off, std::fabs(l[i] - dry[i - 2048]));
+    std::printf("spectral: %.6f off\n", off); CHECK(off < 1e-4); CHECK(k.fx.latency(chain({FxType::Spectral})) == 2048);
+    // Held, it goes on for as long as you like, on the same pitch.
+    k.at(FxType::Spectral, 2) = 1; std::vector<float> a(96000), b(96000); k.run(FxType::Spectral, a, b);
+    std::printf("frozen: %.3f, %.3f of it 440 Hz\n", level(a, 72000, 96000), part(a, 440, 72000)); CHECK(std::fabs(db(level(a, 72000, 96000), 0.3 / std::sqrt(2))) < 1.5);
+    CHECK(part(a, 440, 72000) > 0.15); CHECK(part(a, 550, 72000) < 0.03);
+    // Hiss goes, the tone above it stays.
+    dsp::Rng rng; Rack c; c.at(FxType::Spectral, 0) = 2; c.at(FxType::Spectral, 1) = 100; c.at(FxType::Spectral, 3) = -40;
+    std::vector<float> n(48000); for (float& v : n) v = 0.02f * rng.bipolar(); auto m = n; const double before = level(n, 24000, 48000); c.run(FxType::Spectral, n, m);
+    CHECK(db(level(n, 24000, 48000), before) < -30); auto t = tone(1000, 0.3f), u = t; c.run(FxType::Spectral, t, u); CHECK(std::fabs(part(t, 1000) - 0.3) < 0.01);
+}
+
+static void momentsRepeatOnTheBeat() {
+    // 120 a minute: a sixteenth is 6000 samples. Every bar, from its fourth beat on for a beat.
+    std::vector<float> l(96000), r; for (size_t i = 0; i < l.size(); ++i) l[i] = float(i) / 96000; r = l; const auto dry = l;
+    Rack k; k.run(FxType::BeatRepeat, l, r, {120, 0, true}, 113);
+    for (size_t i = 0; i < 72000; i += 97) CHECK(l[i] == dry[i]);
+    for (size_t i = 400; i < 5800; i += 97) for (size_t turn = 1; turn < 4; ++turn) CHECK(std::fabs(l[72000 + turn * 6000 + i] - dry[72000 + i + turn]) < 1e-3);
+    // Without a chance it never does, and by hand it does at once, song or none.
+    Rack never; never.at(FxType::BeatRepeat, 4) = 0; l = r = dry; never.run(FxType::BeatRepeat, l, r, {120, 0, true}); CHECK(l == dry);
+    Rack hand; hand.at(FxType::BeatRepeat, 9) = 1; l = r = dry; hand.run(FxType::BeatRepeat, l, r); CHECK(std::fabs(l[50000] - dry[2000]) < 0.01);
+    // Neither beginning nor ending clicks.
+    Rack c; auto a = tone(100, 0.4f, 96000), b = a; c.run(FxType::BeatRepeat, a, b, {120, 0, true});
+    double jump = 0; for (size_t i = 1; i < a.size(); ++i) jump = std::max<double>(jump, std::fabs(a[i] - a[i - 1])); std::printf("repeat jumps by %.4f\n", jump); CHECK(jump < 0.03);
+}
+
+static void voicesSpeakAndSing() {
+    // The carrier takes on how loud the voice is at each pitch: a low voice opens the lows only.
+    const auto speak = [](double voice, FxTime time = {}) {
+        Rack k; std::vector<float> key = tone(voice, 0.4f), l(48000), r(48000);
+        dsp::Rng rng; for (size_t i = 0; i < l.size(); ++i) l[i] = r[i] = 0.3f * rng.bipolar();
+        k.at(FxType::Vocoder, 0) = 0; k.at(FxType::Vocoder, 9) = 0;
+        for (size_t i = 0; i < l.size(); i += 240) k.fx.process(chain({FxType::Vocoder}), k.v, time, &key[i], &l[i], &r[i], 240);
+        dsp::Biquad low, high; low.lowPass(900, 0.7f, 48000); high.highPass(900, 0.7f, 48000); auto h = l; for (float& v : l) v = low.tick(v, 0); for (float& v : h) v = high.tick(v, 0);
+        std::printf("vocoder at %.0f Hz: %.3f below, %.3f above\n", voice, level(l, 24000, 48000), level(h, 24000, 48000)); return db(level(l, 24000, 48000), level(h, 24000, 48000));
+    };
+    CHECK(speak(250) > 12); CHECK(speak(3000) < -12);
+    // Its own carrier plays the note, and nothing without a voice.
+    Rack v; v.at(FxType::Vocoder, 1) = 57; auto l = tone(220, 0.4f), r = l; for (size_t i = 0; i < l.size(); ++i) l[i] = r[i] = l[i] * 0.5f + 0.2f * float(std::sin(2 * M_PI * 660 * double(i) / 48000));
+    v.run(FxType::Vocoder, l, r); CHECK(part(l, 220) > 0.03); std::printf("vocoder: %.3f loud\n", level(l, 24000, 48000)); CHECK(level(l, 24000, 48000) > 0.05 && level(l, 24000, 48000) < 0.7);
+
+    // C sung in C major: the third above is E, and the sixth below E. From D, a third is F, and so a minor one.
+    const auto sing = [](int note, int steps, int want) {
+        Rack k; k.at(FxType::Harmonizer, 2) = float(steps); k.at(FxType::Harmonizer, 3) = 100; k.at(FxType::Harmonizer, 8) = 0; k.at(FxType::Harmonizer, 9) = 0; k.at(FxType::Harmonizer, 10) = 0;
+        std::vector<float> x(96000); const double hz = 440 * std::exp2((note - 69) / 12.0); for (size_t i = 0; i < x.size(); ++i) for (int h = 1; h < 12; ++h) x[i] += float(0.25 / h * std::sin(2 * M_PI * hz * h * double(i) / 48000));
+        auto y = x; k.run(FxType::Harmonizer, x, y, {}, 113);
+        const double to = 440 * std::exp2((want - 69) / 12.0), got = part(x, to, 48000), old = part(x, hz, 48000); std::printf("harmony of %d: %.3f at %d, %.3f left, %.3f in all\n", note, got, want, old, level(x, 48000, 96000));
+        return got > 0.1 && old < 0.3 * got;
+    };
+    CHECK(sing(60, 2, 64)); CHECK(sing(62, 2, 65)); CHECK(sing(60, -5, 52)); CHECK(sing(60, 4, 67)); CHECK(sing(48, 7, 60));
 }
 
 static void loudnessFollowsTheStandard() {
@@ -1511,6 +1615,20 @@ static void sidechainDucks() {
     CHECK(level(b, 2.7, 3.0) > 0.12);
 }
 
+// A vocoder on one track speaks with what another track plays.
+static void anotherTrackSpeaks() {
+    auto e = audioEngine();
+    e->setInstrument(1, int(Instrument::Audio));
+    e->setTrackMix(1, 0, 0, false, false);
+    Arrangement a;
+    a.clips = {{0, 8, 1, 0, 0, 1.f, sine(1000, 5, 0.2f)}, {2, 4, 2, 1, 0, 1.f, sine(1000, 5, 0.6f)}};
+    e->setBpm(120); e->setFxChain(0, chain({FxType::Vocoder}));
+    e->setFxParam(0, int(FxType::Vocoder), 0, 0); e->setFxParam(0, int(FxType::Vocoder), 6, 2);
+    e->setArrangement(a); e->post({Event::Type::Play});
+    const auto b = run(*e, 48000 * 3);
+    CHECK(level(b, 0.3, 0.9) < 1e-4); CHECK(level(b, 1.2, 1.9) > 0.01); CHECK(level(b, 2.7, 3.0) < 1e-3);
+}
+
 static void inputIsMonitoredAndRecorded() {
     auto e = audioEngine();
     const auto path = std::filesystem::temp_directory_path() / (std::to_string(getpid()) + "riff-take.wav");
@@ -2241,7 +2359,7 @@ int main(int argc, char**) {
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
-    samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
+    samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks(); anotherTrackSpeaks();
     inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); sendsCanLeaveBeforeTheFader(); clicksAreChosen(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
@@ -2274,7 +2392,7 @@ int main(int argc, char**) {
     sequencedSlideIsContinuous();
     malformedTechniquesAreRefused();
     limiterHoldsItsCeiling(); bandsAreTamedApart(); movementFollowsTheSong(); colourAndWidth(); limiterOwnsTheOutput();
-    knobsAndSwitchesDoNotClick(); equalisersHitTheirMarks(); pitchToolsAreInTune(); loudnessFollowsTheStandard(); dynamicsDoAsAsked(); coloursAddOvertonesWithoutFoldingBack(); roomsRingEvenlyAndDie(); delaysAndRotors(); spectrumShowsWhatIsPlayed();
+    knobsAndSwitchesDoNotClick(); equalisersHitTheirMarks(); pitchToolsAreInTune(); loudnessFollowsTheStandard(); roomsAreAsRecorded(); equalisersListen(); spectraFreezeAndClean(); momentsRepeatOnTheBeat(); voicesSpeakAndSing(); dynamicsDoAsAsked(); coloursAddOvertonesWithoutFoldingBack(); roomsRingEvenlyAndDie(); delaysAndRotors(); spectrumShowsWhatIsPlayed();
     arpeggiatorStepsExactly();
     controlThreadRacesRender();
 

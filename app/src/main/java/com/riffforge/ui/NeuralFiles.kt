@@ -40,6 +40,18 @@ fun NeuralFiles(vm: DawViewModel, track: Track, slot: EffectSlot) {
     }
 }
 
+/** The room of the convolution reverb. */
+@Composable
+fun RoomFile(vm: DawViewModel, track: Track, slot: EffectSlot) {
+    val errors by AudioController.neuralErrors.collectAsState()
+    var failure by remember(track.id) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FileRow(vm, track, NeuralFile.Space, "Room", slot.impulse) { failure = it }
+        (failure ?: errors[track.slot to NeuralFile.Space])?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Studio.Record) }
+            ?: Hint("Import a WAV recording of a room, a plate or anything else that rings: an impulse response.")
+    }
+}
+
 @Composable
 private fun FileRow(vm: DawViewModel, track: Track, kind: NeuralFile, label: String, current: String?, onResult: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }

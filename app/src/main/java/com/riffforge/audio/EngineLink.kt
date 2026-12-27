@@ -6,8 +6,8 @@ import java.io.File
 /** Tells one engine about a project: the live one if [target] is 0, else one made for exporting. */
 internal class EngineLink(private val target: Long) {
 
-    /** Sends the controls that differ. [neural] is called when a channel's Neural Amp may have changed. */
-    fun sendControls(old: Project?, new: Project, neural: (slot: Int, EffectSlot?) -> Unit) {
+    /** Sends the controls that differ. [neural] is called with the plug-ins of a channel when their files may have changed. */
+    fun sendControls(old: Project?, new: Project, neural: (slot: Int, List<EffectSlot>) -> Unit) {
         if (old?.bpm != new.bpm) NativeEngine.setBpm(target, new.bpm.toDouble())
         if (old?.timeSignature != new.timeSignature) NativeEngine.setTimeSignature(target, new.timeSignature.numerator, new.timeSignature.denominator)
         if (old?.masterGain != new.masterGain) NativeEngine.setMasterGain(target, new.masterGain)
@@ -18,7 +18,7 @@ internal class EngineLink(private val target: Long) {
         }
     }
 
-    private fun sendChannel(slot: Int, before: Track?, now: Track?, neural: (Int, EffectSlot?) -> Unit) {
+    private fun sendChannel(slot: Int, before: Track?, now: Track?, neural: (Int, List<EffectSlot>) -> Unit) {
         // Only the live engine is played by hand.
         if (target == 0L && before?.arping != now?.arping) NativeEngine.setArp(slot, now?.arping?.encode() ?: 0)
         val was = before?.drums.orEmpty(); val drums = now?.drums.orEmpty()
@@ -27,7 +27,7 @@ internal class EngineLink(private val target: Long) {
             if (d != was[n]) NativeEngine.setDrum(target, slot, n, d?.kit?.ordinal ?: -1, d?.piece ?: -1, d?.muted == true, d?.let { FloatArray(DrumParam.entries.size) { i -> d[DrumParam.entries[i]] } })
         }
         if (now == null) {
-            neural(slot, null)
+            neural(slot, emptyList())
             NativeEngine.setFxChain(target, slot, 0)
             NativeEngine.setTrackMix(target, slot, 0f, 0f, false, false)
             NativeEngine.setRouting(target, slot, -1, FloatArray(MaxBuses))
@@ -40,7 +40,7 @@ internal class EngineLink(private val target: Long) {
         NativeEngine.setRouting(target, slot, now.output?.minus(MaxTracks) ?: -1, FloatArray(MaxBuses) { (now.sends[MaxTracks + it] ?: 0f) * if (MaxTracks + it in now.preSends) -1 else 1 })
         if (before?.effects == now.effects) return
         // Values first, so a newly added effect never runs with another track's leftovers.
-        neural(slot, now.effects.find { it.type == EffectType.Neural })
+        neural(slot, now.effects)
         now.effects.forEach { e ->
             e.type.params.indices.forEach { p -> NativeEngine.setFxParam(target, slot, e.type.ordinal, p, e.values[p] ?: AudioController.range(e.type, p).default) }
         }

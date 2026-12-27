@@ -18,6 +18,8 @@ data class ParamSpec(val name: String, val unit: String = "", val log: Boolean =
         unit == "ms" && v < 10 -> "%.1f ms".format(v)
         unit == "dB" -> "%+.1f dB".format(v)
         unit == "oct" -> "%+.1f oct".format(v)
+        unit == "note" -> noteName(v.roundToInt())
+        unit == "steps" -> if (v.roundToInt() == 0) "Off" else "%+d".format(v.roundToInt())
         unit == "st" -> "%+d st".format(v.roundToInt())
         unit == ":1" -> "%.1f:1".format(v)
         unit == "" -> "%.1f".format(v)
@@ -38,6 +40,9 @@ internal object Choices {
     /** What there is besides letting a cut fall at 12 dB. */
     val Slopes = listOf("12 dB", "24 dB", "48 dB")
     val Dry = listOf("Kept", "Faded out")
+    val Keys = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    val Scales = listOf("All notes", "Major", "Minor", "Harmonic minor", "Major pentatonic", "Minor pentatonic", "Blues")
+    val OffOn = listOf("Off", "On")
     val LfoTargets = listOf("Pitch", "Cutoff", "Volume", "Pulse width", "Osc 2 pitch", "FM", "Pan")
 }
 
@@ -58,7 +63,7 @@ enum class EffectType(val label: String, val kind: EffectKind, val params: List<
         ParamSpec("Sidechain", special = true), ParamSpec("Key hears", choices = listOf("Everything", "Lows only")),
         ParamSpec("Knee", "dB"), ParamSpec("Detector", choices = listOf("Peak", "RMS")), ParamSpec("Style", choices = listOf("Clean", "Opto", "FET")),
         ParamSpec("Key low cut", "Hz", log = true), ParamSpec("Auto gain", choices = listOf("Off", "On")),
-    ), listOf(ParamGroup("", 10, 0, 1, 8, 2, 3, 4, 5, 12), ParamGroup("What it listens to", 9, 7, 11))),
+    ), listOf(ParamGroup("", 10, 0, 1, 8, 2, 3, 4, 5, 12), ParamGroup("What it listens to", SidechainParam, 9, 7, 11))),
     Overdrive("Overdrive", EffectKind.Drive, listOf(
         ParamSpec("Drive", "%"), ParamSpec("Tone", "%"), ParamSpec("Level", "dB"), ParamSpec("Pedal", choices = listOf("Screamer", "Blues", "Distortion", "Fuzz", "Big Fuzz")), ParamSpec("Mix", "%"),
     )),
@@ -130,16 +135,45 @@ enum class EffectType(val label: String, val kind: EffectKind, val params: List<
         ParamSpec("Shift", "st", whole = true), ParamSpec("Detune", "ct"), ParamSpec("Mix", "%"), ParamSpec("2nd voice", "st", whole = true), ParamSpec("2nd level", "%"), ParamSpec("Dry sound", choices = Choices.Dry),
     )),
     PitchCorrect("Pitch Correction", EffectKind.Pitch, listOf(
-        ParamSpec("Key", choices = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")), ParamSpec("Scale", choices = listOf("All notes", "Major", "Minor", "Harmonic minor", "Major pentatonic", "Minor pentatonic", "Blues")),
+        ParamSpec("Key", choices = Choices.Keys), ParamSpec("Scale", choices = Choices.Scales),
         ParamSpec("Speed", "ms", log = true), ParamSpec("Amount", "%"), ParamSpec("A4", "Hz"),
     )),
     Rotary("Rotary Speaker", EffectKind.Modulation, listOf(ParamSpec("Speed", choices = listOf("Slow", "Fast", "Stopped")), ParamSpec("Drive", "%"), ParamSpec("Drum/horn", "%"), ParamSpec("Width", "%"), ParamSpec("Mix", "%"))),
     RingMod("Ring Modulator", EffectKind.Pitch, listOf(ParamSpec("Frequency", "Hz", log = true), ParamSpec("Kind", choices = listOf("Ring", "Shift up", "Shift down")), ParamSpec("Mix", "%"))),
     Exciter("Exciter", EffectKind.Eq, listOf(ParamSpec("Above", "Hz", log = true), ParamSpec("Amount", "%"), ParamSpec("Level", "%"), ParamSpec("Hear", choices = listOf("Result", "What is added")))),
-    GraphicEq("Graphic EQ", EffectKind.Eq, listOf("31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k", "Level").map { ParamSpec(it, "dB") });
+    GraphicEq("Graphic EQ", EffectKind.Eq, listOf("31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k", "Level").map { ParamSpec(it, "dB") }),
+    Convolution("Convolution Reverb", EffectKind.Space, listOf(
+        ParamSpec("Mix", "%"), ParamSpec("Pre-delay", "ms"), ParamSpec("Length", "%"), ParamSpec("Low cut", "Hz", log = true), ParamSpec("High cut", "Hz", log = true),
+        ParamSpec("Width", "%"), ParamSpec("Level", "dB"), ParamSpec("Dry sound", choices = Choices.Dry),
+    )),
+    DynamicEq("Dynamic EQ", EffectKind.Eq, listOf("Low", "Mid", "High").flatMap { listOf(
+        ParamSpec("$it freq", "Hz", log = true), ParamSpec("$it Q", log = true), ParamSpec("$it thresh.", "dB"), ParamSpec("$it range", "dB"),
+    ) } + listOf(ParamSpec("Attack", "ms", log = true), ParamSpec("Release", "ms", log = true), ParamSpec("Hear", choices = listOf("Everything", "Low", "Mid", "High"))),
+        listOf(ParamGroup("", 14, 12, 13), ParamGroup("Low band", 0, 1, 2, 3), ParamGroup("Mid band", 4, 5, 6, 7), ParamGroup("High band", 8, 9, 10, 11))),
+    MatchEq("Match EQ", EffectKind.Eq, List(MatchBands) { ParamSpec("Band ${it + 1}", "dB", special = true) } + listOf(ParamSpec("Amount", "%"), ParamSpec("Level", "dB"))),
+    Spectral("Spectral", EffectKind.Tools, listOf(
+        ParamSpec("Kind", choices = listOf("Freeze", "Blur", "Clean", "Whisper")), ParamSpec("Amount", "%"), ParamSpec("Hold", choices = Choices.OffOn), ParamSpec("Threshold", "dB"), ParamSpec("Mix", "%"),
+    )),
+    BeatRepeat("Beat Repeat", EffectKind.Modulation, listOf(
+        ParamSpec("Length", choices = listOf("1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32")), ParamSpec("Every", choices = listOf("1 beat", "2 beats", "4 beats", "8 beats", "16 beats")),
+        ParamSpec("Starts at", choices = listOf("0/8", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8")), ParamSpec("Lasts", choices = listOf("1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8")),
+        ParamSpec("Chance", "%"), ParamSpec("Fade", "%"), ParamSpec("Pitch step", "st", whole = true), ParamSpec("Direction", choices = listOf("Forwards", "Backwards", "In turn")),
+        ParamSpec("The song", choices = listOf("Replaced", "Kept")), ParamSpec("Now", choices = Choices.OffOn),
+    ), listOf(ParamGroup("", 9, 0, 1, 2, 3, 4), ParamGroup("What the repeats do", 7, 8, 5, 6))),
+    Vocoder("Vocoder", EffectKind.Pitch, listOf(
+        ParamSpec("Speaks", choices = listOf("This track", "Saw", "Wide saws", "Whisper")), ParamSpec("Note", "note", whole = true), ParamSpec("Chord", choices = listOf("One", "Octave", "Fifth", "Major", "Minor", "Fourth")),
+        ParamSpec("Pitch", choices = listOf("The note", "The voice's")), ParamSpec("Bands", choices = listOf("8", "12", "20", "32")), ParamSpec("Shift", "st"), ParamSpec("Voice from", special = true),
+        ParamSpec("Attack", "ms", log = true), ParamSpec("Release", "ms", log = true), ParamSpec("Consonants", "%"), ParamSpec("Mix", "%"), ParamSpec("Level", "dB"),
+    ), listOf(ParamGroup("", SidechainParam, 0, 3, 2, 1), ParamGroup("Speech", 4, 5, 7, 8, 9, 10, 11))),
+    Harmonizer("Harmonizer", EffectKind.Pitch, listOf(
+        ParamSpec("Key", choices = Choices.Keys), ParamSpec("Scale", choices = Choices.Scales), ParamSpec("1st voice", "steps", whole = true), ParamSpec("1st level", "%"), ParamSpec("2nd voice", "steps", whole = true), ParamSpec("2nd level", "%"),
+        ParamSpec("3rd voice", "steps", whole = true), ParamSpec("3rd level", "%"), ParamSpec("Width", "%"), ParamSpec("Human", "%"), ParamSpec("Dry", "%"), ParamSpec("A4", "Hz"),
+    ));
 
     /** Whether it turns the level down, by an amount worth showing. */
-    val reduces get() = this == Gate || this == Compressor || this == Limiter || this == Multiband || this == DeEsser
+    val reduces get() = this == Gate || this == Compressor || this == Limiter || this == Multiband || this == DeEsser || this == DynamicEq
+    /** Whether it can listen to another track: see [SidechainParam]. */
+    val keyed get() = this == Compressor || this == Vocoder
     /** Whether it has something to tell: see FxRack::reading in cpp/core/Fx.h. */
     val listens get() = this == Tuner || this == Loudness || this == PitchCorrect
     /** Every parameter, in the order to show them. */
@@ -158,6 +192,9 @@ enum class EffectType(val label: String, val kind: EffectKind, val params: List<
             Tremolo -> p != 0 || at(2) == 0
             Filter -> p != 4 || at(6) == 0
             PitchCorrect -> p != 0 || at(1) > 0
+            Spectral -> when (p) { 1 -> at(0) != 0; 2 -> at(0) == 0; 3 -> at(0) == 2; else -> true }
+            Vocoder -> when (p) { 1 -> at(0) in 1..2 && at(3) == 0; 2, 3 -> at(0) in 1..2; else -> true }
+            Harmonizer -> when (p) { 0 -> at(1) > 0; 3, 5, 7 -> at(p - 1) != 0; else -> true }
             else -> true
         }
     }
@@ -166,17 +203,24 @@ enum class EffectType(val label: String, val kind: EffectKind, val params: List<
 /** The engine packs a chain into 64 bits, one byte per insert. */
 const val MaxInserts = 8
 const val NeuralCabinet = 7
-/** [EffectType.Compressor]: 0 listens to its own channel, otherwise to track slot + 1, before that track's effects. */
+/** Of a plug-in that is [EffectType.keyed]: 0 listens to its own channel, otherwise to track slot + 1, before that track's effects. */
 const val SidechainParam = 6
+/** In the folder of rooms. */
+const val StarterRoom = "Concert Hall.wav"
 const val StarterCapture = "Example High Gain A1.nam"
 
 /** One insert. [values] holds only knobs the user or a preset moved; the rest use engine defaults. */
 @Serializable
 data class EffectSlot(
     val type: EffectType, val bypassed: Boolean = false, val values: Map<Int, Float> = emptyMap(),
-    /** [EffectType.Neural] only: file names in the capture library. */
+    /** File names in the capture library: of [EffectType.Neural], and [impulse] also of [EffectType.Convolution], where it is a room. */
     val capture: String? = null, val impulse: String? = null,
-)
+) {
+    val room get() = impulse.takeIf { type == EffectType.Convolution }
+    val cabinet get() = impulse.takeIf { type == EffectType.Neural }
+    /** What it is connected to, which stays as it is when its settings change. */
+    val connections get() = values.filterKeys { type.keyed && it == SidechainParam }
+}
 
 /** Settings of one plug-in to start from. What they do not name is at its default. */
 class EffectPreset(val name: String, val values: Map<Int, Float>)
@@ -327,15 +371,27 @@ val EffectPresets: Map<EffectType, List<EffectPreset>> = mapOf(
     EffectType.RingMod to listOf(p("Bell", 0 to 440, 2 to 60), p("Robot Voice", 0 to 50, 2 to 100), p("Detuned Drift", 0 to 3, 1 to 1, 2 to 50)),
     EffectType.Exciter to listOf(p("Air", 0 to 7000, 1 to 35, 2 to 25), p("Presence", 0 to 3000, 1 to 45, 2 to 25), p("Dull Recording", 0 to 2500, 1 to 65, 2 to 50)),
     EffectType.GraphicEq to listOf(p("Smile", 0 to 4, 1 to 4, 2 to 2, 4 to -3, 5 to -3, 7 to 2, 8 to 4, 9 to 4), p("Mid Boost", 3 to 2, 4 to 5, 5 to 6, 6 to 4, 10 to -2), p("Scooped Metal", 1 to 3, 2 to 2, 4 to -5, 5 to -5, 7 to 3, 8 to 3)),
+    EffectType.Convolution to listOf(p("A Little Room", 0 to 15, 2 to 60), p("Vocal", 0 to 20, 1 to 30, 3 to 200, 4 to 9000), p("Far Away", 0 to 70, 7 to 1), p("Send Return", 0 to 100, 3 to 180, 7 to 1)),
+    EffectType.DynamicEq to listOf(
+        p("Tame a Voice", 0 to 220, 2 to -30, 3 to -5, 4 to 3000, 5 to 2, 6 to -32, 7 to -5, 8 to 7000, 10 to -38, 11 to -7), p("Boomy Guitar", 0 to 180, 1 to 1.5, 2 to -34, 3 to -9, 7 to 0, 11 to 0),
+        p("Harsh Cymbals", 3 to 0, 4 to 4000, 6 to -34, 7 to -6, 8 to 9000, 10 to -40, 11 to -8), p("Livelier Drums", 0 to 70, 2 to -24, 3 to 4, 7 to 0, 8 to 6000, 10 to -34, 11 to 4, 12 to 2),
+    ),
+    EffectType.Spectral to listOf(p("Freeze", 0 to 0, 2 to 1), p("Slow Cloud", 0 to 1, 1 to 60), p("Endless Blur", 0 to 1, 1 to 95), p("Take Away Hiss", 0 to 2, 1 to 80, 3 to -62), p("Only the Loudest", 0 to 2, 1 to 100, 3 to -30), p("Whisper", 0 to 3, 1 to 100)),
+    EffectType.BeatRepeat to listOf(
+        p("End of the Bar"), p("Fill Every Four Bars", 1 to 4, 2 to 7, 3 to 0, 0 to 1), p("Stutter Up", 0 to 5, 6 to 1), p("Falling Echo", 0 to 3, 5 to 25, 6 to -2, 8 to 1), p("Now and Then", 1 to 1, 2 to 4, 3 to 3, 4 to 30), p("Back and Forth", 0 to 1, 3 to 3, 2 to 4, 7 to 2),
+    ),
+    EffectType.Vocoder to listOf(p("Robot"), p("Robot Choir", 0 to 2, 2 to 3, 4 to 3), p("Sings Along", 0 to 2, 2 to 1, 3 to 1), p("Whisper", 0 to 3, 4 to 3, 9 to 60), p("Talking Synth", 0 to 0, 4 to 2), p("Old Machine", 0 to 1, 4 to 0, 9 to 20)),
+    EffectType.Harmonizer to listOf(p("Third Above"), p("Third and Fifth", 2 to 2, 4 to 4), p("Third Below", 2 to -2), p("Choir", 2 to 2, 4 to 4, 6 to -3, 3 to 55, 5 to 50, 7 to 50, 8 to 100, 9 to 60), p("Octaves", 2 to -7, 4 to 7, 5 to 40)),
 )
 
 /** A plug-in with the settings of [preset], or as it was added, keeping what it is connected to. */
-fun EffectSlot.with(preset: EffectPreset?) = copy(values = (preset?.values ?: newEffect(type).values) + values.filterKeys { type == EffectType.Compressor && it == SidechainParam })
+fun EffectSlot.with(preset: EffectPreset?) = copy(values = (preset?.values ?: newEffect(type).values) + connections)
 
 /** A plug-in as it is first added: neutral settings, whatever the engine's own defaults suit. */
 fun newEffect(type: EffectType) = when (type) {
     EffectType.Amp -> fx(type, 0 to 5, 6 to 1)
     EffectType.Neural -> fx(type).copy(capture = StarterCapture)
+    EffectType.Convolution -> fx(type).copy(impulse = StarterRoom)
     else -> EffectSlot(type)
 }
 

@@ -46,7 +46,7 @@ fun Project.deleteTrack(id: Long): Project {
     }
     // A sidechain listening to a deleted track must not start listening to the next one in its place.
     val quiet = { t: Track -> t.copy(effects = t.effects.map { e ->
-        if (e.type == EffectType.Compressor && e.values[SidechainParam]?.toInt() == gone.slot + 1) e.copy(values = e.values - SidechainParam) else e
+        if (e.type.keyed && e.values[SidechainParam]?.toInt() == gone.slot + 1) e.copy(values = e.values - SidechainParam) else e
     }) }
     return copy(tracks = rest.map(quiet), buses = buses.filter { it.id != id }.map(quiet), master = quiet(master)).tidyStacks().tidyGroups().tidyMidi()
 }

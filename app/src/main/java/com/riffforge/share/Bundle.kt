@@ -1,5 +1,7 @@
 package com.riffforge.share
 
+import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.model.EffectType
 import com.riffforge.model.Project
 import com.riffforge.model.audioFiles
 import com.riffforge.storage.AudioLibrary
@@ -10,7 +12,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** The libraries a project's files are in. */
-@Serializable enum class Shelf { Audio, Capture, Impulse }
+@Serializable enum class Shelf { Audio, Capture, Impulse, Room }
 
 /** A file that comes with a project. */
 @Serializable data class Item(val shelf: Shelf, val name: String, val size: Long, val sha: String)
@@ -20,7 +22,7 @@ import java.security.MessageDigest
 
 /** The names of files in the capture library, by kind. */
 fun Project.captureFiles(): Set<Pair<Shelf, String>> =
-    channels.flatMap { t -> t.effects.flatMap { listOfNotNull(it.capture?.let { n -> Shelf.Capture to n }, it.impulse?.let { n -> Shelf.Impulse to n }) } }.toSet()
+    channels.flatMap { t -> t.effects.flatMap { listOfNotNull(it.capture?.let { n -> Shelf.Capture to n }, it.cabinet?.let { n -> Shelf.Impulse to n }, it.room?.let { n -> Shelf.Room to n }) } }.toSet()
 
 /** The project with its files under other names. */
 fun Project.withFiles(names: Map<Pair<Shelf, String>, String>): Project {
@@ -28,7 +30,7 @@ fun Project.withFiles(names: Map<Pair<Shelf, String>, String>): Project {
     fun com.riffforge.model.AudioClip.moved() = copy(file = name(Shelf.Audio, file))
     fun com.riffforge.model.Region.moved() = copy(clip = clip?.moved(), takes = takes.map { it.copy(clip = it.clip?.moved()) })
     fun com.riffforge.model.Track.moved() = copy(
-        effects = effects.map { e -> e.copy(capture = e.capture?.let { name(Shelf.Capture, it) }, impulse = e.impulse?.let { name(Shelf.Impulse, it) }) },
+        effects = effects.map { e -> e.copy(capture = e.capture?.let { name(Shelf.Capture, it) }, impulse = e.impulse?.let { name(if (e.type == EffectType.Convolution) Shelf.Room else Shelf.Impulse, it) }) },
         regions = regions.map { it.moved() }, cells = cells.map { it.copy(region = it.region.moved()) },
         samples = samples.mapValues { name(Shelf.Audio, it.value) }, zones = zones.map { it.copy(file = name(Shelf.Audio, it.file)) },
     )
@@ -37,7 +39,7 @@ fun Project.withFiles(names: Map<Pair<Shelf, String>, String>): Project {
 
 /** Finds, checks and puts away the files of projects. */
 class Shelves(private val audio: AudioLibrary, private val captures: CaptureLibrary) {
-    private fun dir(s: Shelf) = if (s == Shelf.Audio) audio.dir else captures.dir
+    private fun dir(s: Shelf) = when (s) { Shelf.Audio -> audio.dir; Shelf.Room -> captures.file(NeuralFile.Space, ""); else -> captures.dir }
     private fun ending(s: Shelf) = if (s == Shelf.Capture) ".nam" else ".wav"
     fun file(s: Shelf, name: String) = File(dir(s), name)
     val space get() = audio.dir.usableSpace

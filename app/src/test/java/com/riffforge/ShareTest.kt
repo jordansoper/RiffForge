@@ -42,10 +42,10 @@ class ShareTest {
     private fun song(vararg files: String) = Project(
         "Song", tracks = listOf(
             Track(1, 0, "Audio", Instrument.Audio, regions = files.mapIndexed { i, f -> Region(10L + i, i * 4.0, 4.0, clip = AudioClip(f)) }),
-            Track(2, 1, "Guitar", Instrument.entries.first { it.isStringed }, effects = listOf(EffectSlot(EffectType.Neural, capture = "amp.nam", impulse = "cab.wav"))),
+            Track(2, 1, "Guitar", Instrument.entries.first { it.isStringed }, effects = listOf(EffectSlot(EffectType.Neural, capture = "amp.nam", impulse = "cab.wav"), EffectSlot(EffectType.Convolution, impulse = "cab.wav"))),
         ),
     )
-    private fun Device.files() = song("a.wav", "b.wav").also { wav("a.wav", 1); wav("b.wav", 2, 200_000); File(captures.dir, "amp.nam").writeText("{amp}"); File(captures.dir, "cab.wav").writeText("RIFFcab") }
+    private fun Device.files() = song("a.wav", "b.wav").also { wav("a.wav", 1); wav("b.wav", 2, 200_000); File(captures.dir, "amp.nam").writeText("{amp}"); File(captures.dir, "cab.wav").writeText("RIFFcab"); File(captures.dir, "rooms").mkdirs(); File(captures.dir, "rooms/cab.wav").writeText("RIFFroom") }
     /** Both users see the same code and agree. */
     private fun agree(from: Device, to: Device) {
         val a = from.await<ShareState.Check>(); val b = to.await<ShareState.Check>()
@@ -65,6 +65,7 @@ class ShareTest {
         assertArrayEquals(File(a.audio.dir, "a.wav").readBytes(), File(b.audio.dir, "a (2).wav").readBytes())
         assertEquals("{amp}", File(b.captures.dir, here.tracks[1].effects[0].capture!!).readText())
         assertEquals("RIFFcab", File(b.captures.dir, here.tracks[1].effects[0].impulse!!).readText())
+        assertEquals("RIFFroom", File(b.captures.dir, "rooms/" + here.tracks[1].effects[1].impulse!!).readText())
         assertEquals(5_000_000, b.store.modified("p100"))
         assertEquals(listOf("a (2).wav", "a.wav", "mine.wav"), b.audio.dir.list()!!.sorted())
     }

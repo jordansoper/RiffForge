@@ -239,7 +239,8 @@ private:
     void renderBlock(float* out, int frames, int channels, const float* input, int inputs) noexcept;
     void loadControls(double position) noexcept;
     void align(int frames, bool input) noexcept;
-    const float* keyFor(int channel, int frames) noexcept;
+    FxKeys keysFor(int channel, int frames) noexcept;
+    const float* keyFor(int channel, FxType fx, std::array<float, kMaxBlock>& to, int frames) noexcept;
     void processChannel(int c, int frames, float* mixL, float* mixR) noexcept;
     void strikeClick(float level, int pitch) noexcept;
     void renderClick(int from, int to) noexcept;
@@ -285,7 +286,7 @@ private:
     std::array<float, kChannels> mGain{}, mPan{};  // after automation
     std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
     std::array<Late, kMaxTracks> mKeysLate;
-    alignas(16) std::array<float, kMaxBlock> mKey{}, mDry[2]{}, mNear[2]{}, mFar[2]{}, mSpare{};
+    alignas(16) std::array<float, kMaxBlock> mKey{}, mVoice{}, mDry[2]{}, mNear[2]{}, mFar[2]{}, mSpare{};
     Late mClickLate;
     Late::Tap mClickTap;
     bool mAnySolo = false;

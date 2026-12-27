@@ -9,6 +9,7 @@
 #include "NAM/activations.h"
 #include "NAM/get_dsp.h"
 #include "NAM/wav.h"
+#include "Room.h"
 
 namespace riff {
 namespace {
@@ -48,6 +49,15 @@ float measureRms(nam::DSP& dsp, double sampleRate) {
 
 NeuralUnit::NeuralUnit() = default;
 NeuralUnit::~NeuralUnit() = default;
+
+std::unique_ptr<NeuralUnit> NeuralUnit::load(Kind kind, const std::filesystem::path& file, double sampleRate) {
+    if (kind == Space || file.empty()) {
+        auto unit = std::make_unique<NeuralUnit>();
+        if (!file.empty()) unit->mRoom = Room::load(file, sampleRate);
+        return unit;
+    }
+    return kind == Capture ? loadCapture(file, sampleRate) : loadImpulse(file, sampleRate);
+}
 
 std::unique_ptr<NeuralUnit> NeuralUnit::loadCapture(const std::filesystem::path& file, double sampleRate) {
     nam::activations::Activation::enable_fast_tanh();  // what the reference plug-in uses

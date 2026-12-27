@@ -42,6 +42,8 @@ internal val EffectType.color: Color
         EffectType.Saturator -> Color(0xFFE39A4B); EffectType.Transient -> Color(0xFFF2B84B); EffectType.Octaver -> Color(0xFFB79CED)
         EffectType.PitchShift -> Color(0xFF9C8CF0); EffectType.PitchCorrect -> Color(0xFFEE82C8); EffectType.Rotary -> Color(0xFFCF9B6B)
         EffectType.RingMod -> Color(0xFFD977E8); EffectType.Exciter -> Color(0xFFF7D154); EffectType.GraphicEq -> Color(0xFF45C9A5)
+        EffectType.Convolution -> Color(0xFFB08AE8); EffectType.DynamicEq -> Color(0xFF4DB8D8); EffectType.MatchEq -> Color(0xFF6ACB8F)
+        EffectType.Spectral -> Color(0xFF7FD0E8); EffectType.BeatRepeat -> Color(0xFFF08C5A); EffectType.Vocoder -> Color(0xFFE56FA8); EffectType.Harmonizer -> Color(0xFFA98BF5)
     }
 
 /** The selected track's signal chain, left to right, with the chosen plug-in open below. */
@@ -168,6 +170,9 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
                     if (free.isNotEmpty()) vm.setEffects(track.id, "fx${type.ordinal}.curve.${moved.keys}") { l -> l.map { if (it.type == type) it.copy(values = it.values + free) else it } }
                 }
                 EffectType.Neural -> NeuralFiles(vm, track, slot)
+                EffectType.Convolution -> RoomFile(vm, track, slot)
+                EffectType.DynamicEq -> DynamicCurve(vm, track.slot, type.color) { vm.shown(track, type to it) }
+                EffectType.MatchEq -> MatchPanel(vm, track, slot)
                 EffectType.Compressor -> CompressorCurve(type.color, value)
                 EffectType.Tuner -> TunerScreen(vm, track.slot, type.color, value(0))
                 EffectType.Loudness -> LoudnessScreen(vm, track.slot, type.color, value(0))
@@ -177,7 +182,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
             }
             if (type != EffectType.GraphicEq) type.layout.forEach { group ->
                 if (group.name.isNotEmpty()) { HorizontalDivider(color = Color(0x22FFFFFF)); Text(group.name, style = MaterialTheme.typography.labelLarge, color = type.color) }
-                if (type == EffectType.Compressor && 7 in group.params) Sidechain(vm, track, value(SidechainParam).roundToInt()) { set(SidechainParam, it.toFloat()) }
+                if (SidechainParam in group.params && type.keyed) Sidechain(vm, track, type, value(SidechainParam).roundToInt()) { set(SidechainParam, it.toFloat()) }
                 val used = group.params.filter { type.uses(it, value) && !type.params[it].special }
                 used.forEach { p -> type.params[p].choices?.let { choices ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -210,7 +215,7 @@ private fun SettingsMenu(vm: DawViewModel, track: Track, slot: EffectSlot, onCho
     var moving by remember { mutableStateOf<Boolean?>(null) }
     val mine = vm.kept.settings.filter { it.slot.type == slot.type }
     // What it is connected to stays as it is.
-    fun mine(s: EffectSlot) = s.copy(bypassed = slot.bypassed, values = s.values + slot.values.filterKeys { slot.type == EffectType.Compressor && it == SidechainParam })
+    fun mine(s: EffectSlot) = s.copy(bypassed = slot.bypassed, values = s.values + slot.connections)
     val presets = EffectPresets[slot.type].orEmpty()
     val current = presets.find { slot.with(it).values == slot.values }
     Box {
@@ -235,17 +240,18 @@ private fun SettingsMenu(vm: DawViewModel, track: Track, slot: EffectSlot, onCho
 internal fun OwnItem(name: String, onForget: () -> Unit, onClick: () -> Unit) =
     DropdownMenuItem({ Text(name) }, onClick, trailingIcon = { StudioButton(R.drawable.ic_delete, "Forget $name", onForget, size = 32.dp) })
 
-/** Picks the track whose dry sound drives the compressor, such as a kick ducking the bass. */
+/** Picks the track whose dry sound drives the plug-in, such as a kick ducking the bass, or a voice that a synthesizer speaks with. */
 @Composable
-private fun Sidechain(vm: DawViewModel, track: Track, source: Int, onChange: (Int) -> Unit) {
+private fun Sidechain(vm: DawViewModel, track: Track, type: EffectType, source: Int, onChange: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val from = vm.project.tracks.find { it.slot == source - 1 }
+    val label = if (type == EffectType.Vocoder) "Voice from" else "Sidechain"; val none = if (type == EffectType.Vocoder) "This track" else "Off"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Sidechain", Modifier.width(76.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
+        Text(label, Modifier.width(76.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
         Box {
-            TextToggle(from?.name ?: "Off", "Sidechain ${from?.name ?: "off"}", from != null, { open = true }, active = EffectType.Compressor.color, height = 36.dp)
+            TextToggle(from?.name ?: none, "$label ${from?.name ?: none.lowercase()}", from != null, { open = true }, active = type.color, height = 36.dp)
             DropdownMenu(open, { open = false }) {
-                DropdownMenuItem({ Text("Off") }, { open = false; onChange(0) })
+                DropdownMenuItem({ Text(none) }, { open = false; onChange(0) })
                 vm.project.tracks.filter { it.id != track.id && it.instrument.hasAudio }.forEach { t -> DropdownMenuItem({ Text(t.name) }, { open = false; onChange(t.slot + 1) }) }
             }
         }

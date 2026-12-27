@@ -242,9 +242,7 @@ jstring loadNeural(JNIEnv* env, jobject, jlong h, jint channel, jint kind, jstri
     const auto k = static_cast<riff::NeuralUnit::Kind>(kind);
     return attempt(env, [&] {
         if (!h) { engine().loadNeural(channel, k, filePath(file)); return; }
-        constexpr double rate = riff::Offline::kRate;
-        target(h).setNeural(channel, k, file.empty() ? std::make_unique<riff::NeuralUnit>()
-            : k == riff::NeuralUnit::Capture ? riff::NeuralUnit::loadCapture(filePath(file), rate) : riff::NeuralUnit::loadImpulse(filePath(file), rate));
+        target(h).setNeural(channel, k, riff::NeuralUnit::load(k, filePath(file), riff::Offline::kRate));
     });
 }
 

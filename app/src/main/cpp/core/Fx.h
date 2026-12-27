@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "Dsp.h"
+#include "FxMore.h"
 #include "Neural.h"
 #include "Pitch.h"
 #include "Types.h"
@@ -12,11 +13,13 @@ namespace riff {
 
 constexpr int kFxParams = 16;
 constexpr int kFxSlots = 8;
+constexpr int kMatchBands = 14;  // of the match EQ, from 40 Hz to 16 kHz
 
 // Ordinals and parameter order are shared with Kotlin (model/Effects.kt). Append only.
 enum class FxType : uint8_t { Gate, Compressor, Overdrive, Amp, Eq, Chorus, Delay, Reverb, Neural,
                               Limiter, Multiband, DeEsser, Phaser, Flanger, Tremolo, Filter, Crusher, Image,
-                              Gain, Tuner, Loudness, Saturator, Transient, Octaver, PitchShift, PitchCorrect, Rotary, RingMod, Exciter, GraphicEq, Count };
+                              Gain, Tuner, Loudness, Saturator, Transient, Octaver, PitchShift, PitchCorrect, Rotary, RingMod, Exciter, GraphicEq,
+                              Convolution, DynamicEq, MatchEq, Spectral, BeatRepeat, Vocoder, Harmonizer, Count };
 constexpr int kNumFx = static_cast<int>(FxType::Count);
 static_assert(kNumFx <= 64);  // one bit each in FxRack
 
@@ -31,15 +34,26 @@ using FxValues = std::array<float, kFxParams>;
 // `live`: someone is playing this right now, so nothing may wait for anything.
 struct FxTime { double bpm = 120.0, beat = 0.0; bool playing = false, live = false; };
 
+// What an effect listens to in place of what it works on. Null: the same.
+struct FxKeys {
+    const float *compressor, *vocoder;
+    FxKeys(const float* all = nullptr) : compressor(all), vocoder(all) {}
+    FxKeys after(int n) const { FxKeys k; k.compressor = compressor ? compressor + n : nullptr; k.vocoder = vocoder ? vocoder + n : nullptr; return k; }
+};
+
 // One track's effects: at most one instance of each type, run in a user-defined order.
 class FxRack {
 public:
+    static constexpr size_t kKeyParam = 6;  // of those that can listen to another track: 0, or the track + 1
     void prepare(float sampleRate);  // allocates; never call from the audio thread
     // `chain` holds one byte per slot: type + 1 in the low seven bits, 0x80 = bypassed, 0 = empty.
     // What the Neural effect runs. Null or empty passes audio through. Audio thread.
-    void setNeural(NeuralUnit* capture, NeuralUnit* impulse) { mCapture = capture; mImpulse = impulse; mNeural.fade = 0.f; }
-    // `key` is what a sidechained compressor listens to, or null.
-    void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const float* key, float* l, float* r, int n);
+    void setNeural(NeuralUnit* capture, NeuralUnit* impulse, NeuralUnit* space = nullptr) {
+        if (capture != mCapture || impulse != mImpulse) mNeural.fade = 0.f;
+        if (space != mSpace) mConv.fade = 0.f;
+        mCapture = capture; mImpulse = impulse; mSpace = space;
+    }
+    void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const FxKeys& keys, float* l, float* r, int n);
 
     // How far a dynamics effect is turning the level down, in dB. Any thread.
     // How many samples late the active effects of a chain are, or those of them ahead of `until`. Any thread.
@@ -96,8 +110,8 @@ private:
     // An effect that is in use. `now` follows its knobs, and `blend` fades it in and out.
     struct Unit { FxValues now{}; float blend = 0.f; bool on = false; };
     void onEnabled(FxType t);
-    void run(FxType t, const FxValues& goal, const FxTime& time, const float* key, float* l, float* r, int n);
-    void apply(FxType t, const FxValues& v, const FxTime& time, const float* key, float* l, float* r, int n);
+    void run(FxType t, const FxValues& goal, const FxTime& time, const FxKeys& keys, float* l, float* r, int n);
+    void apply(FxType t, const FxValues& v, const FxTime& time, const FxKeys& keys, float* l, float* r, int n);
     void update(FxType t, const FxValues& v);
     void gate(const FxValues&, float*, float*, int);
     void compressor(const FxValues&, const float* key, float*, float*, int);
@@ -130,6 +144,13 @@ private:
     void ringMod(const FxValues&, float*, float*, int);
     void exciter(const FxValues&, float*, float*, int);
     void graphicEq(const FxValues&, float*, float*, int);
+    void convolution(const FxValues&, float*, float*, int);
+    void dynamicEq(const FxValues&, float*, float*, int);
+    void matchEq(const FxValues&, float*, float*, int);
+    void spectral(const FxValues&, float*, float*, int);
+    void beatRepeat(const FxValues&, const FxTime&, float*, float*, int);
+    void vocoder(const FxValues&, const float* voice, float*, float*, int);
+    void harmonizer(const FxValues&, float*, float*, int);
     void reduced(FxType t, float db) { mReduction[static_cast<size_t>(t)].store(db, std::memory_order_relaxed); }
     // Turns `phase` into where the block begins and returns how far it goes in a sample. `sync` 0 runs at `hz`.
     float sweep(double& phase, float sync, float hz, const FxTime& time) const;
@@ -153,7 +174,7 @@ private:
         float hp[2]{}, lp[2]{}, dc[2]{}, sag = 0.f;
     } mAmp;
     struct { ToneStack tone; float dc[2]{}, fade = 0.f; int quiet = 0; } mNeural;
-    NeuralUnit *mCapture = nullptr, *mImpulse = nullptr;
+    NeuralUnit *mCapture = nullptr, *mImpulse = nullptr, *mSpace = nullptr;
     std::array<dsp::Biquad, 4> mEq, mEqLow, mEqHigh; int mEqCuts[2]{};  // bells and shelves, then the cuts
     Line mChorus[2]; float mLfo = 0.f, mChorusLow[2]{};
     Line mDelay[2]; float mDelayLp[2]{}, mDelaySamples = 0.f, mDelayLow[2]{}, mDelayDuck = 0.f, mDelaySway[2]{};
@@ -198,6 +219,14 @@ private:
     struct { dsp::Quadrature turn[2]; double phase = 0.0; } mRing;
     struct { dsp::Over4 over[2]; dsp::Biquad in, out; } mExcite;
     std::array<dsp::Biquad, 10> mGraphic;
+    struct { Line pre[2]; float low[2]{}, high[2]{}, fade = 0.f; int64_t quiet = 0; bool asleep = true; } mConv;
+    alignas(16) std::array<float, kMaxBlock> mWet[2]{}, mSwap{};
+    std::array<dsp::Biquad, kMatchBands> mMatch;
+    DynamicEq mDynamic;
+    SpectralFx mSpectral;
+    BeatRepeat mRepeat;
+    Vocoder mVocoder;
+    Harmonizer mHarmony;
 };
 
 }  // namespace riff

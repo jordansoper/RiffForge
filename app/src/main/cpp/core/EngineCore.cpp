@@ -648,7 +648,7 @@ void EngineCore::adoptNeural() noexcept {
             track.neural[k] = incoming.exchange(nullptr, std::memory_order_acq_rel);
             changed = true;
         }
-        if (changed) track.fx.get()->setNeural(track.neural[NeuralUnit::Capture], track.neural[NeuralUnit::Impulse]);
+        if (changed) track.fx.get()->setNeural(track.neural[NeuralUnit::Capture], track.neural[NeuralUnit::Impulse], track.neural[NeuralUnit::Space]);
     }
 }
 
@@ -854,16 +854,22 @@ void EngineCore::align(int frames, bool input) noexcept {
     }
 }
 
-// What the compressor of a channel listens to, as late as what it works on. Null for itself.
-const float* EngineCore::keyFor(int c, int frames) noexcept {
+// What the compressor and the vocoder of a channel listen to, as late as what they work on. Null for itself.
+FxKeys EngineCore::keysFor(int c, int frames) noexcept {
+    FxKeys keys;
+    keys.compressor = keyFor(c, FxType::Compressor, mKey, frames);
+    keys.vocoder = keyFor(c, FxType::Vocoder, mVoice, frames);
+    return keys;
+}
+const float* EngineCore::keyFor(int c, FxType fx, std::array<float, kMaxBlock>& to, int frames) noexcept {
     const auto& ch = mChannels[c];
-    const int source = static_cast<int>(ch.values[static_cast<size_t>(FxType::Compressor)][6]) - 1;
+    const int source = static_cast<int>(ch.values[static_cast<size_t>(fx)][FxRack::kKeyParam]) - 1;
     if (!validTrack(source)) return nullptr;
-    const int late = ch.arrival + ch.fx.latency(ch.chain, FxType::Compressor);
+    const int late = ch.arrival + ch.fx.latency(ch.chain, fx);
     if (late == 0) return mKeys[source].data();
     Late::Tap tap{late};
-    mKeysLate[source].read(tap, late, mKey.data(), mSpare.data(), frames);
-    return mKey.data();
+    mKeysLate[source].read(tap, late, to.data(), mSpare.data(), frames);
+    return to.data();
 }
 
 // Works out every control for this block: what the user set, then automation over it.
@@ -925,7 +931,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     FxTime time = mFxTime;
     time.beat -= ch.arrival * mTransport.increment();
     time.live = ch.live;
-    if (auto* r = ch.fx.get()) r->process(ch.chain, ch.values, time, keyFor(c, frames), ch.left.data(), ch.right.data(), frames);
+    if (auto* r = ch.fx.get()) r->process(ch.chain, ch.values, time, keysFor(c, frames), ch.left.data(), ch.right.data(), frames);
     if (mSpectrum.watched() == c) mSpectrum.push(ch.left.data(), ch.right.data(), frames);
 
     // What goes out before the fader. A track that is muted, or not the one soloed, is silent there too.
@@ -1039,8 +1045,8 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     for (int c = 0; c < kChannels; ++c) mChannels[c].chain = mParams[c].chain.load(std::memory_order_acquire);
     align(frames, input != nullptr);
     loadControls(mTransport.position());
-    std::bitset<kMaxTracks + 1> keyed;  // 0 is a compressor that listens to itself
-    for (const auto& c : mChannels) keyed.set(static_cast<size_t>(c.values[static_cast<size_t>(FxType::Compressor)][6]));
+    std::bitset<kMaxTracks + 1> keyed;  // 0 is one that listens to itself
+    for (const auto& c : mChannels) for (auto fx : {FxType::Compressor, FxType::Vocoder}) keyed.set(static_cast<size_t>(c.values[static_cast<size_t>(fx)][FxRack::kKeyParam]));
     for (int t = 0; t < kMaxTracks; ++t)
         if (keyed[static_cast<size_t>(t) + 1]) {
             for (int i = 0; i < frames; ++i) mKeys[t][i] = 0.5f * (mChannels[t].left[i] + mChannels[t].right[i]);
@@ -1058,7 +1064,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     // The click waits for the music.
     mClickLate.push(mClick.data(), mClick.data(), frames);
     if (const int by = mTransport.playing() ? lateness() : 0; by > 0 || mClickTap.now > 0 || mClickTap.in > 0.f) mClickLate.read(mClickTap, by, mClick.data(), mSpare.data(), frames);
-    if (auto* r = master.fx.get()) r->process(chain, master.values, late, keyFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
+    if (auto* r = master.fx.get()) r->process(chain, master.values, late, keysFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
     if (mSpectrum.watched() == kMasterChannel) mSpectrum.push(master.left.data(), master.right.data(), frames);
 
     // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.
