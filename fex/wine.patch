@@ -126,3 +126,17 @@
  
  static BOOL using_root = TRUE;
  
+--- a/server/unicode.c
++++ b/server/unicode.c
+@@ -279,6 +279,11 @@
+ {
+     char *p, *dir, *ret;
+ 
++#ifdef __ANDROID__
++    /* this program is among the app's libraries, away from the rest */
++    if (getenv( "WINEANDROIDNLS" )) return strdup( getenv( "WINEANDROIDNLS" ));
++#endif
++
+ #if defined(__linux__) || defined(__FreeBSD_kernel__) || defined(__NetBSD__)
+     dir = realpath( "/proc/self/exe", NULL );
+ #elif defined (__FreeBSD__) || defined(__DragonFly__)

@@ -52,8 +52,8 @@ own() {  # RiffForge's host, and plug-ins to test with
   local cxx="x86_64-w64-mingw32-g++-posix -std=c++20 -fvisibility=hidden -isystem desktop/cpp/third_party -static -s"
   $cxx -O2 -mwindows desktop/cpp/guest/{main,Wire,Clap,Vst3,DeskWin}.cpp -o "$W/x64/riffforge-plugin.exe" -lole32 -lavrt -luser32 -lshell32 &
   $cxx -O2 -shared desktop/cpp/guest/tests/TestPlugin.cpp -o "$W/x64/riffforge-test.clap" &
-  $cxx -O3 -ffast-math -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load.clap" &
-  $cxx -O3 -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load-plain.clap" &  # without the old instructions that fast maths brings
+  $cxx -O3 -ffast-math -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load-x87.clap" &
+  $cxx -O3 -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load.clap" &  # without the old instructions that fast maths brings
   aarch64-linux-android29-clang++ -std=c++20 -O2 -static-libstdc++ fex/bench.cpp desktop/cpp/GuestClient.cpp desktop/cpp/guest/Wire.cpp -o "$W/bench" &
   aarch64-linux-android29-clang -O2 fex/jail.c -o "$W/jail" &
   x86_64-w64-mingw32-gcc -O2 -s fex/hello.c -o "$W/x64/hello.exe" &

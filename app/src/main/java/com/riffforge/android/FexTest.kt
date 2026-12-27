@@ -46,11 +46,11 @@ internal class BenchReading(v: DoubleArray) {
 /** Whether Windows plug-ins keep up on this device: one instrument played into one effect, each in Wine. */
 internal object FexTest {
     var shown by mutableStateOf(false)
-    var running by mutableStateOf(false); private set
+    var running by mutableStateOf(false)
     var stage by mutableStateOf<String?>(null); private set
     var trouble by mutableStateOf<String?>(null); private set
-    var reading by mutableStateOf<BenchReading?>(null); private set
-    var over by mutableStateOf(false); private set
+    var reading by mutableStateOf<BenchReading?>(null)
+    var over by mutableStateOf(false)
     private var delays = 0                 // what the plug-ins hold back, in frames
     private var startup = 0.0              // seconds until both were ready
     private var names = ""
@@ -153,7 +153,7 @@ internal fun WithWine(app: @Composable () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FexDialog(onClose: () -> Unit) {
+internal fun FexDialog(onClose: () -> Unit) {
     val host = rememberHost(); val scope = rememberCoroutineScope(); val toast = rememberToast(); val clipboard = LocalClipboard.current
     val list by Guests.list.collectAsState(); val scanning by Guests.scanning.collectAsState()
     val found = remember(list) { list.files.flatMap { it.found }.distinctBy { it.format to it.id } }

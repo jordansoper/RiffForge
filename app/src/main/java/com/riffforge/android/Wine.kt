@@ -31,7 +31,7 @@ object Wine {
     fun begin(c: Context) {
         if (context != null) return
         context = c.applicationContext
-        loader = File(libraries, "libwine.so").takeIf { it.exists() }
+        loader = context!!.applicationInfo.nativeLibraryDir?.let { File(it, "libwine.so") }?.takeIf { it.exists() }
         if (loader != null) wires.listFiles()?.forEach { it.delete() }  // of a run that was cut short
     }
 
@@ -76,7 +76,7 @@ object Wine {
             clear()
             val unix = "$home/lib/wine/aarch64-unix"
             putAll(mapOf("PATH" to "/system/bin", "ANDROID_ROOT" to "/system", "ANDROID_DATA" to "/data", "HOME" to home.path, "USER" to "player", "TMPDIR" to context!!.cacheDir.path, "LD_LIBRARY_PATH" to unix,
-                "WINEPREFIX" to prefix.path, "WINESERVER" to server.path, "WINENTDLL" to "$unix/ntdll.so", "WINEANDROIDLOADER" to loader!!.path, "WINEDEBUG" to "err+all,fixme-all"))
+                "WINEPREFIX" to prefix.path, "WINESERVER" to server.path, "WINEANDROIDNLS" to "$home/share/wine/nls", "WINENTDLL" to "$unix/ntdll.so", "WINEANDROIDLOADER" to loader!!.path, "WINEDEBUG" to "err+all,fixme-all"))
         }
     }
 
