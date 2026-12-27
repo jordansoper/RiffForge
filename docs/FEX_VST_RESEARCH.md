@@ -46,7 +46,7 @@ The AVX rows are the slower path because FEX turns SVE off under Wine: "Force-di
 4. **Copy protection.** iLok plug-ins "(PACE, such as Neural DSP's) set execute breakpoints on their own threads and fail with `c0000409` when they don't trap". vstbridge needed patches to both Wine and FEX. For a guitar app these are likely to be the plug-ins people want most.
 5. **Plug-in windows.** They need an X server or similar inside the app, with desktop-sized controls on a touch screen. JUCE 8.0.0 to 8.0.12 editors are "black or only partly drawn under Wine" ([vstbridge 0.0.6](https://github.com/rations/vstbridge/releases/tag/v0.0.6)).
 6. **16 KB page devices.** FEX is built around 4 KB pages, and vstbridge notes "FEX expects 4096". GameNative's [Wine releases](https://github.com/GameNative/proton-wine/releases) advertise 16 KB support, but I found no confirmation that FEX works there. Test it separately.
-7. **Size.** vstbridge's Wine is "1 GB" installed after stripping, on Linux. An Android build with only what we need should be smaller; I have no figure.
+7. **Size.** vstbridge's Wine is "1 GB" installed after stripping, on Linux. For Android, Winlator-Ludashi's ARM64EC Proton is a 108 MB download (compressed).
 
 ## Google Play and licences
 
@@ -75,6 +75,8 @@ This is not legal advice.
 - **Freeze and bounce fit best.** Nothing there has a deadline, so stutter and latency stop mattering.
 
 ## Suggested test, before any product work
+
+The kit for steps 1 and 2, with a first look at 3 and 4, is in [tools/vst-phone-test](../tools/vst-phone-test/README.md).
 
 Use an existing Wine + FEX build on a real ARM64 phone, with a small VST3 host of our own. Limits are my suggestions.
 
