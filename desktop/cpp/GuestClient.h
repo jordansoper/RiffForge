@@ -22,6 +22,8 @@ public:
 
     // The plug-in has this already, so there is no need to tell it. Before the engine hears of it.
     void own(int knob, float value) noexcept { if (knob >= 0 && knob < kKnobs) mOwn[static_cast<size_t>(knob)].store(value, std::memory_order_release); }
+    // Whether the plug-in has been started.
+    bool ready() const noexcept { return (*mWire)->ready.load(std::memory_order_acquire) != 0; }
     // Blocks it did not answer in time.
     int late() const noexcept { return mLate.load(std::memory_order_relaxed); }
 

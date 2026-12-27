@@ -1,0 +1,128 @@
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -31,6 +31,9 @@
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #include <limits.h>
++#ifdef __ANDROID__
++# include <malloc.h>
++#endif
+ #ifdef HAVE_SYS_SYSCTL_H
+ # include <sys/sysctl.h>
+ #endif
+@@ -195,11 +198,18 @@
+  */
+ int main( int argc, char *argv[] )
+ {
+-    void *handle;
++    void *handle = NULL;
+ 
+     init_reserved_areas();
+ 
+-    if ((handle = try_dlopen( get_self_exe() )) ||
++#ifdef __ANDROID__
++    /* a tag in the top byte of a pointer does not survive becoming a Windows handle */
++    mallopt( M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE );
++    /* programs must be among an app's libraries, where the rest of Wine cannot be */
++    if (getenv( "WINENTDLL" )) handle = dlopen( getenv( "WINENTDLL" ), RTLD_NOW | RTLD_NODELETE );
++#endif
++
++    if (handle || (handle = try_dlopen( get_self_exe() )) ||
+         (handle = try_dlopen( argv[0] )))
+     {
+         void (*init_func)(int, char **) = dlsym( handle, "__wine_main" );
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -54,7 +54,7 @@
+ RegisterDlls=RegisterDllsSection
+ WineFakeDlls=FakeDlls
+ UpdateInis=SystemIni
+-CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles,WinmdFiles
++CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles
+ AddReg=\
+     Classes,\
+     ContentIndex,\
+@@ -111,7 +111,7 @@
+ [BaseWow64Install]
+ RegisterDlls=RegisterDllsSection
+ WineFakeDlls=FakeDllsWin32,FakeDllsWow64
+-CopyFiles=NlsFiles,WinmdFiles
++CopyFiles=NlsFiles
+ AddReg=\
+     CurrentVersion,\
+     Debugger,\
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -406,6 +406,10 @@
+ #else
+         wineloader = build_path( ntdll_dir, "wine" );
+ #endif
++#ifdef __ANDROID__
++        /* it has to be among the app's libraries */
++        if (getenv( "WINEANDROIDLOADER" )) wineloader = strdup( getenv( "WINEANDROIDLOADER" ));
++#endif
+     }
+ 
+     set_dll_path();
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2216,6 +2216,11 @@
+ 
+     /* only try mmap if media is not removable (or if we require write access),
+        and if alignment is correct */
++#ifdef __ANDROID__
++    /* Android does not let an app run code from a file mapping that was written to (execmod),
++     * which relocating an image does. Anonymous memory is allowed. */
++    if (!(vprot & VPROT_WRITECOPY))
++#endif
+     if ((!removable || (flags & MAP_SHARED)) && host_addr == map_addr && host_size == map_size)
+     {
+         if (mmap( host_addr, host_size, prot, flags, fd, offset ) != MAP_FAILED)
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1223,6 +1223,25 @@
+  *
+  * Handler for SIGSEGV and related errors.
+  */
++/* a simulated processor may not say what it was that failed */
++static DWORD64 guess_fault_esr( int signal, const siginfo_t *siginfo, ucontext_t *sigcontext )
++{
++    DWORD64 esr = (DWORD64)ESR_ELx_EC_DABT_LOW << 26;
++    UINT insn;
++
++    if (siginfo->si_addr == (void *)PC_sig(sigcontext)) return (DWORD64)ESR_ELx_EC_IABT_LOW << 26;
++    if (signal == SIGBUS && siginfo->si_code == BUS_ADRALN) return esr | ESR_ELx_ISS_DFSC_ALIGN_FAULT;
++    insn = *(UINT *)PC_sig(sigcontext);
++    if ((insn & 0x0a000000) != 0x08000000) return esr;                    /* not a load or store */
++    if ((insn & 0x3b200c00) == 0x38200000) return esr | 0x40;             /* atomic */
++    if ((insn & 0x3a000000) == 0x38000000)                                /* one register */
++    {
++        if (!(insn & 0x00c00000) || ((insn & 0xc4c00000) == 0x04800000)) esr |= 0x40;
++    }
++    else if (!(insn & 0x00400000) && (insn & 0x3b000000) != 0x18000000) esr |= 0x40;
++    return esr;
++}
++
+ static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+ {
+     ucontext_t *sigcontext = _sigcontext;
+@@ -1231,6 +1250,8 @@
+     EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)PC_sig(sigcontext) };
+     DWORD64 esr = get_fault_esr( sigcontext );
+ 
++    if (!esr) esr = guess_fault_esr( signal, siginfo, sigcontext );
++
+     switch (ESR_ELx_EC(esr))
+     {
+     case ESR_ELx_EC_IABT_LOW:
+--- a/programs/explorer/desktop.c
++++ b/programs/explorer/desktop.c
+@@ -40,7 +40,7 @@
+ #define DESKTOP_CLASS_ATOM ((LPCWSTR)MAKEINTATOM(32769))
+ #define DESKTOP_ALL_ACCESS 0x01ff
+ 
+-static const WCHAR default_driver[] = L"mac,x11,wayland";
++static const WCHAR default_driver[] = L"null";
+ 
+ static BOOL using_root = TRUE;
+ 

@@ -44,9 +44,12 @@ private:
     std::string mName;
     bool mMade = false;
     Wire* mWire = nullptr;
-    void* mBell = nullptr;
+    [[maybe_unused]] void* mBell = nullptr;
 #ifdef _WIN32
     void* mFile = nullptr;
+    bool mPipe = false;  // the bell is one
+#elif defined(__ANDROID__)
+    int mPipe = -1;
 #endif
 };
 

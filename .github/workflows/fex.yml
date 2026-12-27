@@ -1,0 +1,47 @@
+# Builds what runs Windows plug-ins on Android, and tries it on a real ARM processor. See fex/README.md.
+name: FEX
+on:
+  push:
+    branches: [claude/fex]
+    paths: ["fex/**", "desktop/cpp/guest/**", "desktop/cpp/GuestClient.*", ".github/workflows/fex.yml"]
+  workflow_dispatch:
+concurrency: { group: "fex-${{ github.ref }}", cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64
+      - id: tree
+        uses: actions/cache@v4
+        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh') }}" }
+      - if: steps.tree.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; fex/build.sh work fetch
+          fex/build.sh work emulator & fex/build.sh work tools; wait %1
+          fex/build.sh work windows collect
+      - if: failure()
+        run: tail -n 60 work/fex.log work/b-wine/make.log work/b-wine/configure.log || true
+      - run: |
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; mkdir -p work/mingw/bin; fex/build.sh work own
+          chmod +x work/bench work/jail; tar cf - -C work tree x64 bench jail | zstd -q -10 -T0 -o work.tar.zst; ls -la work.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: work, path: work.tar.zst, compression-level: 0, retention-days: 3 }
+  arm:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: work }
+      - id: root
+        uses: actions/cache@v4
+        with: { path: android.tar, key: "android-root-${{ hashFiles('fex/android.sh') }}" }
+      - if: steps.root.outputs.cache-hit != 'true'
+        run: fex/android.sh root && tar cf android.tar -C root .
+      - run: |
+          mkdir -p work root; tar xf android.tar -C root; tar xf work.tar.zst -C work; uname -a; lscpu | grep -i "model name\|flags" || true
+          sudo fex/test.sh work root

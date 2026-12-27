@@ -1,0 +1,11 @@
+# What of Wine is built: what music plug-ins ask for, and what Wine needs to start.
+ntdll kernel32 kernelbase advapi32 sechost user32 gdi32 win32u ole32 oleaut32 combase coml2 rpcrt4 shell32 shlwapi shcore
+ucrtbase msvcrt vcruntime140 vcruntime140_1 msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids concrt140 vcomp140 vcomp
+msvcp100 msvcp110 msvcp120 msvcr100 msvcr110 msvcr120 comctl32 comctl32_v6 comdlg32 winmm ws2_32 wsock32 mswsock version setupapi imm32
+dwmapi uxtheme bcrypt bcryptprimitives crypt32 cryptbase cryptsp rsaenh ncrypt secur32 sspicli d2d1 dwrite d3d9 d3d10_1 d3d11 d3d12 d3dcompiler_43 d3dcompiler_47 dxgi dxcore dcomp
+wined3d opengl32 vulkan-1 winevulkan avrt usp10 winspool.drv gdiplus windowscodecs wininet winhttp iphlpapi dnsapi nsi netapi32 netutils srvcli wkscli
+psapi dbghelp imagehlp powrprof profapi userenv propsys msimg32 cfgmgr32 wintrust urlmon iertutil mpr mlang oleacc hid apisetschema wtsapi32
+mmdevapi ksuser credui normaliz oledlg msacm32 dinput8 dinput xinput1_3 xinput1_4 xinput9_1_0 shfolder windows.storage twinapi.appcore wintypes
+tzres dhcpcsvc cabinet lz32 mscoree atl atl80 atl90 atl100 atl110 msxml3 msi riched20 msftedit msls31 sxs newdev wldp mscms msdmo dsound sfc sfc_os slc
+uiautomationcore directmanipulation bluetoothapis pdh wevtapi authz threadpoolwinrt mfplat mfreadwrite rtworkq hhctrl.ocx
+ntoskrnl.exe mountmgr.sys ndis.sys nsiproxy.sys hidclass.sys hidparse.sys
