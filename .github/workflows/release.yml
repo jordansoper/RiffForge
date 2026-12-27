@@ -1,4 +1,4 @@
-# Adds the packages that a run of Desktop made to a release, which may still be a draft.
+# Adds the Windows and Mac packages that a run of Desktop made to a release, which may still be a draft.
 name: Release files
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ inputs.run }}", TAG: "${{ inputs.tag }}" }
     steps:
-      - run: gh run download "$RUN" --pattern 'RiffForge-*' --dir in
+      - run: gh run download "$RUN" --name RiffForge-windows-x64 --dir in/windows && gh run download "$RUN" --name RiffForge-macos-arm64 --dir in/mac
       - run: |
           find in -type f -exec mv -t . {} +
           ls -l RiffForge-*

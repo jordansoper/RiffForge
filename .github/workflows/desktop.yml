@@ -15,7 +15,6 @@ jobs:
         include:
           - { name: windows-x64, os: windows-latest, task: packageMsi }
           - { name: macos-arm64, os: macos-15, task: packageDmg }
-          - { name: macos-x64, os: macos-15-intel, task: packageDmg }
           - { name: linux-x64, os: ubuntu-22.04, task: packageDeb }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
