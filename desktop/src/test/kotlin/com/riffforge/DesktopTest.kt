@@ -484,6 +484,23 @@ class DesktopTest {
         app.runOnUiThread { vm.setMidi { MidiSetup() } }
     }
 
+    @Test fun `every patch of the synthesizer is heard, about as loud as the others`() {
+        val step = 4.0
+        val p = Project(bpm = 120).addTrack(Instrument.Synth)
+        val low = setOf("Bass", "Sub", "Growl", "Acid")
+        val levels = SynthPatches.map { patch ->
+            val root = if (low.any { it in patch.name }) 36 else 60
+            val song = p.updateTrack(p.tracks[0].id) { it.copy(synth = patch.values, regions = listOf(Region(5, 0.0, step, notes = listOf(0, 4, 7).mapIndexed { i, n -> Note(10L + i, 0.0, 3.0, root + n, 0.9f) }))) }
+            val f = File(home, "patch.wav"); assertNull(AudioController.Export().run(song, f, 0.0, step, false, 32))
+            val x = samples(f, 2)[0]
+            // The loudest fifth of a second.
+            val db = 10 * kotlin.math.log10((0 until x.size / 9600).maxOf { k -> (k * 9600 until (k + 1) * 9600).sumOf { x[it].toDouble() * x[it] } / 9600 } + 1e-12)
+            patch.name to db
+        }
+        levels.forEach { println("patch %-20s %.1f dB".format(it.first, it.second)) }
+        assertEquals(emptyList<String>(), levels.filter { it.second !in -30.0..-8.0 }.map { it.toString() })
+    }
+
     @Test fun `a frozen track sounds the same until it is changed`() {
         show()
         app.runOnUiThread { vm.addTracks(1, Instrument.Synth, null, listOf(EffectSlot(EffectType.Delay), EffectSlot(EffectType.Reverb)), Tuning("Standard", emptyList()), null) }

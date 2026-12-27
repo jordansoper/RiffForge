@@ -1,4 +1,5 @@
 #include "EngineCore.h"
+#include "Wavetables.h"
 
 #include <algorithm>
 #include <chrono>
@@ -40,6 +41,7 @@ EngineCore::EngineCore() : mStringMemory(static_cast<float*>(std::calloc(static_
         for (int f = 0; f < kNumFx; ++f)
             for (int p = 0; p < kFxParams; ++p) mParams[t].fx[f][p].store(kFxRanges[f][p].def, kRelaxed);
     }
+    Wavetable::prepare();
     for (auto& p : mParams) for (int k = 0; k < SynthParam::Count; ++k) p.synth[k].store(kSynthRanges[k].def, kRelaxed);
     mLastKey.fill(-1);
     prepare(48000.0);

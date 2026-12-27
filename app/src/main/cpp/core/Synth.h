@@ -15,7 +15,22 @@ struct SynthParam {
         FilterType, Cutoff, Resonance, Drive, FilterEnv, KeyTrack, FilterVelocity, FilterAttack, FilterDecay, FilterSustain, FilterRelease, EnvPitch,
         Attack, Decay, Sustain, Release, Velocity,
         Lfo1Shape, Lfo1Rate, Lfo1Sync, Lfo1Target, Lfo1Amount, Lfo1Fade, Lfo2Shape, Lfo2Rate, Lfo2Sync, Lfo2Target, Lfo2Amount, Lfo2Fade,
-        Mode, Glide, Volume, OneShot, Turns, Count
+        Mode, Glide, Volume, OneShot, Turns,
+        // The synthesizer's way of making a sound, and what its wavetable is set to.
+        Engine, Table, Position, PositionEnv, Warp, WarpAmount,
+        // Four operators that bend each other.
+        Algorithm, Feedback, FmVelocity,
+        Op1Ratio, Op1Fine, Op1Level, Op1Attack, Op1Decay, Op1Sustain,
+        Op2Ratio, Op2Fine, Op2Level, Op2Attack, Op2Decay, Op2Sustain,
+        Op3Ratio, Op3Fine, Op3Level, Op3Attack, Op3Decay, Op3Sustain,
+        Op4Ratio, Op4Fine, Op4Level, Op4Attack, Op4Decay, Op4Sustain,
+        // The sampler's clouds of grains.
+        Grains, GrainPosition, GrainSpeed, GrainSize, GrainRate, GrainSpray, GrainPitch, GrainSpread, GrainBack,
+        Count
+    };
+    enum Engines { Analog, Waves, Operators };
+    enum {
+        kOpParams = Op2Ratio - Op1Ratio
     };
 };
 struct SynthRange { float min, max, def; };
@@ -60,7 +75,11 @@ private:
     };
     struct Lfo { float phase = 0.f, held = 0.f; };
     float lfo(int which, int n, dsp::Rng& rng);
-    void oscillate(float* l, float* r, int n, float note1, float note2, float fm, float width, dsp::Rng& rng);
+    static constexpr int kOps = 4, kGrains = 24;
+    void operate(float* l, float* r, int n, float note, float fm, dsp::Rng& rng);
+    void arrangeUnison(int count);
+    void scatter(float* l, float* r, int n, float note, float move, dsp::Rng& rng);
+    void oscillate(float* l, float* r, int n, float note1, float note2, float fm, float width, float position, dsp::Rng& rng);
     bool playSample(float* l, float* r, int n, float note);
 
     const SynthPatch* mPatch = nullptr;
@@ -75,6 +94,17 @@ private:
     struct Svf { float a = 0.f, b = 0.f; };
     std::array<std::array<Svf, 2>, 2> mFilter{};  // by stage and side
     float mG = -1.f, mLevel = -1.f, mPan = 0.f;
+
+    // Operators, the first of which is always heard.
+    std::array<Envelope, kOps> mOps{};
+    std::array<float, kOps> mOpWas{};
+    std::array<std::array<float, kUnison>, kOps> mOpPhase{};
+    std::array<std::array<float, 2>, kUnison> mFed{};
+
+    struct Grain { double at = 0, step = 0; float age = 0.f, aging = 0.f, l = 0.f, r = 0.f; };  // done once its age is 1
+    std::array<Grain, kGrains> mCloud{};
+    double mTravel = 0;
+    float mUntilGrain = 0.f;
 
     // What to play of a recording, in frames.
     const Sample* mSample = nullptr;

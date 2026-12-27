@@ -67,7 +67,7 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
                 HorizontalDivider()
             }
             val all = listOfNotNull<Pair<EffectType?, Int>>(null to VolumeParam, (null to PanParam).takeIf { t.instrument != Instrument.Master }) +
-                SynthSections.flatMap { t.instrument.synthParams(it) }.filter { it.spec.automatable }.map { it.target } +
+                SynthSections.flatMap { t.synthParams(it) }.filter { it.spec.automatable }.map { it.target } +
                 t.effects.flatMap { e -> e.type.params.indices.filter { e.type.params[it].automatable }.map { e.type to it } }
             all.forEach { c -> DropdownMenuItem({ Text(control(c).name + if (t.automationOf(c) != null) "  •" else "") }, { open = false; vm.automationTargets[t.id] = c }) }
         }

@@ -10,7 +10,7 @@ include(../nam.cmake)
 enable_testing()
 
 function(add_engine_test name sanitizer)
-  add_executable(${name} engine_tests.cpp ../core/Arrangement.cpp ../core/EngineCore.cpp ../core/Instruments.cpp ../core/Offline.cpp ../core/Recorder.cpp ../core/Sample.cpp ../core/Streamer.cpp ../core/Synth.cpp ../core/Voice.cpp ../core/Fx.cpp ../core/FxMore.cpp ../core/Room.cpp ../core/Neural.cpp)
+  add_executable(${name} engine_tests.cpp ../core/Arrangement.cpp ../core/EngineCore.cpp ../core/Instruments.cpp ../core/Offline.cpp ../core/Recorder.cpp ../core/Sample.cpp ../core/Streamer.cpp ../core/Synth.cpp ../core/Voice.cpp ../core/Wavetables.cpp ../core/Fx.cpp ../core/FxMore.cpp ../core/Room.cpp ../core/Neural.cpp)
   target_include_directories(${name} SYSTEM PRIVATE ../third_party/signalsmith)
   add_nam(${name}_nam)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)

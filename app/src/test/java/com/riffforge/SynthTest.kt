@@ -9,7 +9,7 @@ import kotlin.math.pow
 
 class SynthTest {
     @Test fun `settings are the engine's, in its order`() {
-        val names = File("src/main/cpp/core/Synth.h").readText().substringAfter("enum : int {").substringBefore("}").split(",").map { it.trim() }.filter { it.isNotEmpty() && it != "Count" }
+        val names = File("src/main/cpp/core/Synth.h").readText().substringAfter("enum : int {").substringBefore("}").replace(Regex("//.*"), "").split(",").map { it.trim() }.filter { it.isNotEmpty() && it != "Count" }
         assertEquals(names, SynthParam.entries.map { it.name })
         val table = synthTable()
         assertEquals(names.size, table.size)
@@ -26,6 +26,18 @@ class SynthTest {
         val table = synthTable()
         SynthPatches.forEach { p -> p.values.forEach { (k, v) -> assertTrue("${p.name} $k", v in table[k.ordinal][0]..table[k.ordinal][1]) } }
         assertEquals(SynthPatches.size, SynthPatches.map { it.values }.toSet().size)
+    }
+
+    @Test fun `only what counts is there to be set`() {
+        fun shown(i: Instrument, vararg v: Pair<SynthParam, Int>) = SynthSections.flatMap { s -> i.synthParams(s) { p -> v.toMap()[p]?.toFloat() ?: synthTable()[p.ordinal][2] } }.toSet()
+        val analog = shown(Instrument.Synth); assertTrue(SynthParam.Osc1Shape in analog && SynthParam.Fm in analog && SynthParam.Table !in analog && SynthParam.Op1Ratio !in analog && SynthParam.Grains !in analog)
+        val wave = shown(Instrument.Synth, SynthParam.Engine to 1); assertTrue(SynthParam.Table in wave && SynthParam.Osc1Shape !in wave && SynthParam.Osc2Shape in wave && SynthParam.WarpAmount !in wave)
+        assertTrue(SynthParam.WarpAmount in shown(Instrument.Synth, SynthParam.Engine to 1, SynthParam.Warp to 2))
+        val fm = shown(Instrument.Synth, SynthParam.Engine to 2); assertTrue(SynthParam.Op4Sustain in fm && SynthParam.Osc1Tune in fm && SynthParam.Osc1Level !in fm && SynthParam.Osc2Shape !in fm && SynthParam.Cutoff in fm)
+        val whole = shown(Instrument.Sampler); assertTrue(SynthParam.Grains in whole && SynthParam.GrainSize !in whole && SynthParam.OneShot in whole && SynthParam.Engine !in whole)
+        val grains = shown(Instrument.Sampler, SynthParam.Grains to 1); assertTrue(SynthParam.GrainSize in grains && SynthParam.OneShot !in grains && SynthParam.Turns in grains)
+        // Everything that automation and patches may set is to be found somewhere.
+        assertEquals(SynthParam.entries.toSet(), analog + wave + fm + whole + grains + SynthParam.WarpAmount); assertTrue(shown(Instrument.Piano).isEmpty())
     }
 
     private fun sampler() = Project().addTrack(Instrument.Sampler)

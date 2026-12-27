@@ -19,6 +19,7 @@
 #include "../core/Instruments.h"
 #include "../core/Offline.h"
 #include "../core/Room.h"
+#include "../core/Wavetables.h"
 #include "../core/Streamer.h"
 #include "../core/Recorder.h"
 
@@ -1297,6 +1298,81 @@ static void synthIsInTuneAndClean() {
     CHECK(sane(b) && apart > all * 0.05 && apart < all);
 }
 
+static void wavetablesMorph() {
+    const auto began = std::chrono::steady_clock::now(); Wavetable::prepare(); const double ready = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    const auto play = [](std::initializer_list<std::pair<int, float>> set, int key, int frames = 48000) { auto e = patched(set); e->setSynthParam(0, SP::Engine, 1); e->post(note(0, key)); return run(*e, frames); };
+    double least = 1, most = 0;
+    for (int t = 0; t < Wavetable::kTables; ++t) for (float where : {0.f, 50.f, 100.f}) {
+        const auto b = play({{SP::Table, float(t)}, {SP::Position, where}}, 57, 24000);
+        CHECK(sane(b) && std::fabs(cents(pitchAt(b, 0.2, 220), 57)) < 3);
+        least = std::min(least, level(b, 0.1, 0.4)); most = std::max(most, level(b, 0.1, 0.4));
+        // What folds back stays far below the note, for every shape.
+        const auto high = play({{SP::Table, float(t)}, {SP::Position, where}}, 97);
+        const double f = hzOf(97), first = level(high, 0.2, 0.9);
+        double worst = 0; for (int k = 14; k < 21; ++k) worst = std::max(worst, powerAt(high, 0.2, 0.9, std::fabs(48000 - k * f)));
+        if (worst > first * 0.01) std::printf("table %d at %.0f folds back at %.1f dB\n", t, where, 20 * std::log10(worst / first));
+        CHECK(worst < first * 0.01);
+    }
+    std::printf("wavetables: ready after %.0f ms, %.3f to %.3f loud\n", ready, least, most);
+    CHECK(least > 0.035 && most < 0.25);
+    // From a sine to a square: the third overtone comes, the second goes.
+    CHECK(powerAt(play({{SP::Position, 0}}, 57), 0.2, 0.9, 660) < 1e-3); CHECK(powerAt(play({{SP::Position, 100}}, 57), 0.2, 0.9, 660) > 0.02); CHECK(powerAt(play({{SP::Position, 100}}, 57), 0.2, 0.9, 440) < 2e-3);
+    // Moved by its envelope and by an LFO, without a step.
+    const auto swept = play({{SP::Table, 2}, {SP::PositionEnv, 100}, {SP::FilterAttack, 900}}, 57);
+    CHECK(powerAt(swept, 0.05, 0.15, 220 * 8) < 0.1 * powerAt(swept, 0.35, 0.5, 220 * 8)); CHECK(biggestStep(swept, 0, 47000) < 0.2f);
+    const auto moved = play({{SP::Lfo1Target, 7}, {SP::Lfo1Amount, 100}, {SP::Lfo1Rate, 2}}, 57); CHECK(powerAt(moved, 0.1, 0.4, 660) > 0.005);
+    // Warps add overtones to a sine and keep the note.
+    for (int w = 1; w < 4; ++w) { const auto b = play({{SP::Warp, float(w)}, {SP::WarpAmount, 60}}, 57); double more = 0; for (int h = 2; h < 9; ++h) more += powerAt(b, 0.2, 0.9, 220 * h); if (!(more > 0.01)) std::printf("warp %d adds %.4f\n", w, more); CHECK(sane(b) && more > 0.01); for (double off : {330.0, 550.0}) CHECK(powerAt(b, 0.2, 0.9, off) < 0.003); }
+}
+
+static void operatorsBendEachOther() {
+    const auto play = [](std::initializer_list<std::pair<int, float>> set, int key = 57, float velocity = 1.f) {
+        auto e = patched(set); e->setSynthParam(0, SP::Engine, 2); Event n = note(0, key); n.velocity = velocity; e->post(n); return run(*e, 48000);
+    };
+    const auto at = [](const std::vector<float>& b, double hz, double from = 0.2, double to = 0.9) { return powerAt(b, from, to, hz); };
+    // One alone is a sine. With another at twice the note, only odd overtones.
+    const auto one = play({{SP::Op2Level, 0}}); CHECK(at(one, 220) > 0.05 && at(one, 440) < 1e-4 && at(one, 660) < 1e-4);
+    const auto two = play({{SP::Op2Ratio, 2}, {SP::Op2Level, 60}, {SP::Op2Sustain, 100}}); CHECK(at(two, 660) > 0.005 && at(two, 440) < 1e-4);
+    // Not a whole ratio makes a bell: 220 +- 3.5 * 220.
+    CHECK(at(play({{SP::Op2Ratio, 3.5f}, {SP::Op2Level, 60}, {SP::Op2Sustain, 100}}), 990) > 0.005);
+    // Side by side, each is heard at its own ratio, and as loud together as one alone, near enough.
+    const auto side = play({{SP::Algorithm, 7}, {SP::Op2Ratio, 2}, {SP::Op3Ratio, 3}, {SP::Op4Ratio, 5}, {SP::Op2Level, 100}, {SP::Op3Level, 100}, {SP::Op4Level, 100}, {SP::Op2Sustain, 100}, {SP::Op3Sustain, 100}, {SP::Op4Sustain, 100}});
+    for (int h : {1, 2, 3, 5}) CHECK(at(side, 220 * h) > 0.02); CHECK(at(side, 880) < 1e-4); CHECK(std::fabs(db(level(side, 0.2, 0.9), level(one, 0.2, 0.9))) < 1);
+    // What bends dies away on its own, and a soft touch bends less.
+    const auto fades = play({{SP::Op2Level, 70}, {SP::Op2Decay, 200}, {SP::Op2Sustain, 0}}); CHECK(at(fades, 440, 0.01, 0.06) > 20 * at(fades, 440, 0.7, 0.9)); CHECK(at(fades, 220, 0.7, 0.9) > 0.05);
+    const auto relative = [&](const std::vector<float>& b) { return at(b, 440) / at(b, 220); };
+    CHECK(relative(play({{SP::Op2Level, 40}, {SP::Op2Sustain, 100}, {SP::FmVelocity, 100}}, 57, 0.4f)) < 0.5 * relative(play({{SP::Op2Level, 40}, {SP::Op2Sustain, 100}, {SP::FmVelocity, 100}})));
+    CHECK(at(play({{SP::Algorithm, 7}, {SP::Op1Level, 0}, {SP::Op2Level, 0}, {SP::Op4Level, 100}, {SP::Op4Sustain, 100}, {SP::Feedback, 80}}), 440) > 0.01);
+    // High notes with everything up do not turn into noise.
+    for (int how = 0; how < 8; ++how) {
+        const auto b = play({{SP::Algorithm, float(how)}, {SP::Op2Level, 100}, {SP::Op3Level, 100}, {SP::Op4Level, 100}, {SP::Op2Sustain, 100}, {SP::Op3Sustain, 100}, {SP::Op4Sustain, 100}, {SP::Op3Ratio, 1}}, 97);
+        const double f = hzOf(97); double worst = 0; for (int k = 14; k < 21; ++k) worst = std::max(worst, powerAt(b, 0.2, 0.9, std::fabs(48000 - k * f)));
+        if (worst > 0.05 * level(b, 0.2, 0.9)) std::printf("algorithm %d folds back at %.1f dB\n", how, db(worst, level(b, 0.2, 0.9))); CHECK(sane(b) && worst < 0.05 * level(b, 0.2, 0.9));
+    }
+}
+
+static void grainsHoldAMoment() {
+    // Half a second at 262 Hz, then half a second at 523 Hz.
+    auto s = std::make_shared<Sample>(); for (int i = 0; i < 48000; ++i) s->left.push_back(0.5f * float(std::sin(2 * M_PI * (i < 24000 ? 261.626 : 523.251) * i / 48000)));
+    const auto play = [&](std::initializer_list<std::pair<int, float>> set, int key = 60) {
+        auto e = engine(Instrument::Sampler); e->setSynthParam(0, SP::Grains, 1); e->setSynthParam(0, SP::GrainSpray, 0); e->setSynthParam(0, SP::GrainSpeed, 0); for (auto [p, v] : set) e->setSynthParam(0, p, v);
+        Arrangement a; a.zones = {{0, 60, s}}; e->setArrangement(a); e->post(note(0, key)); return run(*e, 48000 * 3);
+    };
+    // Held at one place it goes on for longer than the recording, and a higher key does not move the place.
+    const auto low = play({{SP::GrainPosition, 20}}); CHECK(sane(low)); CHECK(powerAt(low, 1.5, 2.9, 261.626) > 0.02 && powerAt(low, 1.5, 2.9, 523.251) < 0.002);
+    const auto up = play({{SP::GrainPosition, 20}}, 67); CHECK(powerAt(up, 1.5, 2.9, 392) > 0.02 && powerAt(up, 1.5, 2.9, 784) < 0.002);
+    CHECK(powerAt(play({{SP::GrainPosition, 70}}), 1.5, 2.9, 523.251) > 0.02);
+    // At half speed the second half comes after a second, at the same pitch.
+    const auto slow = play({{SP::GrainSpeed, 50}}); CHECK(powerAt(slow, 0.2, 0.8, 261.626) > 10 * powerAt(slow, 0.2, 0.8, 523.251)); CHECK(powerAt(slow, 1.2, 1.8, 523.251) > 10 * powerAt(slow, 1.2, 1.8, 261.626));
+    CHECK(biggestStep(low, 0, 140000) < 0.1f);
+    // Backwards at random, spread to both sides, and gone when let go.
+    auto e = engine(Instrument::Sampler); for (auto [p, v] : {std::pair<int, float>{SP::Grains, 1}, {SP::GrainBack, 50}, {SP::GrainSpread, 100}, {SP::GrainSpray, 100}, {SP::GrainPitch, 12}, {SP::OneShot, 1}, {SP::Release, 100}}) e->setSynthParam(0, p, v);
+    Arrangement a; a.zones = {{0, 60, s}}; e->setArrangement(a); e->post(note(0, 60)); const auto b = run(*e, 48000); double apart = 0; for (size_t i = 0; i < b.size(); i += 2) apart += std::fabs(b[i] - b[i + 1]); CHECK(sane(b) && apart > 100);
+    e->post({Event::Type::NoteOff, 0, 60}); CHECK(level(run(*e, 48000), 0.7, 1) == 0);
+    for (int n = 0; n < 16; ++n) e->post(note(0, 48 + n)); e->setSynthParam(0, SP::GrainRate, 100); e->setSynthParam(0, SP::GrainSize, 200);
+    const auto from = std::chrono::steady_clock::now(); run(*e, 48000); std::printf("grains: 16 notes take %.1f%% of real time\n", 100 * std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+}
+
 static void synthEnvelopesKeepTime() {
     auto e = patched({{SP::Osc1Shape, 0}, {SP::Attack, 200}, {SP::Decay, 300}, {SP::Sustain, 50}, {SP::Release, 400}});
     e->post(note(0, 69));
@@ -1397,6 +1473,11 @@ static void synthFollowsAutomationAndCostsLittle() {
     const auto from = std::chrono::steady_clock::now();
     run(*x, 48000);
     std::printf("synth: 16 notes of 7 voices take %.1f%% of real time\n", 100 * std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    for (int engine : {1, 2}) {
+        x->setSynthParam(0, SP::Engine, float(engine)); x->setSynthParam(0, SP::Op3Level, 50); x->setSynthParam(0, SP::Op4Level, 50);
+        const auto began = std::chrono::steady_clock::now(); run(*x, 48000);
+        std::printf("synth engine %d: 16 notes of 7 voices take %.1f%% of real time\n", engine, 100 * std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+    }
 }
 
 static void samplerZonesPlayAsSet() {
@@ -2358,7 +2439,7 @@ int main(int argc, char**) {
     }
     clockFollowsPlayback();
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
-    synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
+    synthIsInTuneAndClean(); wavetablesMorph(); operatorsBendEachOther(); grainsHoldAMoment(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks(); anotherTrackSpeaks();
     inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); sendsCanLeaveBeforeTheFader(); clicksAreChosen(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();

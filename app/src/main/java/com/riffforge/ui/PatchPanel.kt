@@ -46,7 +46,7 @@ internal fun PatchPanel(vm: DawViewModel, t: Track) {
             val columns = if (maxWidth >= 680.dp) 2 else 1
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), Arrangement.spacedBy(10.dp)) {
                 if (t.instrument == Instrument.Sampler) SamplerZones(vm, t)
-                SynthSections.filter { t.instrument.synthParams(it).isNotEmpty() }.chunked(columns).forEach { row ->
+                SynthSections.filter { t.synthParams(it).isNotEmpty() }.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                         row.forEach { s -> key(s.name) { Section(vm, t, s, Modifier.weight(1f)) } }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -60,10 +60,11 @@ internal fun PatchPanel(vm: DawViewModel, t: Track) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Section(vm: DawViewModel, t: Track, s: SynthSection, modifier: Modifier) {
-    val params = t.instrument.synthParams(s)
+    val params = t.synthParams(s)
     val value = { p: SynthParam -> t.synth[p] ?: AudioController.range(p).default }
     Column(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x40000000)).padding(10.dp), Arrangement.spacedBy(8.dp)) {
         Text(s.name, style = MaterialTheme.typography.labelLarge, color = SynthColor)
+        if (SynthParam.Table in params) WaveShape(value(SynthParam.Table).roundToInt(), vm.shown(t, SynthParam.Position.target))
         if (SynthParam.Attack in params) Envelope(value(SynthParam.Attack), value(SynthParam.Decay), value(SynthParam.Sustain), value(SynthParam.Release))
         if (SynthParam.FilterAttack in params) Envelope(value(SynthParam.FilterAttack), value(SynthParam.FilterDecay), value(SynthParam.FilterSustain), value(SynthParam.FilterRelease))
         params.filter { it.spec.choices != null }.forEach { p ->
@@ -84,6 +85,21 @@ private fun Section(vm: DawViewModel, t: Track, s: SynthSection, modifier: Modif
                 }
             }
         }
+    }
+}
+
+/** What a track's sound can be set to as it is now. */
+internal fun Track.synthParams(s: SynthSection) = instrument.synthParams(s) { synth[it] ?: AudioController.range(it).default }
+
+/** One cycle of the wavetable, where it is set to be. */
+@Composable
+private fun WaveShape(table: Int, position: Float) {
+    val wave = remember(table, position) { FloatArray(256).also { AudioController.wavetable(table, position / 100, it) } }
+    Canvas(Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF101214)).semantics { contentDescription = "Shape of the wave" }) {
+        drawLine(Color(0x33FFFFFF), Offset(0f, size.height / 2), Offset(size.width, size.height / 2))
+        val top = maxOf(1f, wave.maxOf { kotlin.math.abs(it) })
+        val path = Path().apply { wave.forEachIndexed { i, v -> val x = size.width * i / (wave.size - 1); val y = size.height * (0.5f - 0.44f * v / top); if (i == 0) moveTo(x, y) else lineTo(x, y) } }
+        drawPath(path, SynthColor, style = Stroke(2.dp.toPx()))
     }
 }
 

@@ -64,6 +64,18 @@ abstract class SoundTools(private val size: String) : AppTest() {
 
     @Test fun `each has a page`() { for (t in new) { open(t); picture("fx-${t.name}-$size") } }
 
+    @Test fun `a synthesizer makes its sound in three ways, and a sampler in two`() {
+        app.runOnUiThread {
+            vm.addingTrack = false; vm.edit { p -> p.addTrack(Instrument.Synth, "Synth").addTrack(Instrument.Sampler, "Sampler") }
+            vm.selectTrack(track.id); vm.tracksShown = false; vm.pane = Pane.Plugins; vm.patchOpen = true
+        }
+        settle(); tap("Sound Kind Wavetable"); tap("Wavetable Warp Sync"); picture("synth-wave-$size"); app.onNodeWithContentDescription("Shape of the wave").assertExists()
+        tap("Sound Kind FM"); tap("Operators Order 2 > 1, 4 > 3"); assertEquals(mapOf(SynthParam.Engine to 2f, SynthParam.Warp to 1f, SynthParam.Algorithm to 4f), track.synth); picture("synth-fm-$size")
+        val sampler = vm.project.tracks[1]
+        app.runOnUiThread { vm.setTrack(null, sampler.id) { t -> t.withZones(listOf(SampleZone("a.wav", 60))) }; vm.selectTrack(sampler.id) }; settle()
+        tap("Grains Plays Grains"); assertEquals(1f, vm.project.tracks[1].synth[SynthParam.Grains]); picture("synth-grains-$size")
+    }
+
     @Test fun `rooms are chosen`() {
         open(EffectType.Convolution); wait { vm.captures.list(NeuralFile.Space).size == 6 }
         assertTrue(StarterRoom in vm.captures.list(NeuralFile.Space)); assertFalse(StarterRoom in vm.captures.list(NeuralFile.Impulse))

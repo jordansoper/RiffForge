@@ -43,7 +43,7 @@ internal object Choices {
     val Keys = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     val Scales = listOf("All notes", "Major", "Minor", "Harmonic minor", "Major pentatonic", "Minor pentatonic", "Blues")
     val OffOn = listOf("Off", "On")
-    val LfoTargets = listOf("Pitch", "Cutoff", "Volume", "Pulse width", "Osc 2 pitch", "FM", "Pan")
+    val LfoTargets = listOf("Pitch", "Cutoff", "Volume", "Pulse width", "Osc 2 pitch", "FM", "Pan", "Position")
 }
 
 /** What a plug-in is for, as the menus group them. */

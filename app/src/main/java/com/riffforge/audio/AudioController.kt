@@ -83,6 +83,7 @@ object AudioController {
     }
 
     fun range(param: SynthParam) = synthRanges[param.ordinal]
+    fun wavetable(table: Int, position: Float, out: FloatArray) = NativeEngine.wavetable(table, position, out)
 
     fun start() { scope.launch { NativeEngine.start() } }
 

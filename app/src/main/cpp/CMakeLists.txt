@@ -24,7 +24,7 @@ add_library(riffforge SHARED
     core/Sample.cpp
     core/Streamer.cpp
     core/Synth.cpp
-    core/Voice.cpp
+    core/Voice.cpp core/Wavetables.cpp
     core/Fx.cpp
     core/FxMore.cpp
     core/Room.cpp

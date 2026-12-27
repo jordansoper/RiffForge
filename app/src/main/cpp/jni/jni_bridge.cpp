@@ -19,6 +19,7 @@
 #include "AudioEngine.h"  // the one of the platform
 #include "../core/Flex.h"
 #include "../core/Offline.h"
+#include "../core/Wavetables.h"
 
 // Kotlin counterpart: com.riffforge.audio.NativeEngine
 namespace {
@@ -141,6 +142,13 @@ void setDrum(JNIEnv* env, jobject, jlong h, jint track, jint note, jint kit, jin
 void synthRanges(JNIEnv* env, jobject, jfloatArray out) {
     std::vector<jfloat> v;
     for (const auto& r : riff::kSynthRanges) v.insert(v.end(), {r.min, r.max, r.def});
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+}
+void wavetable(JNIEnv* env, jobject, jint table, jfloat position, jfloatArray out) {
+    riff::Wavetable::prepare();
+    const auto look = riff::Wavetable::get(table).look(position, 0.f);
+    std::vector<jfloat> v(static_cast<size_t>(env->GetArrayLength(out)));
+    for (size_t i = 0; i < v.size(); ++i) v[i] = look(static_cast<float>(i) / static_cast<float>(v.size()));
     env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
 }
 jboolean allNotesOff(JNIEnv*, jobject) { return engine().post({Event::Type::AllNotesOff}); }
@@ -438,7 +446,7 @@ void readStats(JNIEnv* env, jobject, jdoubleArray out) {
 const JNINativeMethod kMethods[] = {
     METHOD(start, "()Z"), METHOD(stop, "()V"),
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
-    METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(setDrum, "(JIIIIZ[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
+    METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(setDrum, "(JIIIIZ[F)V"), METHOD(synthRanges, "([F)V"), METHOD(wavetable, "(IF[F)V"), METHOD(reduction, "(II)F"),
     METHOD(reading, "(III)F"), METHOD(watchSpectrum, "(I)V"), METHOD(spectrum, "([F)V"),
     METHOD(play, "(DDZDD)Z"), METHOD(record, "(DD)Z"), METHOD(setRate, "(D)V"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),

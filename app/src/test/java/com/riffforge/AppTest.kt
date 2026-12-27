@@ -25,6 +25,7 @@ fun synthTable(): List<List<Float>> = File("src/main/cpp/core/Synth.cpp").readTe
 /** Stands in for the audio engine, which has its own tests: calls do nothing, and every knob runs from 0.01 to 1. */
 @Implements(className = "com.riffforge.audio.NativeEngine", isInAndroidSdk = false)
 class SilentEngine {
+    @Implementation fun wavetable(table: Int, position: Float, out: FloatArray) { for (i in out.indices) out[i] = kotlin.math.sin(6.2832f * (i / 256f + position * kotlin.math.sin(6.2832f * i / 256f) / 3)) }
     @Implementation fun spectrum(out: FloatArray) { heard?.invoke()?.let { it.copyInto(out) } }
     @Implementation fun fxRanges(out: FloatArray) { for (i in out.indices) out[i] = listOf(0.01f, 1f, 0.5f)[i % 3] }
     /** The real ones. */
