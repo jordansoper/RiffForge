@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.audio.AudioController
+import com.riffforge.audio.Guests
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 import kotlin.math.*
@@ -43,7 +44,7 @@ internal val EffectType.color: Color
         EffectType.PitchShift -> Color(0xFF9C8CF0); EffectType.PitchCorrect -> Color(0xFFEE82C8); EffectType.Rotary -> Color(0xFFCF9B6B)
         EffectType.RingMod -> Color(0xFFD977E8); EffectType.Exciter -> Color(0xFFF7D154); EffectType.GraphicEq -> Color(0xFF45C9A5)
         EffectType.Convolution -> Color(0xFFB08AE8); EffectType.DynamicEq -> Color(0xFF4DB8D8); EffectType.MatchEq -> Color(0xFF6ACB8F)
-        EffectType.Spectral -> Color(0xFF7FD0E8); EffectType.BeatRepeat -> Color(0xFFF08C5A); EffectType.Vocoder -> Color(0xFFE56FA8); EffectType.Harmonizer -> Color(0xFFA98BF5)
+        EffectType.Spectral -> Color(0xFF7FD0E8); EffectType.BeatRepeat -> Color(0xFFF08C5A); EffectType.Guest1, EffectType.Guest2, EffectType.Guest3, EffectType.Guest4, EffectType.Guest5, EffectType.Guest6, EffectType.Guest7, EffectType.Guest8 -> Color(0xFF7FA7F5); EffectType.Vocoder -> Color(0xFFE56FA8); EffectType.Harmonizer -> Color(0xFFA98BF5)
     }
 
 /** The selected track's signal chain, left to right, with the chosen plug-in open below. */
@@ -73,7 +74,7 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
             }
             AddEffect(vm, track)
         }
-        if (patch) PatchPanel(vm, track) else if (arp) ArpPanel(vm, track) else if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
+        if (patch) PatchPanel(vm, track) else if (arp) ArpPanel(vm, track) else if (track.instrument == Instrument.Plugin && track.player == null) NoPlayer(vm) else if (slot == null) EmptyHint("No plug-ins yet. Add one with +, or pick a preset.") else PluginPanel(vm, track, slot)
     }
 }
 
@@ -81,7 +82,7 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
 private fun PresetMenu(vm: DawViewModel, track: Track) {
     var open by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
-    val choose = { chain: List<EffectSlot> -> open = false; vm.effect = null; vm.arpOpen = false; vm.setEffects(track.id) { chain } }
+    val choose = { chain: List<EffectSlot> -> open = false; vm.effect = null; vm.arpOpen = false; vm.setTrack(null, track.id) { it.withChain(chain) } }
     Box {
         TextToggle("Presets", "Chain presets", false, { open = true }, height = 40.dp)
         DropdownMenu(open, { open = false }) {
@@ -100,12 +101,13 @@ private fun PresetMenu(vm: DawViewModel, track: Track) {
 @Composable
 private fun AddEffect(vm: DawViewModel, track: Track) {
     var open by remember { mutableStateOf(false) }
-    val missing = if (track.effects.size >= MaxInserts) emptyList() else EffectType.entries.filter { t -> track.effects.none { it.type == t } }
+    val missing = if (track.effects.size >= MaxInserts) emptyList() else OwnTypes.filter { t -> track.effects.none { it.type == t } }
     val arp = track.instrument.hasNotes && track.arp == null
     Box {
         StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty() || arp)
         DropdownMenu(open, { open = false }) {
             if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.patchOpen = false; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
+            if (Guests.here && track.freeHosted() != null) { DropdownMenuItem({ Text("From other makers…") }, { open = false; vm.pluginList = false }); HorizontalDivider() }
             EffectKind.entries.forEach { kind -> val group = missing.filter { it.kind == kind }; if (group.isNotEmpty()) {
             Text(kind.label, Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
             group.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.patchOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
@@ -126,10 +128,10 @@ private fun ChainChip(e: EffectSlot, selected: Boolean, onSelect: () -> Unit, op
     ) {
         options(menu) { menu = false }
         Box(
-            Modifier.size(40.dp).clickable(onClick = onToggle).semantics { contentDescription = "${e.type.label} ${if (e.bypassed) "off" else "on"}" },
+            Modifier.size(40.dp).clickable(onClick = onToggle).semantics { contentDescription = "${e.label} ${if (e.bypassed) "off" else "on"}" },
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(R.drawable.ic_power), null, Modifier.size(18.dp), tint = if (e.bypassed) Studio.Dim else e.type.color) }
-        Text(e.type.label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.labelLarge, color = if (e.bypassed) Studio.Dim else Studio.Text)
+        Text(e.label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.labelLarge, color = if (e.bypassed) Studio.Dim else Studio.Text)
     }
 }
 
@@ -154,13 +156,14 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // Where there is little room, the chain above says which it is.
-            BoxWithConstraints(Modifier.weight(1f)) { if (maxWidth > 150.dp) Text(type.label, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1) }
+            BoxWithConstraints(Modifier.weight(1f)) { if (maxWidth > 150.dp) Text(slot.label, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1) }
             SettingsMenu(vm, track, slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
             AutoModeMenu(vm, track, 36.dp)
             StudioButton(R.drawable.ic_back, "Move earlier in the chain", { move(-1) }, enabled = index > 0, size = 36.dp)
             StudioButton(R.drawable.ic_forward, "Move later in the chain", { move(1) }, enabled = index < track.effects.lastIndex, size = 36.dp)
-            StudioButton(R.drawable.ic_delete, "Remove ${type.label}", { vm.effect = null; vm.setEffects(track.id) { l -> l.filter { it.type != type } } }, size = 36.dp)
+            StudioButton(R.drawable.ic_delete, "Remove ${slot.label}", { vm.effect = null; vm.setEffects(track.id) { l -> l.filter { it.type != type } } }, size = 36.dp)
         }
+        slot.hosted?.let { GuestPanel(vm, track, slot, it); return@Column }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (type.reduces) Reduction(vm, track.slot, type)
             when (type) {
@@ -213,13 +216,13 @@ private fun SettingsMenu(vm: DawViewModel, track: Track, slot: EffectSlot, onCho
     var open by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<Boolean?>(null) }
-    val mine = vm.kept.settings.filter { it.slot.type == slot.type }
+    val mine = vm.kept.settings.filter { it.slot.sameKind(slot) }
     // What it is connected to stays as it is.
-    fun mine(s: EffectSlot) = s.copy(bypassed = slot.bypassed, values = s.values + slot.connections)
+    fun mine(s: EffectSlot) = s.copy(type = slot.type, bypassed = slot.bypassed, values = s.values + slot.connections)
     val presets = EffectPresets[slot.type].orEmpty()
     val current = presets.find { slot.with(it).values == slot.values }
     Box {
-        TextToggle((mine.find { mine(it.slot) == slot }?.name ?: current?.name ?: "Settings") + " ▾", "${slot.type.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
+        TextToggle((mine.find { mine(it.slot) == slot }?.name ?: current?.name ?: "Settings") + " ▾", "${slot.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Save these settings…") }, { open = false; naming = true })
             DropdownMenuItem({ Text("Copy to another track…") }, { open = false; moving = false })
@@ -232,7 +235,7 @@ private fun SettingsMenu(vm: DawViewModel, track: Track, slot: EffectSlot, onCho
         }
     }
     moving?.let { m -> PutEffectDialog(vm, track, slot.type, m) { moving = null } }
-    if (naming) NameDialog("Save ${slot.type.label} settings", "", { naming = false }, "Save") { vm.saveSettings(it, slot) }
+    if (naming) NameDialog("Save ${slot.label} settings", "", { naming = false }, "Save") { vm.saveSettings(it, slot) }
 }
 
 /** Something of the player's own in a menu, which can be forgotten. */

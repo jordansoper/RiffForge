@@ -49,6 +49,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
         FilingProgress(vm)
         ShareDialogs(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
+        vm.pluginList?.let { PluginBrowser(vm, it) { vm.pluginList = null } }
         vm.loops?.let { CompositionLocalProvider(LocalRoomy provides (window.first >= 720.dp)) { LoopBrowser(vm, it) } }
         if (vm.addingTrack) NewTrackDialog(vm) { vm.addingTrack = false; vm.addingInto = null }
     }

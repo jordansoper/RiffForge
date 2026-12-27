@@ -1,6 +1,9 @@
 # The sound engine of the Android app, for Windows, macOS and Linux.
 cmake_minimum_required(VERSION 3.22.1)
 project(riffforge_desktop C CXX)
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,7 +34,7 @@ elseif(APPLE)
 endif()
 
 file(GLOB CORE CONFIGURE_DEPENDS ${ENGINE}/core/*.cpp)
-add_library(riffforge SHARED ${CORE} ${ENGINE}/jni/jni_bridge.cpp AudioEngine.cpp desktop_bridge.cpp miniaudio.c)
+add_library(riffforge SHARED ${CORE} ${ENGINE}/jni/jni_bridge.cpp AudioEngine.cpp GuestClient.cpp guest/Wire.cpp desktop_bridge.cpp miniaudio.c)
 target_compile_options(riffforge PRIVATE -O3 -fno-math-errno -fvisibility=hidden $<$<COMPILE_LANGUAGE:C>:-w>
   $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-missing-field-initializers>)
 target_include_directories(riffforge PRIVATE ${CMAKE_CURRENT_LIST_DIR})
@@ -44,5 +47,32 @@ elseif(APPLE)
   target_link_libraries(riffforge PRIVATE "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
 else()
   # The system's C++ library, as Java has it loaded too: a second one of another version breaks reading numbers.
-  target_link_libraries(riffforge PRIVATE pthread dl m)
+  target_link_libraries(riffforge PRIVATE pthread dl m rt)
+endif()
+
+# Runs a plug-in from another maker, one to a program.
+add_executable(riffforge-plugin guest/main.cpp guest/Wire.cpp guest/Clap.cpp guest/Vst3.cpp)
+target_include_directories(riffforge-plugin SYSTEM PRIVATE third_party)
+target_compile_options(riffforge-plugin PRIVATE -O2 -fvisibility=hidden -Wall -Wextra -Wno-missing-field-initializers)
+if(WIN32)
+  target_sources(riffforge-plugin PRIVATE guest/DeskWin.cpp)
+  target_link_options(riffforge-plugin PRIVATE -static -mwindows)
+  target_link_libraries(riffforge-plugin PRIVATE ole32 avrt user32 shell32)
+elseif(APPLE)
+  target_sources(riffforge-plugin PRIVATE guest/DeskMac.mm guest/Au.mm)
+  set_source_files_properties(guest/DeskMac.mm guest/Au.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-Wno-deprecated-declarations")
+  target_link_libraries(riffforge-plugin PRIVATE "-framework Cocoa" "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudio" "-framework CoreAudioKit")
+else()
+  target_sources(riffforge-plugin PRIVATE guest/DeskX11.cpp)
+  target_link_libraries(riffforge-plugin PRIVATE X11 pthread dl rt)
+endif()
+
+# Plug-ins to test that with.
+add_library(riffforge-test MODULE guest/tests/TestPlugin.cpp)
+set_target_properties(riffforge-test PROPERTIES PREFIX "" SUFFIX ".clap" LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins)
+add_custom_command(TARGET riffforge-test POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:riffforge-test> ${CMAKE_BINARY_DIR}/plugins/riffforge-test.vst3)
+target_include_directories(riffforge-test SYSTEM PRIVATE third_party)
+target_compile_options(riffforge-test PRIVATE -fvisibility=hidden)
+if(WIN32)
+  target_link_options(riffforge-test PRIVATE -static)
 endif()

@@ -10,8 +10,9 @@ using namespace dsp;
 
 namespace {
 constexpr FxRange pick(int count, int def = 0) { return {0.f, static_cast<float>(count - 1), static_cast<float>(def), true}; }
-constexpr FxRange kPercent{0, 100, 0}, kAll{0, 100, 100}, kGainDb{-12, 12, 0}, kLowCut{20, 1000, 20}, kMatch{-18, 18, 0};
+constexpr FxRange kPercent{0, 100, 0}, kAll{0, 100, 100}, kGainDb{-12, 12, 0}, kLowCut{20, 1000, 20}, kMatch{-18, 18, 0}, kKnob{-1, 1, -1, true};
 }  // namespace
+#define KNOBS {kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob, kKnob}
 
 // What was added to an effect later defaults to doing nothing, so that older projects sound as they did.
 const FxRange kFxRanges[kNumFx][kFxParams] = {
@@ -84,6 +85,15 @@ const FxRange kFxRanges[kNumFx][kFxParams] = {
     {pick(4, 1), {24, 84, 48, true}, pick(6), pick(2), pick(4, 2), {-12, 12, 0}, {0, kMaxTracks, 0, true}, {1, 50, 3}, {5, 500, 40}, {0, 100, 40}, kAll, {-24, 24, 0}},
     /* Harmonizer: key, scale, steps and level % of three voices, width %, human %, dry %, A4 in Hz */
     {pick(12), pick(7, 1), {-7, 7, 2, true}, {0, 100, 70}, {-7, 7, 0, true}, {0, 100, 70}, {-7, 7, 0, true}, {0, 100, 70}, {0, 100, 60}, {0, 100, 30}, kAll, {430, 450, 440}},
+    /* Eight plug-ins from others: how each of sixteen knobs is set, from 0 to 1, or below that as the plug-in has it */
+    KNOBS,
+    KNOBS,
+    KNOBS,
+    KNOBS,
+    KNOBS,
+    KNOBS,
+    KNOBS,
+    KNOBS,
 };
 
 namespace {
@@ -327,6 +337,7 @@ int FxRack::latency(uint64_t chain, FxType until) const {
         else if (t == FxType::PitchShift) sum += mShift.late;
         else if (t == FxType::PitchCorrect) sum += mCorrect.late;
         else if (t == FxType::Spectral) sum += SpectralFx::kSize;
+        else if (const auto* g = isGuest(t) && mGuests ? (*mGuests)[guestOf(t)].load(std::memory_order_acquire) : nullptr) sum += std::clamp(g->latency(), 0, Guest::kLatest);
     }
     return sum;
 }
@@ -343,13 +354,14 @@ void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values,
         const float goal = slot & 0x80 ? 0.f : 1.f;
         Unit& u = mUnits[static_cast<size_t>(id)];
         if (!u.on) {
-            if (goal == 0.f) continue;
+            if (goal == 0.f) { if (auto* g = isGuest(t) && mGuests ? (*mGuests)[guestOf(t)].load(std::memory_order_acquire) : nullptr) g->rest(); continue; }
             onEnabled(t);
             u = {values[static_cast<size_t>(id)], mStarted ? 0.f : 1.f, true};
         }
         const bool fading = u.blend != goal;
         if (fading) { std::copy_n(l, n, mDry[0].data()); std::copy_n(r, n, mDry[1].data()); }
-        run(t, values[static_cast<size_t>(id)], time, keys, l, r, n);
+        if (isGuest(t)) guest(t, values[static_cast<size_t>(id)], time, l, r, n);
+        else run(t, values[static_cast<size_t>(id)], time, keys, l, r, n);
         if (fading) {
             for (int i = 0; i < n; ++i) {
                 u.blend = goal > u.blend ? std::min(goal, u.blend + step) : std::max(goal, u.blend - step);
@@ -361,6 +373,29 @@ void FxRack::process(uint64_t chain, const std::array<FxValues, kNumFx>& values,
     for (int id = 0; id < kNumFx; ++id)
         if (!(present & (1ull << id)) && mUnits[static_cast<size_t>(id)].on) { mUnits[static_cast<size_t>(id)].on = false; reduced(static_cast<FxType>(id), 0.f); }
     mStarted = true;
+    mBegun = nullptr;
+}
+
+void FxRack::begin(uint64_t chain, const std::array<FxValues, kNumFx>& values, const float* l, const float* r, int n) {
+    const auto t = static_cast<FxType>(static_cast<int>(chain & 0x7F) - 1);
+    if (!mGuests || (chain & 0x80) || !isGuest(t)) return;
+    auto* g = (*mGuests)[guestOf(t)].load(std::memory_order_acquire);
+    if (!g || !g->plays()) return;
+    g->ask(mTime, mNotes, values[static_cast<size_t>(t)], l, r, n);
+    mBegun = g;
+}
+
+// One that does not answer is left out, or if it is an instrument is silent.
+void FxRack::guest(FxType t, const FxValues& knobs, const FxTime& time, float* l, float* r, int n) {
+    auto* g = mGuests ? (*mGuests)[guestOf(t)].load(std::memory_order_acquire) : nullptr;
+    if (!g) return;
+    if (g != mBegun) {
+        GuestTime then = mTime;  // of the song. This is where the sound is
+        then.beat = time.beat;
+        while (then.bar > then.beat) then.bar -= 4.0 * then.numerator / then.denominator;
+        g->ask(then, mNotes, knobs, l, r, n);
+    }
+    if (!g->answer(l, r, n) && g->plays()) { std::fill_n(l, n, 0.f); std::fill_n(r, n, 0.f); }
 }
 
 // Runs an effect in short pieces for as long as a knob is on its way to where it was put.

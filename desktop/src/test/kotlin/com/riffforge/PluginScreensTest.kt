@@ -30,7 +30,7 @@ class PluginScreensTest {
     private fun SkikoComposeUiTest.picture(name: String) = File(System.getProperty("riffforge.pictures")).run { mkdirs(); ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(this, "$name.png")) }
 
     private fun all(where: String, size: Size) = page(size) { vm, id ->
-        EffectType.entries.forEach { t ->
+        OwnTypes.forEach { t ->
             runOnUiThread { vm.setEffects(id) { listOf(newEffect(t)) }; vm.effect = t }
             waitForIdle(); onNodeWithContentDescription("Remove ${t.label}").assertIsDisplayed()
             picture("plugin-$where-$t")

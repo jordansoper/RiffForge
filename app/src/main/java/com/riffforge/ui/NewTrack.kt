@@ -21,12 +21,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.riffforge.R
+import com.riffforge.audio.Guests
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
 
 /** Instruments by family. The last is for the player's own sounds. */
-private val Families: List<Pair<String, List<Instrument>>> =
-    SoundGroup.entries.map { g -> g.label to SoundLibrary.filter { it.group == g }.map { it.instrument }.distinct() } + ("Sampler" to listOf(Instrument.Sampler))
+private val Families: List<Pair<String, List<Instrument>>> get() =
+    SoundGroup.entries.map { g -> g.label to SoundLibrary.filter { it.group == g }.map { it.instrument }.distinct() } + ("Sampler" to listOf(Instrument.Sampler)) + (if (Guests.here) listOf("Plug-ins" to listOf(Instrument.Plugin)) else emptyList())
 
 /** What to plug in, for an audio track. It only names the track and suits the presets offered. */
 private enum class Source(val label: String, val track: String) { Line("Mic or line", "Audio"), Guitar("Guitar or bass", "Guitar In") }
@@ -83,8 +84,8 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 }
                 if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
                 HorizontalDivider(color = Studio.Line)
-                if (!external) Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.type.label }) {
-                    EffectType.entries.sortedBy { it.kind }.forEach { t ->
+                if (!external) Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.label }) {
+                    OwnTypes.sortedBy { it.kind }.forEach { t ->
                         val on = chain.any { it.type == t }
                         TextToggle(t.label, "Plug-in ${t.label}", on, {
                             if (on) chain = chain.filter { it.type != t } else if (chain.size < MaxInserts) chain = chain + newEffect(t)

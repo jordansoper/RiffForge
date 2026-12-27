@@ -115,7 +115,7 @@ private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, heigh
         t.effects.forEach { e -> key(e.type) {
             var menu by remember { mutableStateOf(false) }
             Box {
-                InsertSlot(e.type.label, !e.bypassed, onHold = { menu = true }) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false; onOpenPlugins() }
+                InsertSlot(e.label, !e.bypassed, onHold = { menu = true }) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false; onOpenPlugins() }
                 EffectMenu(vm, t, e, menu) { menu = false }
             }
         } }

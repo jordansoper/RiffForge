@@ -1,6 +1,7 @@
 package com.riffforge.platform
 
 import com.riffforge.audio.Inputs
+import com.riffforge.model.PluginFormat
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -179,6 +180,32 @@ class Host {
     val facts get() = listOf("System" to "${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")})", "Audio" to NativeDesktop.system(), "Files" to files.path)
 
     companion object { val instance by lazy { Host() } }
+}
+
+/** Runs plug-ins from other makers. See audio/Guests.kt. */
+object PluginPrograms {
+    /** Takes a plug-in, or looks into a file of them. Null where none can run. */
+    val file: File? by lazy { File(resources, if (onWindows) "riffforge-plugin.exe" else "riffforge-plugin").takeIf { it.isFile && (it.canExecute() || it.setExecutable(true)) } }
+    val formats = if (onMac) PluginFormat.entries.toList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)
+
+    /** Where installers put them. Audio Units are known to the system instead. */
+    fun folders(f: PluginFormat): List<File> {
+        System.getProperty("riffforge.plugins")?.let { return listOf(File(it)) }  // for tests
+        val user = File(System.getProperty("user.home")); val end = if (f == PluginFormat.Clap) "CLAP" else "VST3"
+        fun env(name: String, below: String) = System.getenv(name)?.let { File(it, below) }
+        return when {
+            f == PluginFormat.Au -> emptyList()
+            onWindows -> listOfNotNull(env("COMMONPROGRAMFILES", end), env("LOCALAPPDATA", "Programs/Common/$end"))
+            onMac -> listOf(File("/Library/Audio/Plug-Ins/$end"), File(user, "Library/Audio/Plug-Ins/$end"))
+            else -> end.lowercase().let { e -> listOf(File(user, ".$e"), File("/usr/lib/$e"), File("/usr/local/lib/$e"), File("/usr/lib/${System.getProperty("os.arch").let { if (it == "aarch64") it else "x86_64" }}-linux-gnu/$e")) }
+        }
+    }
+
+    fun open(name: String, plays: Boolean, offline: Boolean) = NativeDesktop.guestOpen(name, plays, offline)
+    fun put(target: Long, channel: Int, slot: Int, guest: Long) = NativeDesktop.guestPut(target, channel, slot, guest)
+    fun own(guest: Long, knob: Int, value: Float) = NativeDesktop.guestOwn(guest, knob, value)
+    fun late(guest: Long) = NativeDesktop.guestLate(guest)
+    fun close(guest: Long) = NativeDesktop.guestClose(guest)
 }
 
 @Composable

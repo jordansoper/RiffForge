@@ -20,6 +20,7 @@ enum class Instrument : uint8_t {
     SynthBass, Pluck, DrawbarOrgan, ExternalMidi, Synth, StudioKit,
     SteelGuitar, Ukulele, Banjo, Cello, Erhu, SopranoSax, AltoSax, TenorSax, BaritoneSax, Recorder, Harmonica, Accordion, ChoirAah, ChoirOoh,
     Harpsichord, DanTranh, Kalimba, SteelDrum, Handpan,
+    Plugin,  // one from another maker, among the track's effects, plays the notes
     Count
 };
 constexpr bool isBass(Instrument i) { return i == Instrument::Bass || i == Instrument::UprightBass; }
@@ -28,7 +29,7 @@ constexpr bool isKit(Instrument i) { return i == Instrument::Drums || i == Instr
 constexpr bool isPiano(Instrument i) { return i == Instrument::Piano || i == Instrument::UprightPiano; }
 // Sounds only for as long as a bow, breath or key keeps it going.
 constexpr bool isHeld(Instrument i) { return i == Instrument::Strings || i == Instrument::Violin || (i >= Instrument::Trumpet && i <= Instrument::Bassoon) || (i >= Instrument::Cello && i <= Instrument::ChoirOoh) || i == Instrument::PipeOrgan || i == Instrument::DrawbarOrgan; }
-constexpr bool hasVoices(Instrument i) { return i < Instrument::Sampler || (i > Instrument::Master && i < Instrument::ExternalMidi) || i >= Instrument::Synth; }
+constexpr bool hasVoices(Instrument i) { return i < Instrument::Sampler || (i > Instrument::Master && i < Instrument::ExternalMidi) || (i >= Instrument::Synth && i < Instrument::Plugin); }
 // Made by a patch: oscillators, or the player's own samples.
 constexpr bool isPatched(Instrument i) { return i == Instrument::Synth || i == Instrument::Sampler; }
 enum class Articulation : uint8_t { Open, PalmMute, Harmonic, Dead, Pinch, Legato, Slide, Tap, Scrape, Count };

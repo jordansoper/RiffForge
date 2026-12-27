@@ -113,6 +113,9 @@ public:
     Clock clock() const noexcept;
     // Peak since the last call. Indexed by channel; the master has two, left and right.
     float takePeak(int channel) noexcept { return mPeaks[static_cast<size_t>(channel)].exchange(0.f, std::memory_order_relaxed); }
+    // Where one of a channel's effects from another maker is played, Guest1 being 0. Null takes it away. Gives back what was
+    // there, which nothing uses any more.
+    Guest* setGuest(int channel, int slot, Guest* guest);
     // How far a compressor, limiter or the like turns a channel down, in dB.
     float reduction(int channel, int fx) const noexcept;
     float reading(int channel, int fx, int i) const noexcept;  // see FxRack::reading
@@ -186,6 +189,7 @@ private:
         std::atomic<float> gain{0.7f}, pan{0.f};
         std::atomic<bool> mute{false}, solo{false};
         std::atomic<uint64_t> chain{0};
+        Guests guests{};
         std::atomic<uint32_t> arp{0};
         std::array<std::atomic<float>, SynthParam::Count> synth{};
         std::array<std::atomic<float>, kWheels> wheels{0.f, 0.f, 1.f, 0.f};
@@ -201,6 +205,9 @@ private:
     bool awake(int channel) const noexcept { return mChannels[static_cast<size_t>(channel)].idleFrames <= static_cast<int>(mSampleRate * 3.f); }
     void noteOn(int track, int note, float velocity, Articulation art, const Technique& technique) noexcept;
     void noteOff(int track, int note, int string = kAnyString) noexcept;
+    // Passes on to the track's plug-ins from others what happens at this frame.
+    void tell(int track, GuestNote::Kind kind, int key, float value) noexcept;
+    void askGuests(int frames) noexcept;
     struct Arp {
         struct Key { uint8_t note = 0; float velocity = 0.f; Articulation articulation{}; Technique technique{}; };
         struct Ring { uint8_t note; double end; };
@@ -229,7 +236,7 @@ private:
     Player& freePlayer() noexcept;
     void startClip(const Clip& c, double at) noexcept;
     void renderPlayers(int from, int n) noexcept;
-    void turnWheels(double position, int frames) noexcept;
+    void turnWheels(double position) noexcept;
     void releaseWheels() noexcept;
     double tempo() const noexcept;
     void refreshMeter(bool exactly = false) noexcept;
@@ -305,6 +312,14 @@ private:
         void press(int note) noexcept { if (count < kVoicesPerTrack) notes[static_cast<size_t>(count++)] = static_cast<uint8_t>(note); }
     };
     std::array<Pressed, kMaxTracks> mPressed{};
+    struct Hosting {  // of a track, for its plug-ins from others
+        bool any = false;   // as of this block
+        std::array<float, 2> wheels{};  // bend and mod, as they were told
+        std::bitset<128> keys{};        // that are down
+        GuestNotes notes;
+    };
+    std::array<Hosting, kMaxTracks> mHosting{};
+    int mFrame = 0;  // of the block, where things now happen
     std::array<std::bitset<128>, kMaxTracks> mByHand{};  // keys the player holds, not the song
     std::array<int, kMaxTracks> mLastKey{};  // for glide; -1 before any
     Transport mTransport;

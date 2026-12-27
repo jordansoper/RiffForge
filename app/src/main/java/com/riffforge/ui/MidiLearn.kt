@@ -85,7 +85,7 @@ class MidiLearn(private val vm: DawViewModel, private val scope: CoroutineScope,
         val t = l.target
         val channel = if (t.does == MidiDoes.Control) vm.project.track(t.id) ?: return else null
         if (!vm.project.has(t)) return
-        val c = control(t.control)
+        val c = control(t.control, channel)
         val now = when (t.does) {
             MidiDoes.StackGain -> vm.project.stack(t.id)!!.let { s -> gainToFader(vm.project.sum(s)?.gain ?: s.gain) }
             MidiDoes.GroupGain -> gainToFader(vm.project.group(t.id)!!.gain)
@@ -127,7 +127,7 @@ class MidiLearn(private val vm: DawViewModel, private val scope: CoroutineScope,
 fun Project.nameOf(t: MidiTarget): String {
     val name = track(t.id)?.name ?: "a deleted track"
     return when (t.does) {
-        MidiDoes.Control -> if (t.effect != null && track(t.id)?.effects?.none { it.type == t.effect } == true) "$name: ${t.effect.label}" else "$name: ${control(t.control).name}"
+        MidiDoes.Control -> if (t.effect != null && track(t.id)?.effects?.none { it.type == t.effect } == true) "$name: ${t.effect.label}" else "$name: ${control(t.control, track(t.id)).name}"
         MidiDoes.Mute -> "Mute $name"; MidiDoes.Solo -> "Solo $name"; MidiDoes.Arm -> "Arm $name"; MidiDoes.StopTrack -> "Stop $name"
         MidiDoes.StackGain -> "${stack(t.id)?.name}: Volume"; MidiDoes.StackMute -> "Mute ${stack(t.id)?.name}"; MidiDoes.StackSolo -> "Solo ${stack(t.id)?.name}"
         MidiDoes.GroupGain -> "${group(t.id)?.name}: Volume"; MidiDoes.GroupMute -> "Mute ${group(t.id)?.name}"; MidiDoes.GroupSolo -> "Solo ${group(t.id)?.name}"

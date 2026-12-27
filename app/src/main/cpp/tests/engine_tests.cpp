@@ -2443,10 +2443,102 @@ static void clockFollowsPlayback() {
     done = true; reader.join();
 }
 
+// Stands in for a plug-in in another program: clicks when a key goes down and lets through what comes in at half, `late` frames later.
+struct FakeGuest final : Guest {
+    explicit FakeGuest(int late, bool instrument) : late(late), instrument(instrument) {}
+    void ask(const GuestTime& t, const GuestNotes* n, const std::array<float, kKnobs>& k, const float* l, const float* r, int frames) noexcept override {
+        time = t; knobs = k; ++asks;
+        std::copy_n(l, frames, in[0].begin()); std::copy_n(r, frames, in[1].begin());
+        hits.fill(0.f);
+        for (int i = 0; n && i < n->count; ++i) {
+            const auto& e = n->all[size_t(i)];
+            if (e.frame < 0 || e.frame >= frames) ++wrong;
+            if (e.kind == GuestNote::On) { hits[size_t(e.frame)] += 0.25f; ++on; } else if (e.kind == GuestNote::Off) ++off; else if (e.kind == GuestNote::Hush) ++hushed; else if (e.kind == GuestNote::Bend) bend = e.value;
+        }
+    }
+    bool answer(float* l, float* r, int frames) noexcept override {
+        if (dumb) return false;
+        for (int i = 0; i < frames; ++i) {
+            auto &a = line[0][at], &b = line[1][at];
+            const float x = in[0][size_t(i)] * 0.5f + hits[size_t(i)], y = in[1][size_t(i)] * 0.5f + hits[size_t(i)];
+            l[i] = late ? a : x; r[i] = late ? b : y;
+            a = x; b = y;
+            if (late) at = (at + 1) % size_t(late);
+        }
+        return true;
+    }
+    void rest() noexcept override { ++rests; }
+    int latency() const noexcept override { return late; }
+    bool plays() const noexcept override { return instrument; }
+    const int late; const bool instrument;
+    bool dumb = false;
+    int on = 0, off = 0, hushed = 0, wrong = 0, asks = 0, rests = 0; float bend = 0.f;
+    size_t at = 0;
+    GuestTime time; std::array<float, kKnobs> knobs{}; std::array<float, 8192> hits{};
+    std::array<std::array<float, 8192>, 2> in{}, line{};
+};
+
+static void guestsPlayInTime() {
+    // Two instruments, one of which answers late: they are still heard together.
+    FakeGuest soon(0, true), late(700, true);
+    auto e = engine(Instrument::Plugin);
+    e->setInstrument(1, int(Instrument::Plugin));
+    for (int t : {0, 1}) { e->setTrackMix(t, 1.f, 0.f, false, false); e->setFxChain(t, chain({FxType::Guest1})); }
+    CHECK(e->setGuest(0, 0, &soon) == nullptr); CHECK(e->setGuest(1, 0, &late) == nullptr); CHECK(e->setGuest(1, 8, &late) == &late);
+    e->setBpm(120);
+    e->setSequence({{0.25, 0.5, 0, 60, Articulation::Open, 1.f}, {0.25, 0.5, 1, 60, Articulation::Open, 1.f}});
+    run(*e, 9600); e->post({Event::Type::Play});
+    const auto b = run(*e, 48000, 257);
+    int heard = 0; size_t where = 0;
+    for (size_t i = 0; i < b.size(); i += 2) if (std::fabs(b[i]) > 1e-3f) { ++heard; where = i / 2; }
+    std::printf("guests: %d frame(s), at %zu\n", heard, where);
+    CHECK(heard == 1); CHECK(where == 6000 + 700);
+    CHECK(soon.on == 1 && soon.off == 1 && late.on == 1 && late.off == 1 && !soon.wrong && !late.wrong);
+    CHECK(soon.time.playing && soon.time.bpm == 120 && soon.time.numerator == 4 && soon.time.denominator == 4 && std::fabs(soon.time.beat - 2.0) < 0.05 && soon.time.bar == 0.0);
+
+    // Knobs are as the plug-in has them until they are set.
+    CHECK(soon.knobs[3] == -1.f);
+    e->setFxParam(0, int(FxType::Guest1), 3, 0.75f); run(*e, 4800); CHECK(soon.knobs[3] == 0.75f && late.knobs[3] == -1.f);
+    e->setWheel(0, 0, 1.f); run(*e, 4800); CHECK(soon.bend == 0.5f && late.bend == 0.f);
+    // Panic hushes it, and it stays awake for a key.
+    const int before = soon.hushed; e->post({Event::Type::Stop}); run(*e, 4800); e->post({Event::Type::AllNotesOff}); run(*e, 480); CHECK(soon.hushed > before);
+    run(*e, 48000 * 5); e->post(note(0, 64)); run(*e, 4800); CHECK(soon.on == 2);
+    // One that does not answer is silent. Switched off, it is told that it misses something.
+    soon.dumb = true; e->post(note(0, 65)); CHECK(rms(run(*e, 4800), 0, 4800) == 0.0); soon.dumb = false;
+    const int rested = soon.rests; e->setFxChain(0, chain({FxType::Guest1}) | 0x80); run(*e, 9600); CHECK(soon.rests > rested);
+    CHECK(e->setGuest(0, 0, nullptr) == &soon); CHECK(e->setGuest(1, 0, nullptr) == &late);
+    const int asked = soon.asks; run(*e, 4800); CHECK(soon.asks == asked);
+}
+
+static void guestsAreEffectsToo() {
+    // Among other effects, and left out when it does not answer.
+    auto level = [](bool there, bool dumb) {
+        FakeGuest g(0, false); g.dumb = dumb;
+        auto e = engine(Instrument::Lead);
+        e->setFxChain(0, chain({FxType::Gain, FxType::Guest3})); if (there) e->setGuest(0, 2, &g);
+        e->post(note(0, 60));
+        const double r = rms(run(*e, 24000), 12000, 24000);
+        CHECK(!there || (g.on == 1 && g.asks > 0));
+        return r;
+    };
+    const double dry = level(false, false);
+    CHECK(dry > 0.01); CHECK(std::fabs(level(true, false) / dry - 0.5) < 0.02); CHECK(std::fabs(level(true, true) / dry - 1.0) < 1e-3);
+}
+
+static void guestsComeAndGoWhilePlaying() {
+    auto e = engine(Instrument::Plugin);
+    e->setFxChain(0, chain({FxType::Guest1}));
+    std::atomic<bool> done{false};
+    std::thread audio([&] { std::vector<float> b(512); while (!done) e->render(b.data(), 256, 2); });
+    for (int i = 0; i < 300; ++i) { auto* old = e->setGuest(0, 0, new FakeGuest(i % 3 * 100, true)); e->post(note(0, 40 + i % 40)); delete old; }
+    delete e->setGuest(0, 0, nullptr);
+    done = true; audio.join();
+}
+
 int main(int argc, char**) {
     if (argc > 1) {  // only what has threads, for the thread sanitizer
         clockFollowsPlayback(); inputIsMonitoredAndRecorded(); severalInputsAtOnce(); longFilesPlayFromStorage(); punchRecordsOnlyItsRange(); queueIsOrderedAcrossThreads();
-        controlThreadRacesRender(); loadPacks(); controlThreadRacesRender();
+        controlThreadRacesRender(); guestsComeAndGoWhilePlaying(); loadPacks(); controlThreadRacesRender();
         return gFailures != 0;
     }
     clockFollowsPlayback();
@@ -2454,6 +2546,7 @@ int main(int argc, char**) {
     synthIsInTuneAndClean(); wavetablesMorph(); operatorsBendEachOther(); grainsHoldAMoment(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks(); anotherTrackSpeaks();
     inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); sendsCanLeaveBeforeTheFader(); clicksAreChosen(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    guestsPlayInTime(); guestsAreEffectsToo(); guestsComeAndGoWhilePlaying();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

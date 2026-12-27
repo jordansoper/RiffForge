@@ -63,9 +63,10 @@ val buildEngine = tasks.register<Exec>("buildEngine") {
     dependsOn(configureEngine)
     inputs.files(fileTree("cpp"), shared.dir("cpp").asFileTree.matching { exclude("tests/**", ".cxx/**") })
     outputs.file(engineDir.map { it.file(System.mapLibraryName("riffforge")) })
+    outputs.file(engineDir.map { it.file(if ("windows" in os) "riffforge-plugin.exe" else "riffforge-plugin") })
     commandLine("cmake", "--build", engineDir.get().asFile.path)
 }
-/** What is installed next to the app: the engine, and the instruments, captures and licences. */
+/** What is installed next to the app: the engine, what runs plug-ins, and the instruments, captures and licences. */
 val gather = tasks.register<Sync>("gatherResources") {
     from(buildEngine) { into("common") }
     from(shared.dir("assets")) { into("common/assets") }
@@ -79,6 +80,7 @@ tasks.test {
     dependsOn(gather)
     systemProperty("compose.application.resources.dir", resources)
     systemProperty("riffforge.tests", layout.buildDirectory.dir("test-home").get().asFile.path); environment("LC_ALL", "C.UTF-8")
+    systemProperty("riffforge.plugins", engineDir.get().dir("plugins").asFile.path)  // only those made to test with
     systemProperty("riffforge.pictures", layout.buildDirectory.dir("screens").get().asFile.path)
 }
 

@@ -18,4 +18,11 @@ internal object NativeDesktop {
     external fun openSound(path: String, shape: IntArray): Long
     external fun readSound(handle: Long, out: FloatArray): Int
     external fun closeSound(handle: Long)
+
+    // Plug-ins from other makers, each in a program of its own: see audio/Guests.kt.
+    external fun guestOpen(name: String, plays: Boolean, offline: Boolean): Long
+    external fun guestPut(target: Long, channel: Int, slot: Int, guest: Long)
+    external fun guestOwn(guest: Long, knob: Int, value: Float)
+    external fun guestLate(guest: Long): Int
+    external fun guestClose(guest: Long)
 }

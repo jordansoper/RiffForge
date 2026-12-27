@@ -43,11 +43,13 @@ internal object Choices {
     val Keys = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     val Scales = listOf("All notes", "Major", "Minor", "Harmonic minor", "Major pentatonic", "Minor pentatonic", "Blues")
     val OffOn = listOf("Off", "On")
+    /** Which each plug-in from another maker names in its own way. */
+    val Knobs = List(16) { ParamSpec("Knob ${it + 1}") }
     val LfoTargets = listOf("Pitch", "Cutoff", "Volume", "Pulse width", "Osc 2 pitch", "FM", "Pan", "Position")
 }
 
 /** What a plug-in is for, as the menus group them. */
-enum class EffectKind(val label: String) { Dynamics("Dynamics"), Drive("Amps and drive"), Eq("EQ and filters"), Modulation("Modulation"), Space("Delay and reverb"), Pitch("Pitch"), Tools("Metering and tools") }
+enum class EffectKind(val label: String) { Dynamics("Dynamics"), Drive("Amps and drive"), Eq("EQ and filters"), Modulation("Modulation"), Space("Delay and reverb"), Pitch("Pitch"), Tools("Metering and tools"), Hosted("From other makers") }
 
 /** Knobs that belong together. */
 class ParamGroup(val name: String, vararg val params: Int)
@@ -168,7 +170,12 @@ enum class EffectType(val label: String, val kind: EffectKind, val params: List<
     Harmonizer("Harmonizer", EffectKind.Pitch, listOf(
         ParamSpec("Key", choices = Choices.Keys), ParamSpec("Scale", choices = Choices.Scales), ParamSpec("1st voice", "steps", whole = true), ParamSpec("1st level", "%"), ParamSpec("2nd voice", "steps", whole = true), ParamSpec("2nd level", "%"),
         ParamSpec("3rd voice", "steps", whole = true), ParamSpec("3rd level", "%"), ParamSpec("Width", "%"), ParamSpec("Human", "%"), ParamSpec("Dry", "%"), ParamSpec("A4", "Hz"),
-    ));
+    )),
+    /** One each for as many plug-ins from other makers as a channel has room for: see Hosted.kt. */
+    Guest1("Plug-in", EffectKind.Hosted, Choices.Knobs), Guest2("Plug-in", EffectKind.Hosted, Choices.Knobs),
+    Guest3("Plug-in", EffectKind.Hosted, Choices.Knobs), Guest4("Plug-in", EffectKind.Hosted, Choices.Knobs),
+    Guest5("Plug-in", EffectKind.Hosted, Choices.Knobs), Guest6("Plug-in", EffectKind.Hosted, Choices.Knobs),
+    Guest7("Plug-in", EffectKind.Hosted, Choices.Knobs), Guest8("Plug-in", EffectKind.Hosted, Choices.Knobs);
 
     /** Whether it turns the level down, by an amount worth showing. */
     val reduces get() = this == Gate || this == Compressor || this == Limiter || this == Multiband || this == DeEsser || this == DynamicEq
@@ -215,6 +222,8 @@ data class EffectSlot(
     val type: EffectType, val bypassed: Boolean = false, val values: Map<Int, Float> = emptyMap(),
     /** File names in the capture library: of [EffectType.Neural], and [impulse] also of [EffectType.Convolution], where it is a room. */
     val capture: String? = null, val impulse: String? = null,
+    /** Of the types that are for plug-ins from other makers. */
+    val hosted: Hosted? = null,
 ) {
     val room get() = impulse.takeIf { type == EffectType.Convolution }
     val cabinet get() = impulse.takeIf { type == EffectType.Neural }
@@ -389,7 +398,7 @@ val EffectPresets: Map<EffectType, List<EffectPreset>> = mapOf(
 )
 
 /** A plug-in with the settings of [preset], or as it was added, keeping what it is connected to. */
-fun EffectSlot.with(preset: EffectPreset?) = copy(values = (preset?.values ?: newEffect(type).values) + connections)
+fun EffectSlot.with(preset: EffectPreset?) = copy(values = (preset?.values ?: newEffect(type).values) + connections, hosted = hosted?.copy(state = null))
 
 /** A plug-in as it is first added: neutral settings, whatever the engine's own defaults suit. */
 fun newEffect(type: EffectType) = when (type) {

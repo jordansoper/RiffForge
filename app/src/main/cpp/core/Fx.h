@@ -5,6 +5,7 @@
 
 #include "Dsp.h"
 #include "FxMore.h"
+#include "Guest.h"
 #include "Neural.h"
 #include "Pitch.h"
 #include "Types.h"
@@ -19,8 +20,14 @@ constexpr int kMatchBands = 14;  // of the match EQ, from 40 Hz to 16 kHz
 enum class FxType : uint8_t { Gate, Compressor, Overdrive, Amp, Eq, Chorus, Delay, Reverb, Neural,
                               Limiter, Multiband, DeEsser, Phaser, Flanger, Tremolo, Filter, Crusher, Image,
                               Gain, Tuner, Loudness, Saturator, Transient, Octaver, PitchShift, PitchCorrect, Rotary, RingMod, Exciter, GraphicEq,
-                              Convolution, DynamicEq, MatchEq, Spectral, BeatRepeat, Vocoder, Harmonizer, Count };
+                              Convolution, DynamicEq, MatchEq, Spectral, BeatRepeat, Vocoder, Harmonizer,
+                              Guest1, Guest2, Guest3, Guest4, Guest5, Guest6, Guest7, Guest8,  // plug-ins from others: see Guest.h
+                              Count };
 constexpr int kNumFx = static_cast<int>(FxType::Count);
+constexpr bool isGuest(FxType t) { return t >= FxType::Guest1 && t < FxType::Count; }
+constexpr size_t guestOf(FxType t) { return static_cast<size_t>(t) - static_cast<size_t>(FxType::Guest1); }
+static_assert(static_cast<int>(FxType::Count) - static_cast<int>(FxType::Guest1) == Guest::kSlots && Guest::kKnobs == kFxParams);
+using Guests = std::array<std::atomic<Guest*>, Guest::kSlots>;
 static_assert(kNumFx <= 64);  // one bit each in FxRack
 
 // `step`: a choice, which changes at once. All else glides, so that turning a knob is never heard as steps.
@@ -53,6 +60,12 @@ public:
         if (space != mSpace) mConv.fade = 0.f;
         mCapture = capture; mImpulse = impulse; mSpace = space;
     }
+    // Where to look for the plug-ins from others. Before the first process().
+    void setGuests(const Guests* guests) { mGuests = guests; }
+    // What those hear of the notes, and when that is. Audio thread, before process().
+    void tell(const GuestNotes* notes, const GuestTime& time) { mNotes = notes; mTime = time; }
+    // Has a plug-in that plays begin on its block, so that several of them work at once. Audio thread, before process().
+    void begin(uint64_t chain, const std::array<FxValues, kNumFx>& values, const float* l, const float* r, int n);
     void process(uint64_t chain, const std::array<FxValues, kNumFx>& values, const FxTime& time, const FxKeys& keys, float* l, float* r, int n);
 
     // How far a dynamics effect is turning the level down, in dB. Any thread.
@@ -151,10 +164,15 @@ private:
     void beatRepeat(const FxValues&, const FxTime&, float*, float*, int);
     void vocoder(const FxValues&, const float* voice, float*, float*, int);
     void harmonizer(const FxValues&, float*, float*, int);
+    void guest(FxType t, const FxValues& knobs, const FxTime& time, float* l, float* r, int n);
     void reduced(FxType t, float db) { mReduction[static_cast<size_t>(t)].store(db, std::memory_order_relaxed); }
     // Turns `phase` into where the block begins and returns how far it goes in a sample. `sync` 0 runs at `hz`.
     float sweep(double& phase, float sync, float hz, const FxTime& time) const;
 
+    const Guests* mGuests = nullptr;
+    const GuestNotes* mNotes = nullptr;
+    GuestTime mTime{};
+    Guest* mBegun = nullptr;
     float mSr = 48000.f;
     std::array<Unit, kNumFx> mUnits{};
     bool mStarted = false;

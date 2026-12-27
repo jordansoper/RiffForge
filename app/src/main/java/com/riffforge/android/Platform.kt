@@ -1,6 +1,7 @@
 package com.riffforge.platform
 
 import com.riffforge.audio.Inputs
+import com.riffforge.model.PluginFormat
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -114,6 +115,18 @@ class Host(internal val context: Context) {
     private val app by lazy { context.packageManager.getPackageInfo(context.packageName, 0) }
     val version get() = app.versionName.orEmpty()
     val facts get() = listOf("Build" to "${app.longVersionCode}", "Android" to Build.VERSION.RELEASE, "Device" to "${Build.MANUFACTURER} ${Build.MODEL}")
+}
+
+/** Android has no plug-ins of the kinds that computers have. */
+object PluginPrograms {
+    val file: File? = null
+    val formats = emptyList<PluginFormat>()
+    fun folders(f: PluginFormat) = emptyList<File>()
+    fun open(name: String, plays: Boolean, offline: Boolean) = 0L
+    fun put(target: Long, channel: Int, slot: Int, guest: Long) {}
+    fun own(guest: Long, knob: Int, value: Float) {}
+    fun late(guest: Long) = 0
+    fun close(guest: Long) {}
 }
 
 @Composable

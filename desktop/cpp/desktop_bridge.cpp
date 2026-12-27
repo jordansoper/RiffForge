@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "../../app/src/main/cpp/core/Offline.h"
 #include "AudioEngine.h"
+#include "GuestClient.h"
 
 namespace {
 // Real UTF-8, unlike what GetStringUTFChars gives, by way of Java's own conversion.
@@ -67,3 +69,19 @@ DESKTOP(void, closeSound)(JNIEnv*, jobject, jlong h) {
     ma_decoder_uninit(decoder(h));
     delete decoder(h);
 }
+
+// --- Plug-ins from others: see GuestClient.h ---
+
+// `name` is that of the memory it shares with the program that runs the plug-in. 0 if there is none to be had.
+DESKTOP(jlong, guestOpen)(JNIEnv* env, jobject, jstring name, jboolean plays, jboolean offline) {
+    try { return reinterpret_cast<jlong>(new riff::GuestClient(text(env, name), plays, offline)); } catch (const std::exception&) { return 0; }
+}
+// Has a channel of the live engine (0) or of an export use it, or with 0 for `guest` none.
+DESKTOP(void, guestPut)(JNIEnv*, jobject, jlong target, jint channel, jint slot, jlong guest) {
+    auto& core = target ? reinterpret_cast<riff::Offline*>(target)->core : riff::AudioEngine::instance().core();
+    core.setGuest(channel, slot, reinterpret_cast<riff::GuestClient*>(guest));
+}
+DESKTOP(void, guestOwn)(JNIEnv*, jobject, jlong guest, jint knob, jfloat value) { reinterpret_cast<riff::GuestClient*>(guest)->own(knob, value); }
+DESKTOP(jint, guestLate)(JNIEnv*, jobject, jlong guest) { return reinterpret_cast<riff::GuestClient*>(guest)->late(); }
+// Once no engine uses it.
+DESKTOP(void, guestClose)(JNIEnv*, jobject, jlong guest) { delete reinterpret_cast<riff::GuestClient*>(guest); }

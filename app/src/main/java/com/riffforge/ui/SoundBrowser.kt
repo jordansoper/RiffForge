@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.riffforge.audio.Guests
 import com.riffforge.model.*
 import com.riffforge.storage.SoundShelf
 import com.riffforge.storage.portable
@@ -30,7 +31,7 @@ private const val Mine = "My sounds"
 
 /** Whether every word of [search] is in what a sound is called or made of. */
 internal fun Sound.fits(search: String): Boolean {
-    val text = "$name ${instrument.label} ${group.label} ${effects.joinToString(" ") { it.type.label }}"
+    val text = "$name ${instrument.label} ${group.label} ${effects.joinToString(" ") { it.label }}"
     return search.split(' ').all { text.contains(it, ignoreCase = true) }
 }
 
@@ -60,6 +61,7 @@ fun SoundBrowser(vm: DawViewModel, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(search, { search = it.take(40) }, Modifier.fillMaxWidth(), placeholder = { Text("Search all sounds") }, singleLine = true,
                     trailingIcon = if (search.isEmpty()) null else { { TextButton({ search = "" }) { Text("Clear") } } })
+                if (Guests.here) TextToggle("Plug-in instruments…", "Instruments from other makers", false, { onClose(); vm.pluginList = true }, height = 36.dp, padding = 10.dp)
                 if (words.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     (listOf(Favourites, Mine) + SoundGroup.entries.map { it.label }).forEach { g -> TextToggle(g, "Sounds: ${g.removePrefix("★ ")}", group == g, { group = g }, height = 36.dp, padding = 10.dp) }
                 }
@@ -97,7 +99,7 @@ private fun SoundRow(s: Sound, on: Boolean, favourite: Boolean, onFavourite: () 
     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(s.name, color = color, style = MaterialTheme.typography.bodyLarge)
         Text(
-            if (s.effects.isEmpty()) "No plug-ins" else s.effects.joinToString(" → ") { it.type.label },
+            if (s.effects.isEmpty()) "No plug-ins" else s.effects.joinToString(" → ") { it.label },
             color = if (on) Color.Black.copy(alpha = 0.7f) else Studio.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

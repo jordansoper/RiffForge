@@ -24,6 +24,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riffforge.audio.AudioController
+import com.riffforge.audio.Guests
 import com.riffforge.audio.ParamRange
 import com.riffforge.model.*
 import com.riffforge.ui.theme.Studio
@@ -34,7 +35,7 @@ import kotlin.math.roundToInt
 /** How one automatable control is named, shown and scaled. */
 internal class Control(val name: String, val norm: (Float) -> Float, val value: (Float) -> Float, val text: (Float) -> String)
 
-internal fun control(target: Pair<EffectType?, Int>): Control {
+internal fun control(target: Pair<EffectType?, Int>, t: Track? = null): Control {
     val (fx, p) = target
     synthParam(target)?.let { s ->
         val range = AudioController.range(s); val section = SynthSections.first { s in it.params }
@@ -42,6 +43,7 @@ internal fun control(target: Pair<EffectType?, Int>): Control {
     }
     if (fx == null) return if (p == VolumeParam) Control("Volume", ::gainToFader, ::faderToGain) { "${gainText(it)} dB" }
     else Control("Pan", { (it + 1) / 2 }, { it * 2 - 1 }) { v -> (v * 100).roundToInt().let { if (it == 0) "C" else if (it < 0) "L${-it}" else "R$it" } }
+    if (fx.isHosted) return Control("${t?.labelOf(fx) ?: fx.label}: ${t?.paramName(fx, p) ?: fx.params[p].name}", { it.coerceIn(0f, 1f) }, { it }) { "${(it * 100).roundToInt()} %" }
     val spec = fx.params[p]; val range: ParamRange = AudioController.range(fx, p)
     return Control("${fx.label}: ${spec.name}", { toNorm(it, range, spec.log) }, { fromNorm(it, range, spec.log) }, spec::format)
 }
@@ -49,7 +51,10 @@ internal fun control(target: Pair<EffectType?, Int>): Control {
 /** Where a control sits without automation. */
 internal fun Track.resting(target: Pair<EffectType?, Int>, masterGain: Float): Float = when (val fx = target.first) {
     null -> synthParam(target)?.let { synth[it] ?: AudioController.range(it).default } ?: if (target.second == PanParam) pan else if (instrument == Instrument.Master) masterGain else gain
-    else -> effects.find { it.type == fx }?.values?.get(target.second) ?: AudioController.range(fx, target.second).default
+    else -> slotOf(fx).let { e ->
+        e?.values?.get(target.second) ?: e?.hosted?.let { h -> Guests.live.value[Guests.Key(id, fx)]?.param(h.knobs.getOrNull(target.second)?.id)?.value?.toFloat() ?: 0f }
+            ?: AudioController.range(fx, target.second).default
+    }
 }
 
 @Composable
@@ -60,7 +65,7 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
     Row(modifier, Arrangement.spacedBy(4.dp)) {
     AutoModeMenu(vm, t, 28.dp)
     Box(Modifier.weight(1f)) {
-        TextToggle(control(target).name, "Automate ${t.name}: ${control(target).name}", used, { open = true }, Modifier.fillMaxWidth(), active = Studio.track(t), height = 28.dp)
+        TextToggle(control(target, t).name, "Automate ${t.name}: ${control(target, t).name}", used, { open = true }, Modifier.fillMaxWidth(), active = Studio.track(t), height = 28.dp)
         DropdownMenu(open, { open = false }) {
             if (used) {
                 DropdownMenuItem({ Text("Clear this automation", color = Studio.Record) }, { open = false; vm.setAutomation(t, emptyList()) })
@@ -68,8 +73,8 @@ fun AutomationTarget(vm: DawViewModel, t: Track, modifier: Modifier = Modifier) 
             }
             val all = listOfNotNull<Pair<EffectType?, Int>>(null to VolumeParam, (null to PanParam).takeIf { t.instrument != Instrument.Master }) +
                 SynthSections.flatMap { t.synthParams(it) }.filter { it.spec.automatable }.map { it.target } +
-                t.effects.flatMap { e -> e.type.params.indices.filter { e.type.params[it].automatable }.map { e.type to it } }
-            all.forEach { c -> DropdownMenuItem({ Text(control(c).name + if (t.automationOf(c) != null) "  •" else "") }, { open = false; vm.automationTargets[t.id] = c }) }
+                t.effects.flatMap { e -> e.automatable().map { e.type to it } }
+            all.forEach { c -> DropdownMenuItem({ Text(control(c, t).name + if (t.automationOf(c) != null) "  •" else "") }, { open = false; vm.automationTargets[t.id] = c }) }
         }
     }
     }
@@ -103,7 +108,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport) {
                 val down = awaitFirstDown()
                 val h = vm.lineHeight.toPx(); val row = (down.position.y / h).toInt()
                 val t = vm.lines.getOrNull(row)?.track ?: return@awaitEachGesture
-                val c = control(vm.automationTarget(t))
+                val c = control(vm.automationTarget(t), t)
                 fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
                 fun value(y: Float) = c.value((1 - (y - row * h - pad) / (h - 2 * pad)).coerceIn(0f, 1f))
                 val points = t.automationOf(vm.automationTarget(t))?.points.orEmpty()
@@ -153,7 +158,7 @@ fun AutomationLanes(vm: DawViewModel, view: TimeViewport) {
         val h = vm.lineHeight.toPx(); val pad = 8.dp.toPx()
         vm.lines.forEachIndexed { row, line ->
             val t = line.track ?: return@forEachIndexed
-            val target = vm.automationTarget(t); val c = control(target); val color = Studio.track(t)
+            val target = vm.automationTarget(t); val c = control(target, t); val color = Studio.track(t)
             fun y(v: Float) = row * h + pad + (1 - c.norm(v)) * (h - 2 * pad)
             val points = t.automationOf(target)?.points.orEmpty()
             if (points.isEmpty()) {

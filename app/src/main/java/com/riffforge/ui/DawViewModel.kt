@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riffforge.audio.AudioController
 import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.audio.Guests
 import com.riffforge.audio.Inputs
 import com.riffforge.audio.MidiInputs
 import com.riffforge.audio.StreamStats
@@ -31,6 +32,7 @@ import com.riffforge.share.ShareException
 import com.riffforge.share.Shelves
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.CaptureInfo
+import com.riffforge.storage.FoundPlugin
 import com.riffforge.storage.BeatLibrary
 import com.riffforge.storage.CaptureLibrary
 import com.riffforge.storage.ChordLibrary
@@ -224,6 +226,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         AudioController.captureDir = captures.dir
         AudioController.audioDir = audio.dir
         AudioController.openPack = host::pack
+        Guests.begin(host.files); Guests.onKeep = ::keepGuest; Guests.onTrouble = { message = it }
         viewModelScope.launch { AudioController.instrumentError.collect { if (it != null) message = it } }
         store.current = projectId
         if (store.restored > 0) message = if (store.restored == 1) "A project that version 0.6 could not open is back in Projects." else "${store.restored} projects that version 0.6 could not open are back in Projects."
@@ -242,6 +245,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
             while (true) {
                 stats = AudioController.stats()
                 stats?.latencyMs?.let { latencyMs = it }
+                stats?.let { Guests.runAt(it.sampleRate) }
                 delay(1000)
             }
         }
@@ -289,12 +293,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (!monitored.all(::listens)) monitored = monitored.filterTo(HashSet(), ::listens)
         if (!armed.all(::listens)) armed = armed.filterTo(HashSet(), ::listens)
         refreshInput()
-        saveJob?.cancel()
-        val id = projectId
-        saveJob = viewModelScope.launch(Dispatchers.IO) { delay(800); store.save(id, new) }
+        saveSoon()
     }
+    private fun saveSoon() { saveJob?.cancel(); val id = projectId; val p = project; saveJob = viewModelScope.launch(Dispatchers.IO) { delay(800); store.save(id, p) } }
 
     fun saveNow() {
+        Guests.catchUp()
         val p = project
         saveJob?.cancel()
         store.save(projectId, p)
@@ -543,7 +547,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
         }
         if (chords != null) showChords = true
         project.tracks.firstOrNull { it.id !in old }?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
-        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi) pane = Pane.Plugins
+        if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi || i == Instrument.Plugin) pane = Pane.Plugins
+        if (i == Instrument.Plugin && Guests.here) pluginList = true
     }
 
     // --- The player's own sounds, chains and settings, and favourites -----------------------------------
@@ -559,7 +564,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun forgetSound(s: SavedSound) = keepAll(kept.copy(sounds = kept.sounds - s, favourites = kept.favourites - (SoundShelf.Own + s.name)))
     fun saveChain(name: String, t: Track) = keepAll(kept.copy(chains = (kept.chains.filterNot { it.name.equals(name, true) } + SavedChain(name, t.effects.map { it.portable() })).sortedBy { it.name.lowercase() }))
     fun forgetChain(c: SavedChain) = keepAll(kept.copy(chains = kept.chains - c))
-    fun saveSettings(name: String, slot: EffectSlot) = keepAll(kept.copy(settings = (kept.settings.filterNot { it.slot.type == slot.type && it.name.equals(name, true) } + SavedSettings(name, slot.portable().copy(bypassed = false))).sortedBy { it.name.lowercase() }))
+    fun saveSettings(name: String, slot: EffectSlot) = keepAll(kept.copy(settings = (kept.settings.filterNot { it.slot.sameKind(slot) && it.name.equals(name, true) } + SavedSettings(name, slot.portable().copy(bypassed = false))).sortedBy { it.name.lowercase() }))
     fun forgetSettings(s: SavedSettings) = keepAll(kept.copy(settings = kept.settings - s))
 
     // --- Loops ------------------------------------------------------------------------------------
@@ -806,7 +811,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun putEffect(from: Track, type: EffectType, to: Track, move: Boolean) {
         val before = project
         edit { it.putEffect(from.id, type, to.id, move) }
-        if (project !== before && message == null) message = "${type.label} is ${if (move) "now" else "also"} on ${to.name}."
+        if (project !== before && message == null) message = "${from.labelOf(type)} is ${if (move) "now" else "also"} on ${to.name}."
     }
 
     fun setGroupGain(g: ChannelGroup, to: Float) { if (!learn.on) edit("group${g.id}") { p -> p.updateGroup(g.id) { it.copy(gain = to) } } }
@@ -887,7 +892,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (export != null || cell != null) return
         // One alone takes in the next.
         if (chosen.size == 1 && project.joinable(chosen[0]) != null) { joinRegion(); return }
-        val p = project; val groups = merging
+        Guests.catchUp(); val p = project; val groups = merging
         if (groups.isEmpty()) { message = "Select two or more regions on the same track to merge them."; return }
         var skipped = 0
         val done = ArrayList<(Project) -> Project>(); val merged = ArrayList<Region>(); val render = ArrayList<Pair<Long, List<Region>>>()
@@ -1076,6 +1081,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Renders what is chosen into recordings, one for each track, on new tracks below. */
     fun bounce(plugins: Boolean, then: Bounced) {
+        Guests.catchUp()
         if (export != null) return
         val p = project
         val jobs = chosenRegions.filter { it.first.instrument.hasAudio }.groupBy({ it.first }, { it.second })
@@ -1120,6 +1126,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Renders tracks, plug-ins and all, into files that they play from until something about them is changed. */
     fun freeze(ids: Collection<Long>) {
+        Guests.catchUp()
         if (export != null || busy) return
         val p = project
         val jobs = ids.mapNotNull { p.track(it) }.filter { it.frozen == null && it.toFreeze().isNotEmpty() }
@@ -1403,7 +1410,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
                 val last = r.points.toMutableList()
                 val end = max(if (wrapped) project.loopEnd else now, last.last().beat + MinNoteLength)
                 val parts = r.done + Triple(last[0].beat, end, last)
-                val c = control(target)
+                val c = control(target, t)
                 q.updateTrack(id) { x ->
                     x.withAutomation(target, parts.fold(x.automationOf(target)?.points.orEmpty()) { l, (from, to, points) ->
                         l.overwritten(from, to, points.thinned(scale = c.norm), x.resting(target, q.masterGain), r.held)
@@ -1586,7 +1593,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** The running export, if any. */
     var export by mutableStateOf<AudioController.Export?>(null); private set
 
-    fun exportAudio(ref: FileRef, cycle: Boolean, bits: Int) = project.let { p -> if (cycle) exportAudio(ref, p, p.loopStart, p.loopEnd, false, bits) else exportAudio(ref, p, 0.0, p.end, true, bits) }
+    fun exportAudio(ref: FileRef, cycle: Boolean, bits: Int) = Guests.catchUp().let { project }.let { p -> if (cycle) exportAudio(ref, p, p.loopStart, p.loopEnd, false, bits) else exportAudio(ref, p, 0.0, p.end, true, bits) }
     private fun exportAudio(ref: FileRef, p: Project, from: Double, to: Double, tail: Boolean, bits: Int) {
         if (export != null) return
         stop()
@@ -1614,7 +1621,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Writes parts of the song to a new folder inside [tree]. */
     fun exportStems(tree: FileRef, kind: StemKind, cycle: Boolean, bits: Int) {
         if (export != null) return
-        stop()
+        stop(); Guests.catchUp()
         val p = project; val job = AudioController.Export()
         val stems = p.stems(kind)
         if (stems.isEmpty()) { message = "There is nothing to export: every track is empty, muted or on another device."; return }
@@ -1665,6 +1672,35 @@ class DawViewModel(private val host: Host) : ViewModel() {
                 null -> e.values
             })
         }
+    }
+
+    // --- Plug-ins from other makers ---------------------------------------------------------------
+
+    /** Whether the list of those on this computer is shown, and if so whether it is to choose what plays the track. */
+    var pluginList by mutableStateOf<Boolean?>(null)
+
+    /** Puts one on the selected track, to play it if [plays]. */
+    fun addPlugin(f: FoundPlugin, plays: Boolean) {
+        val t = track ?: return
+        if (!plays && t.freeHosted() == null) { message = "${t.name} has $MaxInserts plug-ins already."; return }
+        val new = if (plays) t.playedBy(f.hosted) else t.withHosted(f.hosted)
+        setTrack(null, t.id) { new }
+        effect = (if (plays) new.player else new.effects.last())?.type; arpOpen = false; patchOpen = false; pane = Pane.Plugins
+    }
+
+    /** What a plug-in says it is set to. The steps that can be undone take it over, as it was not they that changed it. */
+    private fun keepGuest(key: Guests.Key, f: (EffectSlot) -> EffectSlot) {
+        fun Project.kept(): Project {
+            val now = channels.find { it.id == key.channel }?.slotOf(key.type)?.takeIf { it.hosted != null } ?: return this
+            val new = f(now)
+            return if (new == now) this else updateTrack(key.channel) { t -> t.copy(effects = t.effects.map { if (it.type == key.type) new else it }) }
+        }
+        val new = project.kept()
+        if (new === project) return
+        project = new
+        for (l in listOf(undo, redo)) l.indices.forEach { l[it] = l[it].kept() }
+        if (synced) AudioController.sync(ridden())
+        saveSoon()
     }
 
     // --- Effects ----------------------------------------------------------------------------------

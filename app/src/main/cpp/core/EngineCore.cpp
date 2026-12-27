@@ -143,12 +143,20 @@ void EngineCore::makeRack(int t) {
     if (mChannels[t].fx.get()) return;
     auto r = std::make_unique<FxRack>();
     r->prepare(mSampleRate);
+    r->setGuests(&mParams[t].guests);
     mChannels[t].fx.made.store(r.release(), std::memory_order_release);
 }
 void EngineCore::setFxChain(int t, uint64_t chain) noexcept {
     if (!validChannel(t)) return;
     if (chain && !mChannels[t].fx.get()) makeRack(t);
     mParams[t].chain.store(chain, std::memory_order_release);
+}
+Guest* EngineCore::setGuest(int t, int slot, Guest* guest) {
+    if (!validChannel(t) || slot < 0 || slot >= Guest::kSlots) return guest;
+    if (guest && !mChannels[t].fx.get()) makeRack(t);
+    auto* old = mParams[t].guests[static_cast<size_t>(slot)].exchange(guest, std::memory_order_acq_rel);
+    afterRender();
+    return old;
 }
 void EngineCore::setFxParam(int t, int fx, int p, float v) noexcept {
     if (!validChannel(t) || fx < 0 || fx >= kNumFx || p < 0 || p >= kFxParams || !std::isfinite(v)) return;
@@ -215,6 +223,7 @@ void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sen
 void EngineCore::noteOn(int t, int note, float velocity, Articulation art, const Technique& technique) noexcept {
     auto& voices = mVoices[t];
     const auto type = static_cast<Instrument>(mParams[t].instrument.load(kRelaxed));
+    tell(t, GuestNote::On, note, velocity);
     if (isPatched(type)) { playPatch(type, t, note, velocity); return; }
     if (!hasVoices(type)) return;
     DrumSetting drum;
@@ -283,6 +292,7 @@ void EngineCore::playPatch(Instrument type, int t, int note, float velocity) noe
 }
 
 void EngineCore::noteOff(int t, int note, int string) noexcept {
+    tell(t, GuestNote::Off, note, 0.5f);
     auto& keys = mPressed[t];
     keys.lift(note);
     // One note at a time: the key before it, if still down, has its turn again.
@@ -297,7 +307,17 @@ void EngineCore::noteOff(int t, int note, int string) noexcept {
         if (v.active() && v.note() == note && (string == kAnyString || v.string() == string)) v.release();
 }
 
+void EngineCore::tell(int t, GuestNote::Kind kind, int key, float value) noexcept {
+    auto& h = mHosting[t];
+    if (!h.any) return;
+    if (kind == GuestNote::On) h.keys.set(static_cast<size_t>(key & 127));
+    else if (kind == GuestNote::Off) { if (!h.keys[static_cast<size_t>(key & 127)]) return; h.keys.reset(static_cast<size_t>(key & 127)); }
+    else if (kind == GuestNote::Hush) h.keys.reset();
+    h.notes.add(mFrame, kind, key, value);
+}
+
 void EngineCore::chokeAll() noexcept {
+    for (int t = 0; t < kMaxTracks; ++t) tell(t, GuestNote::Hush, 0, 0.f);
     for (auto& t : mVoices)
         for (auto& v : t)
             if (v.active()) v.choke();
@@ -566,7 +586,8 @@ void EngineCore::handle(const Event& e) noexcept {
             break;
         case Event::Type::NoteOff:
             if (validTrack(e.track)) mByHand[e.track].reset(e.note & 127);
-            if (validTrack(e.track) && !arpOff(e.track, e.note)) noteOff(e.track, e.note); break;
+            if (validTrack(e.track) && !arpOff(e.track, e.note)) noteOff(e.track, e.note);
+            break;
         case Event::Type::Play:
             chokeAll();
             releaseWheels();
@@ -742,6 +763,13 @@ void EngineCore::render(float* out, int frames, int channels, const float* input
     adoptNeural();
     mTransport.setBpm(tempo());
     refreshMeter();
+    mFrame = 0;
+    for (int t = 0; t < kMaxTracks; ++t) {
+        auto& h = mHosting[t];
+        const bool any = std::any_of(mParams[t].guests.begin(), mParams[t].guests.end(), [](const auto& g) { return g.load(kRelaxed) != nullptr; });
+        if (any && !h.any) { h.wheels = {}; h.keys.reset(); }
+        h.any = any;
+    }
     Event e;
     while (mEvents.pop(e)) handle(e);
 
@@ -775,7 +803,7 @@ void EngineCore::releaseWheels() noexcept {
 }
 
 // Works out where every track's wheels are and tells its voices.
-void EngineCore::turnWheels(double position, int frames) noexcept {
+void EngineCore::turnWheels(double position) noexcept {
     for (int t = 0; t < kMaxTracks; ++t)
         for (int k = 0; k < kWheels; ++k) mWheels[t].now[k] = mParams[t].wheels[k].load(kRelaxed);
     if (mTransport.playing()) for (const auto& lane : mSong->lanes) {
@@ -788,6 +816,11 @@ void EngineCore::turnWheels(double position, int frames) noexcept {
         auto& w = mWheels[t];
         const float bend = std::clamp(w.now[Lane::Bend], -48.f, 48.f), mod = std::clamp(std::max(w.now[Lane::Mod], w.now[Lane::Pressure]), 0.f, 1.f);
         if (awake(t)) for (auto& v : mVoices[t]) if (v.active()) v.control(bend, mod);
+        if (auto& h = mHosting[t]; h.any) {
+            const float turn = std::clamp(bend / 2.f, -1.f, 1.f);  // two semitones each way, as synthesizers have it
+            if (turn != h.wheels[0]) tell(t, GuestNote::Bend, 0, h.wheels[0] = turn);
+            if (mod != h.wheels[1]) tell(t, GuestNote::Mod, 0, h.wheels[1] = mod);
+        }
     }
 }
 
@@ -907,6 +940,19 @@ void EngineCore::loadControls(double position) noexcept {
     }
 }
 
+// Tells the plug-ins from others what they need to know, and has the instruments among them begin.
+void EngineCore::askGuests(int frames) noexcept {
+    const double bar = mClicksPerBar * mClickBeat, at = mFxTime.beat - mMeterStart;
+    const int beats = mClicksPerBar / mClicksPerBeat;
+    const GuestTime time{mFxTime.bpm, mFxTime.beat, mMeterStart + std::floor(at / bar) * bar, beats, static_cast<int>(std::lround(4.0 * beats / bar)), mFxTime.playing};
+    for (int c = 0; c < kChannels; ++c) {
+        auto* r = mChannels[c].fx.get();
+        if (!r) continue;
+        r->tell(c < kMaxTracks ? &mHosting[c].notes : nullptr, time);
+        if (c < kMaxTracks && mHosting[c].any && awake(c)) r->begin(mChannels[c].chain, mChannels[c].values, mChannels[c].left.data(), mChannels[c].right.data(), frames);
+    }
+}
+
 // Runs a track's or bus's effects and adds it to wherever it is routed.
 void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noexcept {
     auto& ch = mChannels[c];
@@ -1001,8 +1047,9 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         std::fill_n(c.right.begin(), frames, 0.f);
     }
     for (int pos = 0; pos < frames;) {
+        mFrame = pos;
         const int n = runArps(mTransport.playing() ? runDueEvents(frames - pos) : frames - pos);
-        turnWheels(mTransport.position(), n);
+        turnWheels(mTransport.position());
         for (int t = 0; t < kMaxTracks; ++t) if (awake(t))
             for (auto& v : mVoices[t]) v.render(&mChannels[t].left[pos], &mChannels[t].right[pos], n);
         renderPlayers(pos, n);
@@ -1045,6 +1092,9 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     }
 
     for (int c = 0; c < kChannels; ++c) mChannels[c].chain = mParams[c].chain.load(std::memory_order_acquire);
+    // Nobody can tell whether a plug-in that plays is about to, so it is awake for as long as there is something to play.
+    for (int t = 0; t < kMaxTracks; ++t)
+        if (mHosting[t].any && static_cast<Instrument>(mParams[t].instrument.load(kRelaxed)) == Instrument::Plugin && (mTransport.playing() || mHosting[t].keys.any() || mHosting[t].notes.count)) mChannels[t].idleFrames = 0;
     align(frames, input != nullptr);
     loadControls(mTransport.position());
     std::bitset<kMaxTracks + 1> keyed;  // 0 is one that listens to itself
@@ -1058,6 +1108,7 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     auto& master = mChannels[kMasterChannel];
     const double inc = mTransport.increment();
     mFxTime = {inc * 60.0 * mSampleRate, mTransport.position() - inc * frames, mTransport.playing()};
+    askGuests(frames);
     for (int c = 0; c < kMasterChannel; ++c) processChannel(c, frames, master.left.data(), master.right.data());
     const uint64_t chain = master.chain;
     FxTime late = mFxTime;
@@ -1068,6 +1119,8 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
     if (const int by = mTransport.playing() ? lateness() : 0; by > 0 || mClickTap.now > 0 || mClickTap.in > 0.f) mClickLate.read(mClickTap, by, mClick.data(), mSpare.data(), frames);
     if (auto* r = master.fx.get()) r->process(chain, master.values, late, keysFor(kMasterChannel, frames), master.left.data(), master.right.data(), frames);
     if (mSpectrum.watched() == kMasterChannel) mSpectrum.push(master.left.data(), master.right.data(), frames);
+
+    for (auto& h : mHosting) h.notes.count = 0;
 
     // With a limiter in charge nothing should bend, up to its ceiling. Beyond full scale there is no choice.
     bool limited = false;

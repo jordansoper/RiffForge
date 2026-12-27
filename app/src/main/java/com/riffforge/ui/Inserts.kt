@@ -25,7 +25,7 @@ fun EffectMenu(vm: DawViewModel, t: Track, e: EffectSlot, open: Boolean, onClose
         MenuItem(if (e.bypassed) "Turn on" else "Turn off") { onClose(); vm.setEffects(t.id) { l -> l.map { if (it.type == e.type) it.copy(bypassed = !it.bypassed) else it } } }
         MenuItem("Copy to another track…") { onClose(); moving = false }
         MenuItem("Move to another track…") { onClose(); moving = true }
-        DeleteItem("Remove ${e.type.label}") { onClose(); vm.setEffects(t.id) { l -> l.filter { it.type != e.type } } }
+        DeleteItem("Remove ${e.label}") { onClose(); vm.setEffects(t.id) { l -> l.filter { it.type != e.type } } }
         UndoItems(vm, onClose)
     }
     moving?.let { m -> PutEffectDialog(vm, t, e.type, m) { moving = null } }
@@ -36,12 +36,12 @@ fun EffectMenu(vm: DawViewModel, t: Track, e: EffectSlot, open: Boolean, onClose
 fun PutEffectDialog(vm: DawViewModel, from: Track, type: EffectType, move: Boolean, onClose: () -> Unit) {
     val to = vm.project.channels.filter { it.id != from.id && it.instrument.hasAudio }
     AlertDialog(
-        onClose, title = { Text("${if (move) "Move" else "Copy"} ${type.label} to") },
+        onClose, title = { Text("${if (move) "Move" else "Copy"} ${from.labelOf(type)} to") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LazyColumn(Modifier.heightIn(max = 380.dp)) {
                     items(to, { it.id }) { t ->
-                        val fits = t.takes(type); val has = t.effects.any { it.type == type }
+                        val fits = t.takes(type); val has = !type.isHosted && t.effects.any { it.type == type }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(fits, role = Role.Button) { onClose(); vm.putEffect(from, type, t, move) }.semantics(mergeDescendants = true) { contentDescription = "To ${t.name}" },
                             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,

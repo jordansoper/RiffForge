@@ -149,6 +149,7 @@ object AudioController {
         midi?.update(played(new))
         sendLoop(new)
         live.sendControls(old, new) { slot, effects -> NeuralFile.entries.forEach { want(slot, it, effects.file(it)) } }
+        Guests.sync(new)
         val played = new.tracks.flatMapTo(HashSet()) { it.sources }
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
         // Those of frozen tracks too: they are still drawn.
@@ -388,6 +389,7 @@ object AudioController {
             val h = NativeEngine.createOffline()
             if (h == 0L) return "There is not enough memory."
             synchronized(this) { handle = h; if (cancelled) NativeEngine.cancelOffline(h) }
+            val guests = Guests.Offstage(h)
             try {
                 val link = EngineLink(h)
                 var error: String? = null
@@ -399,6 +401,7 @@ object AudioController {
                 val notes = project.sampleFiles()
                 project.audioFiles().forEach { name -> NativeEngine.loadSample(File(audioDir, name).path, name in notes)?.let { error = "$name: $it" } }
                 if (error == null) error = loadInstruments(project.tracks.flatMap { it.sources })
+                if (error == null) error = guests.start(project)
                 if (error != null) return error
                 val plans = project.flexPlans()
                 synchronized(rendered) { pinned = plans.mapTo(HashSet()) { it.name } }
@@ -410,12 +413,14 @@ object AudioController {
                     if (error != null) return "${plan.file}: $error"
                 }
                 link.sendArrangement(project, audioDir) { p, plan -> plan.name to into(project, p) }
-                return NativeEngine.renderOffline(
+                error = NativeEngine.renderOffline(
                     h, file?.path.orEmpty(), from, project.tempo.seconds(to) - project.tempo.seconds(from), tail, bits,
                     slots.toIntArray(), Array(stems.size) { stems[it].path }, peaks,
                 )
+                return error ?: guests.trouble()
             } finally {
                 synchronized(this) { handle = 0L }
+                guests.end()
                 pinned = emptySet()
                 NativeEngine.destroyOffline(h)
             }

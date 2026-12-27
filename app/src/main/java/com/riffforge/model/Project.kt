@@ -20,7 +20,9 @@ enum class Instrument(val label: String) {
     SteelGuitar("Acoustic Guitar"), Ukulele("Ukulele"), Banjo("Banjo"), Cello("Solo Cello"), Erhu("Erhu"),
     SopranoSax("Soprano Saxophone"), AltoSax("Alto Saxophone"), TenorSax("Tenor Saxophone"), BaritoneSax("Baritone Saxophone"),
     Recorder("Recorder"), Harmonica("Harmonica"), Accordion("Accordion"), ChoirAah("Choir Aah"), ChoirOoh("Choir Ooh"),
-    Harpsichord("Harpsichord"), DanTranh("Dan Tranh"), Kalimba("Kalimba"), SteelDrum("Steel Drum"), Handpan("Handpan");
+    Harpsichord("Harpsichord"), DanTranh("Dan Tranh"), Kalimba("Kalimba"), SteelDrum("Steel Drum"), Handpan("Handpan"),
+    /** One from another maker plays the notes: the first of the track's plug-ins that does. */
+    Plugin("Plug-in Instrument");
 
     /** Fretted by the player: these have tunings, tab and playing techniques. */
     val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == SteelGuitar || this == UprightBass
