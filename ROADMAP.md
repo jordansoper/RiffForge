@@ -104,7 +104,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 | Keep a project the same on all your devices by itself | Logic, by iCloud | L |
 | Remember devices, so no code is needed the second time | | S |
 | Work on a song with others over the internet | Pro Tools, FL Studio | XL |
-| Play in time with other apps and devices (Ableton Link) | [Live](https://www.ableton.com/en/shop/live/) | M |
 | Open projects from other DAWs (DAWproject), and AAF | [Bitwig](https://downloads.bitwig.com/5.1.4/Release-Notes-5.1.4.html), Fender Studio Pro | L |
 | Use a tablet to control the program on a computer | Logic Remote | L |
 | Mackie and HUI control surfaces | All desktop ones | M |
@@ -121,5 +120,4 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 ## A suggested order
 
 1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
-2. **Ableton Link.** Its code is offered under GPLv2+ or a licence from Ableton, so how it can go into an MIT app has to be decided first.
-3. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.
+2. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.

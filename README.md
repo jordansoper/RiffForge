@@ -9,7 +9,7 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Flex on long recordings.** Clips longer than 4 seconds are read from storage while they play (`cpp/core/Streamer.h`), but what Flex has worked out for a region is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Flex takes files of up to 20 minutes; imports may last 2 hours.
-- **Ableton Link,** for which a licence has to be settled. MIDI clock works.
+- **Ableton Link.** It is not planned. MIDI clock keeps time with other devices.
 - **Everything about a group's fader:** it cannot be automated. A controller's knobs and lights are not moved back when something changes on the screen.
 - **Arpeggiating keys** played by hand on external MIDI tracks. Their regions are arpeggiated.
 - **Punching in by hand.** The range has to be set before recording starts.
