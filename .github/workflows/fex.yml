@@ -16,7 +16,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64
       - id: tree
         uses: actions/cache@v4
-        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh') }}" }
+        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt') }}" }
       - if: steps.tree.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; fex/build.sh work fetch

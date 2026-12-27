@@ -7,5 +7,5 @@ wined3d opengl32 vulkan-1 winevulkan avrt usp10 winspool.drv gdiplus windowscode
 psapi dbghelp imagehlp powrprof profapi userenv propsys msimg32 cfgmgr32 wintrust urlmon iertutil mpr mlang oleacc hid apisetschema wtsapi32
 mmdevapi ksuser credui normaliz oledlg msacm32 dinput8 dinput xinput1_3 xinput1_4 xinput9_1_0 shfolder windows.storage twinapi.appcore wintypes
 tzres dhcpcsvc cabinet lz32 mscoree atl atl80 atl90 atl100 atl110 msxml3 msi riched20 msftedit msls31 sxs newdev wldp mscms msdmo dsound sfc sfc_os slc
-uiautomationcore directmanipulation bluetoothapis pdh wevtapi authz threadpoolwinrt mfplat mfreadwrite rtworkq hhctrl.ocx
+uiautomationcore directmanipulation bluetoothapis pdh wevtapi authz threadpoolwinrt mfplat mfreadwrite rtworkq hhctrl.ocx advpack
 ntoskrnl.exe mountmgr.sys ndis.sys nsiproxy.sys hidclass.sys hidparse.sys

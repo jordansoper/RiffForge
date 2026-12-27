@@ -36,3 +36,9 @@ target_compile_options(riffforge PRIVATE -Wall -Wextra -Wno-missing-field-initia
 target_include_directories(riffforge PRIVATE audio)
 target_include_directories(riffforge SYSTEM PRIVATE third_party/signalsmith)
 target_link_libraries(riffforge PRIVATE nam oboe::oboe android log)
+
+# RiffForge-fex also runs Windows plug-ins: see fex/README.md.
+if(RIFF_FEX)
+  set(TOP ${CMAKE_CURRENT_LIST_DIR}/../../../..)
+  target_sources(riffforge PRIVATE jni/guests_jni.cpp ${TOP}/desktop/cpp/GuestClient.cpp ${TOP}/desktop/cpp/guest/Wire.cpp)
+endif()

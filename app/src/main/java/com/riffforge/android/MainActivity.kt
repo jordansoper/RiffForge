@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.riffforge.audio.AudioController
+import com.riffforge.platform.Wine
+import com.riffforge.platform.WithWine
 import com.riffforge.ui.DawApp
 import com.riffforge.ui.theme.RiffForgeTheme
 
@@ -14,7 +16,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         volumeControlStream = AudioManager.STREAM_MUSIC
-        setContent { RiffForgeTheme { DawApp() } }
+        Wine.begin(this)
+        setContent { RiffForgeTheme { WithWine { DawApp() } } }
     }
 
     // Exclusive streams lock other apps out of the fast path, so hold one only while visible.

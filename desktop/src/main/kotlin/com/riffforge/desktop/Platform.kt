@@ -211,6 +211,12 @@ object PluginPrograms {
         }
     }
 
+    /** Whether a plug-in's own window can be shown. */
+    const val windows = true
+    /** Starts [file] with these words. */
+    fun program(vararg words: String) = ProcessBuilder(file!!.path, *words)
+    /** What a new one shares memory by. */
+    fun wire(name: String) = name
     fun open(name: String, plays: Boolean, offline: Boolean) = NativeDesktop.guestOpen(name, plays, offline)
     fun put(target: Long, channel: Int, slot: Int, guest: Long) = NativeDesktop.guestPut(target, channel, slot, guest)
     fun own(guest: Long, knob: Int, value: Float) = NativeDesktop.guestOwn(guest, knob, value)

@@ -117,16 +117,21 @@ class Host(internal val context: Context) {
     val facts get() = listOf("Build" to "${app.longVersionCode}", "Android" to Build.VERSION.RELEASE, "Device" to "${Build.MANUFACTURER} ${Build.MODEL}")
 }
 
-/** Android has no plug-ins of the kinds that computers have. */
+/** Runs plug-ins from other makers: those for Windows, in Wine, and only in RiffForge-fex. The app itself has none of this. */
 object PluginPrograms {
-    val file: File? = null
-    val formats = emptyList<PluginFormat>()
-    fun folders(f: PluginFormat) = emptyList<File>()
-    fun open(name: String, plays: Boolean, offline: Boolean) = 0L
-    fun put(target: Long, channel: Int, slot: Int, guest: Long) {}
-    fun own(guest: Long, knob: Int, value: Float) {}
-    fun late(guest: Long) = 0
-    fun close(guest: Long) {}
+    val file: File? get() = Wine.loader
+    /** Nothing here could show one. */
+    const val windows = false
+    val formats get() = if (file == null) emptyList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)
+    fun folders(f: PluginFormat) = if (file == null) emptyList() else listOf(Wine.own, Wine.added)
+    fun program(vararg words: String) = Wine.program(*words)
+    /** What a new one shares memory by. */
+    fun wire(name: String) = File(Wine.wires, name).path
+    fun open(name: String, plays: Boolean, offline: Boolean) = if (file == null) 0L else NativeGuests.open(name, plays, offline)
+    fun put(target: Long, channel: Int, slot: Int, guest: Long) { if (file != null) NativeGuests.put(target, channel, slot, guest) }
+    fun own(guest: Long, knob: Int, value: Float) { if (file != null) NativeGuests.own(guest, knob, value) }
+    fun late(guest: Long) = if (file == null) 0 else NativeGuests.late(guest)
+    fun close(guest: Long) { if (file != null) NativeGuests.close(guest) }
 }
 
 @Composable

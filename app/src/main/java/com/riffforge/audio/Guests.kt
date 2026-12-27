@@ -37,11 +37,11 @@ private class GuestProgram(what: Hosted, path: String, title: String, offline: B
     @Volatile private var over = false
 
     init {
-        val wire = "rf" + Random.nextLong(Long.MAX_VALUE).toString(36)
+        val wire = PluginPrograms.wire("rf" + Random.nextLong(Long.MAX_VALUE).toString(36))
         handle = PluginPrograms.open(wire, what.plays, offline)
         if (handle == 0L) throw IOException("There is no memory to share with it.")
         process = try {
-            ProcessBuilder(PluginPrograms.file!!.path, "run", what.format.key, path, what.id, wire, title).redirectError(ProcessBuilder.Redirect.to(Nowhere)).start()
+            PluginPrograms.program("run", what.format.key, path, what.id, wire, title).redirectError(ProcessBuilder.Redirect.to(Nowhere)).start()
         } catch (e: IOException) { PluginPrograms.close(handle); throw e }
         // A plug-in that hangs does not read either, and must not stop anyone who tells it something.
         Thread {
@@ -239,7 +239,7 @@ object Guests {
     private fun hear(l: Live, w: List<String>) {
         fun at(i: Int) = w.getOrNull(i).orEmpty()
         when (w[0]) {
-            "ready" -> { l.state.value = Status.Running; l.late.value = at(1).toIntOrNull() ?: 0; l.paged.value = at(2) == "1"; if (l.known == null) saveSoon(l) }
+            "ready" -> { l.state.value = Status.Running; l.late.value = at(1).toIntOrNull() ?: 0; l.paged.value = PluginPrograms.windows && at(2) == "1"; if (l.known == null) saveSoon(l) }
             "latency" -> l.late.value = at(1).toIntOrNull() ?: 0
             "params" -> l.hanging = emptyList()
             "param" -> l.hanging = l.hanging.orEmpty() + GuestParam(at(1), at(2), at(3), at(4).toDoubleOrNull() ?: 0.0, at(5).toDoubleOrNull() ?: 0.0, at(6).toIntOrNull() ?: 0, at(7))

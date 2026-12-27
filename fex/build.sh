@@ -40,9 +40,12 @@ windows() {
     --with-wine-tools="$W/b-tools" --enable-archs=arm64ec,aarch64 --disable-tests --disable-wineandroid.drv --prefix=/wine --exec-prefix=/wine \
     --without-x --without-freetype --without-opengl --without-vulkan --without-gnutls --without-gstreamer --without-unwind --without-ffmpeg --without-cups --without-dbus > configure.log 2>&1
   local all=(loader/wine server/wineserver loader/wine.inf nls/all)
-  for d in $(grep -v '^#' "$here/parts.txt"); do all+=("dlls/$d/all"); done
-  for p in wineboot services winedevice explorer rundll32 svchost conhost cmd start plugplay rpcss reg regsvr32 control; do all+=("programs/$p/all"); done
+  for d in $(parts); do all+=("$d/all"); done
   make -j$jobs "${all[@]}" > make.log 2>&1 || { grep -n 'error:\|\*\*\*' make.log | head -20; return 1; }
+}
+parts() {
+  sed '/^#/d' "$here/parts.txt" | xargs printf 'dlls/%s\n'
+  printf 'programs/%s\n' wineboot services winedevice explorer rundll32 svchost conhost cmd start plugplay rpcss reg regsvr32 control
 }
 own() {  # RiffForge's host, and plug-ins to test with
   step own; paths; cd "$repo"; mkdir -p "$W/x64"
@@ -50,6 +53,7 @@ own() {  # RiffForge's host, and plug-ins to test with
   $cxx -O2 -mwindows desktop/cpp/guest/{main,Wire,Clap,Vst3,DeskWin}.cpp -o "$W/x64/riffforge-plugin.exe" -lole32 -lavrt -luser32 -lshell32 &
   $cxx -O2 -shared desktop/cpp/guest/tests/TestPlugin.cpp -o "$W/x64/riffforge-test.clap" &
   $cxx -O3 -ffast-math -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load.clap" &
+  $cxx -O3 -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load-plain.clap" &  # without the old instructions that fast maths brings
   aarch64-linux-android29-clang++ -std=c++20 -O2 -static-libstdc++ fex/bench.cpp desktop/cpp/GuestClient.cpp desktop/cpp/guest/Wire.cpp -o "$W/bench" &
   aarch64-linux-android29-clang -O2 fex/jail.c -o "$W/jail" &
   x86_64-w64-mingw32-gcc -O2 -s fex/hello.c -o "$W/x64/hello.exe" &
@@ -59,10 +63,10 @@ own() {  # RiffForge's host, and plug-ins to test with
 collect() {
   step collect; paths; local T="$W/tree"; rm -rf "$T"; mkdir -p "$T"/bin "$T"/lib/wine/aarch64-{unix,windows} "$T"/share/wine/{nls,fonts}; cd "$W/b-wine"
   local f
-  find dlls programs -path '*aarch64-windows/*' \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' -o -name '*.ocx' \) | while read -r f; do aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/$(basename "$f")" "$f"; done
-  for f in $(find dlls -maxdepth 2 -name '*.so'); do llvm-strip -o "$T/lib/wine/aarch64-unix/$(basename "$f")" "$f"; done
+for f in $(parts); do for f in "$f"/aarch64-windows/*.{dll,exe,drv,sys,ocx}; do [ -f "$f" ] && aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/$(basename "$f")" "$f"; done; done
+  for f in $(parts); do for f in "$f"/*.so; do [ -f "$f" ] && llvm-strip -o "$T/lib/wine/aarch64-unix/$(basename "$f")" "$f"; done; done
   llvm-strip -o "$T/bin/wine" loader/wine; llvm-strip -o "$T/bin/wineserver" server/wineserver
-  cp loader/wine.inf "$T/share/wine/"; cp -L ../wine/nls/*.nls "$T/share/wine/nls/"
+  cp loader/wine.inf "$T/share/wine/"; cp "$W"/wine/nls/*.nls "$T/share/wine/nls/"
   # Wine looks for the emulator under the name it has on Windows.
   aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/xtajit64.dll" "$W/b-fex/Bin/libarm64ecfex.dll"
 }

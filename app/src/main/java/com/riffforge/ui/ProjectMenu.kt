@@ -47,6 +47,7 @@ fun ProjectMenu(vm: DawViewModel) {
             DropdownMenuItem({ Text("Metronome…") }, { open = false; click = true })
             DropdownMenuItem({ Text("MIDI learn") }, { open = false; vm.learn.listen(true) })
             DropdownMenuItem({ Text("MIDI clock…") }, { open = false; clock = true })
+            PlatformMenu { open = false }
             DropdownMenuItem({ Text("Settings") }, { open = false; settings = true })
         }
     }

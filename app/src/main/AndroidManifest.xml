@@ -13,7 +13,7 @@
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${label}"
         android:theme="@style/Theme.RiffForge">
         <!-- configChanges: folding must not recreate the activity, which would cut the audio. -->
         <activity

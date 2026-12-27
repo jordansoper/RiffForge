@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The folder that fex/pack.sh made. With it this builds RiffForge-fex, a second app which also runs Windows plug-ins.
+val fex = providers.gradleProperty("riffforge.fex").orNull
+
 android {
     namespace = "com.riffforge"
     compileSdk {
@@ -12,7 +15,8 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "com.riffforge"
+        applicationId = if (fex == null) "com.riffforge" else "com.riffforge.fex"
+        manifestPlaceholders["label"] = if (fex == null) "@string/app_name" else "RiffForge-fex"
         minSdk = 29 // clear of the Android 8.0 AAudio bugs, so forcing AAudio is safe
         targetSdk = 37
         versionCode = providers.gradleProperty("riffforge.build").get().toInt()
@@ -20,9 +24,14 @@ android {
 
         externalNativeBuild {
             // Oboe's prefab package links the shared C++ runtime.
-            cmake { arguments += "-DANDROID_STL=c++_shared" }
+            cmake { arguments += "-DANDROID_STL=c++_shared"; if (fex != null) arguments += "-DRIFF_FEX=ON" }
         }
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") } // device + emulator
+        ndk { abiFilters += if (fex == null) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") } // device + emulator
+    }
+    if (fex != null) {
+        sourceSets["main"].jniLibs.srcDir("$fex/jniLibs")
+        sourceSets["main"].assets.srcDir("$fex/assets")
+        packaging.jniLibs.useLegacyPackaging = true // a program can only be run from the folder that libraries are unpacked to
     }
 
     buildTypes {

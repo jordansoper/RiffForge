@@ -49,3 +49,8 @@ private fun Choice(name: String, now: String, all: List<Pair<String, String>>, o
         DropdownMenu(open, { open = false }) { all.forEach { (id, label) -> DropdownMenuItem({ Text(label) }, { open = false; chosen = id; onChoose(id) }) } }
     }
 }
+
+/** Android has something of its own in the project menu. */
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun PlatformMenu(close: () -> Unit) {}

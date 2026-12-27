@@ -43,7 +43,7 @@ int main(int n, char** all) {
     const std::string id = std::to_string(getpid()), a = dir + "/wa" + id, b = dir + "/wb" + id;
     GuestClient plays(a, true, false), effect(b, false, false);
     tell[0] = start(all[5], a); tell[1] = start(all[6], b);
-    for (int i = 0; i < 3000 && !(plays.ready() && effect.ready()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    for (int i = 0; i < 1000 && !(plays.ready() && effect.ready()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if (!plays.ready() || !effect.ready()) { std::puts("They did not start."); return 1; }
     std::puts("Started."); std::fflush(stdout);
     sched_param how{}; how.sched_priority = 2;
