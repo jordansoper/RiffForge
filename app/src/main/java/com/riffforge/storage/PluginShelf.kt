@@ -61,7 +61,7 @@ class PluginShelf(private val file: File) {
         report(if (f == PluginFormat.Au) f.label + "s" else File(path).name)
         val found = ArrayList<FoundPlugin>(); var error: String? = "It stopped working."
         try {
-            val p = PluginPrograms.program("scan", f.key, path).redirectError(ProcessBuilder.Redirect.to(Nowhere)).start()
+            val p = PluginPrograms.program("scan", f.key, path).redirectError(PluginPrograms.log).start()
             val reader = Thread {
                 runCatching {
                     p.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { line ->
@@ -74,6 +74,7 @@ class PluginShelf(private val file: File) {
             p.outputStream.close()
             if (!p.waitFor(if (f == PluginFormat.Au) 60 else 20, TimeUnit.SECONDS)) { p.destroyForcibly(); error = "It took too long." }
             reader.join(2000)
+            if (error != null) PluginPrograms.gone(File(path).name, p)
         } catch (e: IOException) { error = e.message }
         return ScannedFile(f, path, time, found.toList(), error)
     }

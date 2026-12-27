@@ -32,7 +32,8 @@ object Wine {
         if (context != null) return
         context = c.applicationContext
         loader = context!!.applicationInfo.nativeLibraryDir?.let { File(it, "libwine.so") }?.takeIf { it.exists() }
-        if (loader != null) wires.listFiles()?.forEach { it.delete() }  // of a run that was cut short
+        if (loader == null) return
+        log.delete(); wires.listFiles()?.forEach { it.delete() }  // of a run that was cut short
     }
 
     private val made get() = context!!.packageManager.getPackageInfo(context!!.packageName, 0).lastUpdateTime.toString()
@@ -89,6 +90,8 @@ object Wine {
 
     /** Has Wine stay for a while after its last program, as it takes seconds to start. */
     private fun keep() { try { ProcessBuilder(server.path, "-p120").at().redirectErrorStream(true).redirectOutput(File("/dev/null")).start() } catch (e: IOException) { logError("Wine's server did not start", e) } }
+
+    fun note(what: String) { runCatching { log.appendText(what + "\n") } }
 
     fun stop() {
         if (!File(prefix, "system.reg").exists()) return

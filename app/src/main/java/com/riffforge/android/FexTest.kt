@@ -1,6 +1,8 @@
 package com.riffforge.platform
 
 import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,7 +66,6 @@ internal object FexTest {
         try {
             withContext(Dispatchers.IO) {
                 stage = "Starting Wine…"
-                log.delete()
                 val begun = System.nanoTime()
                 for (p in listOf(plays, effect)) {
                     val wire = File(Wine.wires, "test${System.nanoTime()}").path
@@ -126,8 +127,14 @@ internal object FexTest {
         appendLine("RiffForge-fex ${host.version}, ${Build.MANUFACTURER} ${Build.MODEL}, ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}, Android ${Build.VERSION.RELEASE}")
         appendLine(names); trouble?.let { appendLine("Trouble: $it") }
         reading?.let { r -> lines(r).forEach { (a, b) -> appendLine("$a: $b") }; verdict(r).forEach { (a, b) -> appendLine("${if (b) "yes" else "NO"}: $a") } }
-        val said = runCatching { Wine.log.readLines() }.getOrDefault(emptyList())
-        if (trouble != null) { appendLine("---"); said.takeLast(40).forEach { appendLine(it.take(300)) } }
+        val failed = Guests.list.value.files.filter { it.error != null }
+        failed.forEach { appendLine("${File(it.path).name}: ${it.error}") }
+        if (trouble == null && reading != null && failed.isEmpty()) return@buildString
+        // Why it did not work is for the most part said by Wine, and by Android about programs that crashed.
+        appendLine("--- pages of ${Os.sysconf(OsConstants._SC_PAGESIZE)}, ${Os.uname().release}, processors ${File("/sys/devices/system/cpu/online").runCatching { readText().trim() }.getOrDefault("hidden")}")
+        runCatching { Wine.log.readLines() }.getOrDefault(emptyList()).takeLast(40).forEach { appendLine(it.take(300)) }
+        appendLine("--- Android")
+        runCatching { ProcessBuilder("logcat", "-d", "-v", "brief", "-t", "60", "*:W").redirectErrorStream(true).start().inputStream.bufferedReader().readLines() }.getOrDefault(emptyList()).takeLast(60).forEach { appendLine(it.take(300)) }
     }
 }
 
@@ -187,8 +194,9 @@ internal fun FexDialog(onClose: () -> Unit) {
                         if (a != null && b != null && scanning == null) for ((what, long) in listOf("Test 1 minute" to 60, "Test 10 minutes" to 600)) TextToggle(what, what, false, { job = scope.launch { FexTest.run(a, b, long) } }, height = 40.dp, padding = 14.dp)
                         TextToggle("Add a plug-in…", "Add a Windows plug-in", false, add, height = 40.dp, padding = 14.dp)
                     }
-                    if (!FexTest.running && (FexTest.reading != null || FexTest.trouble != null)) TextToggle("Copy the report", "Copy the report", false, {
-                        scope.launch { clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("RiffForge-fex", FexTest.report(host)))); toast("Copied.") }
+                    if (!FexTest.running && scanning == null && failed.isNotEmpty()) TextToggle("Look again", "Look into the plug-ins again", false, { Guests.scan(true) }, height = 40.dp, padding = 14.dp)
+                    if (!FexTest.running && (FexTest.reading != null || FexTest.trouble != null || failed.isNotEmpty())) TextToggle("Copy the report", "Copy the report", false, {
+                        scope.launch { val report = withContext(Dispatchers.IO) { FexTest.report(host) }; clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("RiffForge-fex", report))); toast("Copied.") }
                     }, height = 40.dp, padding = 14.dp)
                 }
                 FexTest.stage?.let { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text(it) } }

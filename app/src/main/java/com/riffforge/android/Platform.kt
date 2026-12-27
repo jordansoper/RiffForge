@@ -125,6 +125,9 @@ object PluginPrograms {
     val formats get() = if (file == null) emptyList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)
     fun folders(f: PluginFormat) = if (file == null) emptyList() else listOf(Wine.own, Wine.added)
     fun program(vararg words: String) = Wine.program(*words)
+    /** Where they complain to. */
+    val log: ProcessBuilder.Redirect get() = ProcessBuilder.Redirect.appendTo(Wine.log)
+    fun gone(name: String, p: Process) = Wine.note("$name ended with ${if (p.isAlive) "nothing" else "${p.exitValue()}"}")
     /** What a new one shares memory by. */
     fun wire(name: String) = File(Wine.wires, name).path
     fun open(name: String, plays: Boolean, offline: Boolean) = if (file == null) 0L else NativeGuests.open(name, plays, offline)

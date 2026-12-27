@@ -11,6 +11,7 @@ import androidx.compose.ui.res.loadXmlImageVector
 import androidx.compose.ui.unit.Density
 import com.riffforge.Build
 import com.riffforge.R
+import com.riffforge.storage.Nowhere
 import com.riffforge.storage.LibraryRate
 import com.riffforge.storage.MaxSeconds
 import com.riffforge.storage.Resampler
@@ -215,6 +216,9 @@ object PluginPrograms {
     const val windows = true
     /** Starts [file] with these words. */
     fun program(vararg words: String) = ProcessBuilder(file!!.path, *words)
+    /** Where they complain to. */
+    val log: ProcessBuilder.Redirect get() = ProcessBuilder.Redirect.to(Nowhere)
+    fun gone(name: String, p: Process) {}
     /** What a new one shares memory by. */
     fun wire(name: String) = name
     fun open(name: String, plays: Boolean, offline: Boolean) = NativeDesktop.guestOpen(name, plays, offline)

@@ -4,7 +4,6 @@ import com.riffforge.model.*
 import com.riffforge.platform.PluginPrograms
 import com.riffforge.platform.logError
 import com.riffforge.storage.FoundPlugin
-import com.riffforge.storage.Nowhere
 import com.riffforge.storage.PluginList
 import com.riffforge.storage.PluginShelf
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +40,7 @@ private class GuestProgram(what: Hosted, path: String, title: String, offline: B
         handle = PluginPrograms.open(wire, what.plays, offline)
         if (handle == 0L) throw IOException("There is no memory to share with it.")
         process = try {
-            PluginPrograms.program("run", what.format.key, path, what.id, wire, title).redirectError(ProcessBuilder.Redirect.to(Nowhere)).start()
+            PluginPrograms.program("run", what.format.key, path, what.id, wire, title).redirectError(PluginPrograms.log).start()
         } catch (e: IOException) { PluginPrograms.close(handle); throw e }
         // A plug-in that hangs does not read either, and must not stop anyone who tells it something.
         Thread {

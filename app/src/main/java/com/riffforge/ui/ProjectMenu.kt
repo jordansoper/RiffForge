@@ -93,7 +93,7 @@ private fun ExportDialog(vm: DawViewModel, visible: Boolean, onClose: () -> Unit
 @Composable
 internal fun LicencesDialog(onClose: () -> Unit) {
     val assets = rememberHost()
-    val lines = remember { assets.open("licences.txt").bufferedReader().use { it.readText() }.split("\n\n") }
+    val lines = remember { assets.assets("").filter { it.startsWith("licences") }.sortedByDescending { it == "licences.txt" }.flatMap { f -> assets.open(f).bufferedReader().use { it.readText() }.split("\n\n") } }
     AlertDialog(
         onClose, title = { Text("Open-source licences") },
         text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(lines) { Text(it, style = MaterialTheme.typography.bodySmall) } } },

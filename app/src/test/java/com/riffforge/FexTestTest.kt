@@ -1,7 +1,9 @@
 package com.riffforge
 
 import com.riffforge.platform.*
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
+import com.riffforge.ui.theme.RiffForgeTheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,6 +19,14 @@ class FexTestTest : AppTest() {
         assertTrue(FexTest.verdict(reading()).all { it.second })
         assertEquals(listOf(false, true, true), FexTest.verdict(reading(gaps = 1.0)).map { it.second })
         assertEquals(listOf(true, false, true), FexTest.verdict(reading(nearly = 50.0)).map { it.second })
+    }
+    @Test fun `the page shows what was measured`() {
+        try {
+            app.activity.runOnUiThread { FexTest.reading = reading(gaps = 2.0); FexTest.over = true; app.activity.setContent { RiffForgeTheme { FexDialog {} } } }
+            settle()
+            app.onNodeWithText("✗ No gaps").assertExists(); app.onNodeWithText("✓ Less than half of the time for each block").assertExists(); app.onNodeWithText("Copy the report").assertExists()
+            picture("fex test", app.onNode(isDialog()))
+        } finally { FexTest.reading = null; FexTest.over = false }
     }
     @Test fun `paths are given as Windows has them`() {
         assertEquals("Z:\\data\\a b\\c.vst3", Wine.windows("/data/a b/c.vst3")); assertEquals("clap", Wine.windows("clap"))

@@ -88,7 +88,12 @@ int run() {
 int every(int ms, std::function<void()> f) { gTimers[++gNext] = std::move(f); SetTimer(gHidden, static_cast<UINT_PTR>(gNext), static_cast<UINT>(ms), nullptr); return gNext; }
 int watch(int, std::function<void()>) { return ++gNext; }
 void drop(int id) { if (gTimers.erase(id)) KillTimer(gHidden, static_cast<UINT_PTR>(id)); }
-void urgent() { DWORD task = 0; if (!AvSetMmThreadCharacteristicsW(L"Pro Audio", &task)) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); }
+void urgent() {
+    DWORD task = 0;
+    // Wine says yes to the first and does nothing.
+    const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (wine || !AvSetMmThreadCharacteristicsW(L"Pro Audio", &task)) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+}
 std::unique_ptr<Window> window(int width, int height, bool) { return std::make_unique<WinWindow>(width, height); }
 
 Library::Library(const std::string& path) {

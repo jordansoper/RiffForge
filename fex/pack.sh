@@ -14,6 +14,18 @@ def add(path, name):  # the same bytes make the same zip
 def folder(name): z.writestr(zipfile.ZipInfo(name + '/', (2026, 1, 1, 0, 0, 0)), b'')
 def walk(top):
     for d, ds, fs in os.walk(top): ds.sort(); yield d, sorted(fs), ds
+# The licences that go with it, which the app shows after its own.
+libs = 'compiler-rt ffmpeg jpeg lcms2 mpg123 musl png symcrypt tiff vkd3d xml2 xslt zlib'.split()
+texts = [('WINE 11.23, which runs Windows programs. Changed for RiffForge-fex by fex/wine.patch.\nIts source: https://github.com/wine-mirror/wine/tree/wine-11.23\nThe changes, and how to build it: https://github.com/jordansoper/RiffForge/tree/claude/fex/fex\nGNU Lesser General Public License, version 2.1 or later:', ['wine/LICENSE', 'wine/COPYING.LIB']),
+    ('FEX 2612.1, which runs programs for Intel processors on ARM ones: https://github.com/FEX-Emu/FEX', ['FEX/LICENSE'] + ['FEX/External/' + f for f in ('cephes/LICENSE', 'fmt/LICENSE', 'range-v3/LICENSE.txt', 'rpmalloc/LICENSE', 'tiny-json/LICENSE', 'unordered_dense/LICENSE', 'xxhash/LICENSE')]),
+    ('LLVM-MINGW, parts of which are in both: https://github.com/mstorsjo/llvm-mingw', ['mingw/LICENSE.TXT'])]
+for l in libs:
+    f = [f for f in sorted(os.listdir(f'{work}/wine/libs/{l}')) if f.upper().startswith(('LICEN', 'COPYING', 'COPYRIGHT'))]
+    texts.append((f'{l.upper()}, in Wine', [f'wine/libs/{l}/{x}' for x in f]))
+with open(os.path.dirname(out) + '/licences-fex.txt', 'w') as o:
+    for head, files in texts:
+        o.write('\n\n' + head)
+        for f in files: o.write('\n\n' + open(f'{work}/{f}', errors='replace').read().replace('\r', '').replace('\f', '').strip())
 for part in ('lib', 'share'):
     for d, fs, _ in walk(f'{work}/tree/{part}'):
         for f in fs: add(f'{d}/{f}', os.path.relpath(f'{d}/{f}', f'{work}/tree'))
