@@ -79,6 +79,34 @@ abstract class RegionMenuTests(private val name: String) : AppTest() {
         app.runOnUiThread { vm.automating = true; vm.showGrid(true) }; settle(); tap("Select regions"); assertFalse(vm.automating || vm.gridShown); lanes.assertExists()
     }
 
+    @Test fun cutAndMerged() {
+        fresh(); val d = app.density.density
+        if (name == "wide") tap("Scissors") else menu("Scissors…")
+        assertTrue(vm.scissors); val length = first().length
+        // Aimed by sliding, and cut where it is let go.
+        lanes.performTouchInput { down(at(0, 20f)); moveBy(Offset(12f, 0f) * d); moveBy(Offset(14f, 0f) * d) }; app.mainClock.advanceTimeByFrame(); picture("region-scissors-$name")
+        assertEquals("not yet", 1, vm.project.tracks[0].regions.size); lanes.performTouchInput { up() }; settle()
+        assertEquals(listOf(0.0, 2.0), vm.project.tracks[0].regions.map { it.start }.sorted()); tap("Undo"); assertEquals(length, first().length, 0.0)
+        tap("Cut into equal parts"); lanes.performTouchInput { click(at(0, 44f)) }; settle(); assertEquals(4, vm.project.tracks[0].regions.size)
+        lanes.performTouchInput { click(at(0, 200f)) }; settle(); assertEquals("beside them nothing happens", 4, vm.project.tracks[0].regions.size)
+        tap("Put the scissors away"); assertFalse(vm.scissors || vm.cutEqually)
+        // All of them on both tracks: one is left on each that had several.
+        app.runOnUiThread { vm.startPicking(); vm.pickAll() }; settle(); assertTrue(vm.canMerge)
+        if (name == "wide") tap("Merge the selected regions") else { tap("Options for the selected regions"); tap("Merge regions") }
+        assertEquals(listOf(1, 1), vm.project.tracks.map { it.regions.size }); assertEquals(length, first().length, 0.0); assertEquals(2, vm.picked!!.size); picture("region-merged-$name")
+        SilentEngine.position = 2.0; app.runOnUiThread { vm.seek(2.0) }; settle(); app.runOnUiThread { vm.splitRegion() }; settle()
+        assertEquals("both at the playhead", listOf(2, 2), vm.project.tracks.map { it.regions.size }); assertEquals(4, vm.picked!!.size)
+        app.runOnUiThread { vm.stopPicking(); vm.selectRegion(first().id); vm.mergeRegions() }; settle(); assertEquals("one takes in the next", listOf(1, 2), vm.project.tracks.map { it.regions.size })
+    }
+
+    @Test fun recordingsAreMixedIntoOne() {
+        fresh()
+        app.runOnUiThread { vm.edit { p -> p.addTrack(Instrument.Audio).let { q -> q.addClip(q.tracks[2].id, AudioClip("A.wav"), 0.0, 1.0).addClip(q.tracks[2].id, AudioClip("B.wav"), 4.0, 1.0) } }; vm.startPicking(); vm.pickThese(vm.project.tracks[2].regions.map { it.id }.toSet()); vm.mergeRegions() }
+        waitFor { vm.export == null && vm.project.tracks[2].regions.size == 1 }
+        assertEquals("Audio merged.wav", first(2).clip!!.file); assertEquals(6.0, first(2).length, 1e-6); assertEquals(setOf(first(2).id), vm.picked)
+        tap("Undo"); assertEquals(listOf("A.wav", "B.wav"), vm.project.tracks[2].regions.map { it.clip!!.file })
+    }
+
     @Test fun bouncedToATrackBelow() {
         fresh()
         menu("Bounce and export  ›", "Bounce in place…"); picture("region-bounce-$name", app.onNode(isDialog())); press("Bounce")
@@ -104,3 +132,10 @@ abstract class RegionMenuTests(private val name: String) : AppTest() {
 class RegionMenuTest : RegionMenuTests("wide")
 @Config(qualifiers = "w384dp-h832dp-xhdpi")
 class FoldedRegionMenuTest : RegionMenuTests("folded")
+@Config(qualifiers = "w620dp-h900dp-xhdpi")
+class MediumBarsTest : AppTest() {
+    @Test fun nothingIsSqueezed() {
+        press("Cancel"); app.runOnUiThread { vm.edit { it.addTrack(Instrument.Piano).let { p -> p.addRegion(p.tracks[0].id, 0.0, 4.0) } }; vm.startPicking(); vm.pickAll() }; settle(); picture("region-pick-medium")
+        for (b in listOf("Merge the selected regions", "Stop selecting regions", "Redo")) app.onNodeWithContentDescription(b).assertIsDisplayed().getUnclippedBoundsInRoot().let { assertTrue(b, (it.right - it.left).value >= 38f) }
+    }
+}

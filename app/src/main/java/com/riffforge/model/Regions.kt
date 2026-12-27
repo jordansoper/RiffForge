@@ -107,6 +107,51 @@ fun Project.filesOf(id: Long): Map<String, Double> = regionOf(id)?.let { r ->
     (listOfNotNull(r.clip?.let { it.file to it.last(tempo, r.start, r.length) }) + r.takes.mapNotNull { t -> t.clip?.let { it.file to it.last(tempo, r.start + t.start, t.length) } }).groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
 }.orEmpty()
 
+// --- Cutting and merging ----------------------------------------------------------------------------------
+
+/** How many regions one can be cut into at once. */
+const val MaxPieces = 128
+
+/** Where a region is cut into equal parts, each as long as the first. None if there would be too many. */
+fun Region.cuts(first: Double): List<Double> =
+    if (first < MinNoteLength || length / first > MaxPieces) emptyList() else generateSequence(1) { it + 1 }.map { start + it * first }.takeWhile { it < end - MinNoteLength }.toList()
+
+/** From the last cut to the first, as what is left of a cut keeps its id. */
+fun Project.divideRegion(id: Long, first: Double): Project = regionOf(id)?.cuts(first).orEmpty().reversed().fold(this) { p, at -> p.splitRegion(id, at) }
+
+/**
+ * Makes one region out of several with notes on one track, named and coloured like the first. What is muted among
+ * others that are not becomes muted notes, so it sounds as it did.
+ */
+fun Project.mergeNotes(ids: Collection<Long>): Project {
+    val all = placed(ids).takeIf { l -> l.size > 1 && l.none { it.second.isAudio } && l.all { it.first.id == l[0].first.id } }?.map { it.second } ?: return this
+    val first = all[0]; val end = all.maxOf { it.end }; val silent = all.all { it.muted }
+    val rest = deleteRegions(all.drop(1).map { it.id })
+    // The same player or chords all the way are still that.
+    if ((first.session != null || first.motion != null) && all.all { it.session == first.session && it.motion == first.motion && it.muted == first.muted && it.wheels.isEmpty() && !it.isFolder } && all.zipWithNext().all { (a, b) -> kotlin.math.abs(b.start - a.end) < Eps })
+        return rest.updateRegion(first.id) { it.copy(length = end - first.start) }
+    var next = nextId
+    val notes = all.flatMap { r -> r.notes.filter { it.start < r.length - Eps }.map { n ->
+        n.copy(id = next++, start = r.start - first.start + n.start, length = max(MinNoteLength, min(n.length, r.length - n.start)), muted = n.muted || r.muted && !silent)
+    } }.sortedBy { it.start }
+    val moving = all.filter { silent || !it.muted }
+    // Where regions overlap, the later one has the wheels.
+    val wheels = strung(moving.mapIndexed { i, r -> Triple(r.start - first.start, min(r.end, moving.getOrNull(i + 1)?.start ?: r.end) - first.start, r.wheels) }.filter { (a, b) -> b - a > Eps })
+    return rest.updateRegion(first.id) { Region(first.id, first.start, end - first.start, notes, wheels = wheels, muted = silent, name = first.name, color = first.color) }.copy(nextId = next)
+}
+
+/** Audio that carries straight on in one file all the way, as after a cut, is one region again. Null if it is not. */
+fun Project.mergeCuts(ids: Collection<Long>): Project? {
+    val all = placed(ids).map { it.second }
+    return all.drop(1).fold(this) { p, r -> if (p.regionOf(all[0].id)?.let { it.fadeOut == null && r.fadeIn == null } != true || p.joinable(all[0].id)?.id != r.id) return null else p.joinRegion(all[0].id) }
+}
+
+/** Puts [file], which is what these regions sound like together, in their place. */
+fun Project.mergedAudio(ids: Collection<Long>, file: String): Project {
+    val all = placed(ids).map { it.second }; val first = all.firstOrNull() ?: return this
+    return deleteRegions(all.drop(1).map { it.id }).updateRegion(first.id) { Region(first.id, first.start, all.maxOf { it.end } - first.start, clip = AudioClip(file), muted = all.all { it.muted }, name = first.name, color = first.color) }
+}
+
 /** A file that is another one backwards, and its length in seconds. */
 class Backwards(val file: String, val seconds: Double)
 

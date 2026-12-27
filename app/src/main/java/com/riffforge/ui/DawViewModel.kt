@@ -554,13 +554,89 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     // --- Regions ----------------------------------------------------------------------------
 
-    val canSplit get() = region?.takeIf { cell == null }?.let { live.beat > it.start + MinNoteLength && live.beat < it.end - MinNoteLength } == true
-    /** At the playhead, on the snap grid unless that would miss the region. */
+    private fun Region.cutBy(at: Double) = at > start + MinNoteLength && at < end - MinNoteLength
+    val canSplit get() = cell == null && chosenRegions.any { it.second.cutBy(live.beat) }
+    /** Every chosen region that the playhead is in, on the snap grid unless that would miss one or there is audio. */
     fun splitRegion() {
-        val r = region ?: return
-        val on = snap(live.beat, if (r.isAudio) 0.0 else snap.beats)
-        val at = if (on > r.start + MinNoteLength && on < r.end - MinNoteLength) on else live.beat
-        edit { it.splitRegion(r.id, at) }
+        if (cell != null) return
+        val now = live.beat; val cut = chosenRegions.map { it.second }.filter { it.cutBy(now) }
+        if (cut.isEmpty()) { message = "Move the playhead into a selected region to split it."; return }
+        val at = snap(now, if (cut.any { it.isAudio }) 0.0 else snap.beats).takeIf { on -> cut.all { it.cutBy(on) } } ?: now
+        keepingPicked { edit { cut.fold(it) { p, r -> p.splitRegion(r.id, at) } } }
+    }
+    /** Regions made meanwhile are selected too, while several are. */
+    private fun keepingPicked(f: () -> Unit) {
+        val old = project.tracks.flatMap { t -> t.regions.map { it.id } }.toSet(); f()
+        picked?.let { p -> pickThese(p + project.tracks.flatMap { t -> t.regions.map { it.id } }.filter { it !in old }) }
+    }
+
+    /** The scissors of the track list: from now on touching a region cuts it there. */
+    var scissors by mutableStateOf(false); private set
+    fun toggleScissors() {
+        if (scissors) { stopCutting(); return }
+        tracksShown = true; automating = false; picked = null
+        if (gridShown) showGrid(false)
+        scissors = true
+    }
+    fun stopCutting() { scissors = false; cutEqually = false }
+    /** Whether they cut a region into equal parts, as they do with Alt held. */
+    var cutEqually by mutableStateOf(false)
+    /** Where a cut near [beat] goes: on the [grid], or exactly there in a region too short for it. Null if it would miss. */
+    fun aim(r: Region, beat: Double, grid: Double): Double? = snap(beat, grid).takeIf { r.cutBy(it) } ?: beat.takeIf { r.length <= grid + MinNoteLength && r.cutBy(it) }
+    /** Cuts a region on a beat, or into equal parts of which the first ends there. */
+    fun cutAt(id: Long, at: Double, equal: Boolean) {
+        val r = project.regionOf(id) ?: return
+        if (equal && r.cuts(at - r.start).isEmpty()) { message = "That would be more than $MaxPieces pieces."; return }
+        edit { if (equal) it.divideRegion(id, at - r.start) else it.splitRegion(id, at) }
+        selectRegion(id)
+    }
+
+    private val merging get() = chosenRegions.groupBy({ it.first.id }, { it.second }).filterValues { it.size > 1 }
+    val canMerge get() = cell == null && merging.isNotEmpty()
+    /** Makes one region of those chosen on each track. Audio that does not carry straight on is mixed into a new recording; the old ones stay in the library. */
+    fun mergeRegions() {
+        if (export != null || cell != null) return
+        // One alone takes in the next.
+        if (chosen.size == 1 && project.joinable(chosen[0]) != null) { joinRegion(); return }
+        val p = project; val groups = merging
+        if (groups.isEmpty()) { message = "Select two or more regions on the same track to merge them."; return }
+        var skipped = 0
+        val done = ArrayList<(Project) -> Project>(); val merged = ArrayList<Region>(); val render = ArrayList<Pair<Long, List<Region>>>()
+        for ((t, all) in groups) {
+            if (!all[0].isAudio) { done += { it.mergeNotes(all.map { r -> r.id }) }; merged += all; continue }
+            // A recording cannot be partly muted, so what is muted among the rest stays as it is.
+            val heard = if (all.all { it.muted }) all else all.filter { !it.muted }
+            skipped += all.size - heard.size
+            if (heard.size < 2) continue
+            merged += heard
+            if (p.mergeCuts(heard.map { it.id }) != null) done += { q -> q.mergeCuts(heard.map { it.id }) ?: q } else render += t to heard
+        }
+        fun finish() {
+            // The project may have been edited while the audio was mixed.
+            if (merged.any { project.regionOf(it.id) != p.regionOf(it.id) }) { message = "The regions were changed meanwhile, so they were not merged."; return }
+            if (done.isNotEmpty()) edit { now -> done.fold(now) { q, f -> f(q) } }
+            if (picked != null) pickThese(picked!!.filter { project.regionOf(it) != null }.toSet()) else if (project.regionOf(regionId) == null) selectRegion(merged.firstOrNull()?.id)
+            if (skipped > 0) message = if (skipped == 1) "A muted recording was left as it is." else "$skipped muted recordings were left as they are."
+        }
+        if (render.isEmpty()) { finish(); return }
+        stop()
+        val job = AudioController.Export()
+        export = job
+        viewModelScope.launch {
+            var error: String? = null
+            for ((id, regions) in render) {
+                val t = p.track(id)!!; val ids = regions.map { it.id }; val span = p.spanOf(ids)!!; val part = File(audio.dir, "merge.part")
+                val file = withContext(Dispatchers.Default) {
+                    try {
+                        error = job.run(p.toBounce(id, ids, false), null, span.start, span.endInclusive, false, 32, listOf(t.slot), listOf(part), FloatArray(1))
+                        if (error != null) null else audio.newFile("${regions[0].name ?: t.name} merged").takeIf { part.renameTo(it) }?.name.also { if (it == null) error = "The file could not be saved." }
+                    } finally { part.delete() }
+                } ?: break
+                done += { it.mergedAudio(ids, file) }
+            }
+            export = null
+            if (error != null) message = error else finish()
+        }
     }
     fun joinRegion() { regionId?.let { id -> edit { it.joinRegion(id) } } }
     // --- Whole regions, one or several ---------------------------------------------------------------------
@@ -570,12 +646,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** What the region menu works on: everything that is selected. */
     val chosen: List<Long> get() = picked?.takeIf { it.isNotEmpty() }?.let { p -> project.placed(p).map { it.second.id } } ?: listOfNotNull(regionId)
     val chosenRegions get() = project.placed(chosen)
-    fun startPicking() { picked = setOfNotNull(regionId.takeIf { cell == null }) }
+    fun startPicking() { scissors = false; picked = setOfNotNull(regionId.takeIf { cell == null }) }
     fun stopPicking() { picked = null }
     /** The pointer of the track list: from now on touches select regions, where otherwise they move and open them. */
     fun togglePointer() {
         if (picked != null) { stopPicking(); return }
-        tracksShown = true; automating = false
+        tracksShown = true; automating = false; scissors = false
         if (gridShown) showGrid(false)
         selectRegion(null)
         picked = emptySet()

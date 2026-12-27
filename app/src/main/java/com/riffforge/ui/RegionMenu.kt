@@ -84,7 +84,8 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             HorizontalDivider()
             ask("Repeat…", true, RegionDialog.Repeat)
             ask("Transpose…", !vm.transposable.isEmpty(), RegionDialog.Transpose)
-            if (one) item("Split region at playhead", vm.canSplit, vm::splitRegion)
+            item(if (one) "Split region at playhead" else "Split regions at playhead", vm.canSplit, vm::splitRegion)
+            if (one) item("Scissors…", !vm.gridShown && !vm.scissors, vm::toggleScissors) else item("Merge regions", vm.canMerge, vm::mergeRegions)
             val muted = all.all { it.second.muted }
             item(if (muted) "Unmute" else "Mute", true) { vm.muteRegions(!muted) }
             ask("Rename…", true, RegionDialog.Rename)
@@ -123,11 +124,15 @@ private fun SingleItems(vm: DawViewModel, r: Region, close: () -> Unit) {
 fun PickBar(vm: DawViewModel, wide: Boolean) {
     val n = vm.picked?.size ?: return
     var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().background(Studio.Panel)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Studio.Panel)) { val room = maxWidth; Column {
         HorizontalDivider(color = Studio.Line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             Text(if (n == 0) "Tap regions, or drag a box around them" else "$n selected", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-            if (wide && n > 0) {
+            if (wide && n > 0 && room >= 560.dp) {
+                TextToggle("Merge", "Merge the selected regions", false, vm::mergeRegions, height = 40.dp)
+                TextToggle("Split", "Split the selected regions at the playhead", false, vm::splitRegion, height = 40.dp)
+            }
+            if (wide && n > 0 && room >= 720.dp) {
                 TextToggle("Repeat…", "Repeat the selected regions", false, { vm.regionDialog = RegionDialog.Repeat }, height = 40.dp)
                 TextToggle("Copy", "Copy the selected regions", false, vm::copyRegion, height = 40.dp)
                 TextToggle("Delete", "Delete the selected regions", false, vm::deleteRegion, height = 40.dp)
@@ -140,6 +145,17 @@ fun PickBar(vm: DawViewModel, wide: Boolean) {
             }
             TextToggle("Done", "Stop selecting regions", false, vm::stopPicking, height = 40.dp)
         }
+    } }
+}
+
+/** While the scissors are out. */
+@Composable
+fun ScissorsBar(vm: DawViewModel) = Column(Modifier.fillMaxWidth().background(Studio.Panel)) {
+    HorizontalDivider(color = Studio.Line)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Text(if (vm.cutEqually) "Touch where the first part ends" else "Touch a region to cut it. Slide to aim.", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        TextToggle("Equal parts", "Cut into equal parts", vm.cutEqually, { vm.cutEqually = !vm.cutEqually }, height = 40.dp)
+        TextToggle("Done", "Put the scissors away", false, vm::stopCutting, height = 40.dp)
     }
 }
 

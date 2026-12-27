@@ -163,6 +163,38 @@ class DesktopTest {
         assertFalse(press(Key.C)); app.runOnUiThread { assertTrue(vm.project.loopOn); keys!!.typing = false }
     }
 
+    @Test fun regionsAreCutAndMerged() {
+        show(); val r = drums()
+        press(Key.I); settle(); app.runOnUiThread { assertTrue(vm.scissors) }
+        val beat = 22f  // dp, and there is one pixel to each
+        arrangement().performMouseInput { moveTo(Offset(beat * 8 + 3, 30f)) }; settle(); picture("desktop-scissors")
+        app.runOnUiThread { assertEquals("only shown", 1, vm.track!!.regions.size) }
+        arrangement().performMouseInput { press(); release() }; settle()
+        app.runOnUiThread { assertEquals(listOf(r.start, r.start + 8), vm.track!!.regions.map { it.start }.sorted()) }
+        press(Key.T); settle(); app.runOnUiThread { assertFalse(vm.scissors); vm.notes = emptySet() }
+        app.runOnUiThread { vm.pickAll() }; press(Key.J, ctrl = true); settle()
+        app.runOnUiThread { assertEquals(1, vm.track!!.regions.size); assertEquals(r.length, vm.track!!.regions[0].length, 0.0) }
+        // The playhead only moves where there is something to play through.
+        assertTrue(press(Key.T, ctrl = true)); settle(); assertTrue(said()!!.contains("playhead"))
+    }
+
+    @Test fun recordingsAreMixedAsTheySound() {
+        val dir = File(host.files, "audio").apply { mkdirs() }
+        for ((name, level) in listOf("A.wav" to 0.25f, "B.wav" to 0.5f)) WavFile(File(dir, name)).use { it.write(listOf(FloatArray(48000) { level })) }
+        show()
+        app.runOnUiThread {
+            vm.edit { p -> p.addTrack(Instrument.Audio).let { q -> val t = q.tracks.last().id; q.updateTrack(t) { it.copy(gain = 0.3f, pan = 0.5f) }.addClip(t, AudioClip("A.wav"), 1.0, 1.0).addClip(t, AudioClip("B.wav"), 4.0, 1.0) } }
+            vm.startPicking(); vm.pickAll(); vm.mergeRegions()
+        }
+        until(30) { vm.export == null }; settle()
+        val one = app.runOnUiThread { vm.project.tracks.last().regions.single() }
+        assertEquals(1.0, one.start, 0.0); assertEquals(5.0, one.length, 0.0)
+        val x = samples(File(dir, one.clip!!.file), 2)
+        // Two beats a second: the second begins a second and a half after the first. The fader and pan are left to the track.
+        for (c in x) { assertEquals(0.25f, c[24000], 0.01f); assertEquals(0f, c[60000], 0.001f); assertEquals(0.5f, c[72000 + 24000], 0.01f) }
+        assertEquals(2.5, x[0].size / 48000.0, 0.02)
+    }
+
     @Test fun fieldsTakeTheLettersThemselves() {
         show(); drums()
         app.runOnUiThread { assertFalse(keys!!.typing) }

@@ -24,7 +24,7 @@ import com.riffforge.ui.theme.Studio
 import kotlin.math.max
 
 @Composable
-fun ControlBar(vm: DawViewModel, compact: Boolean) {
+fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
     val microphone = rememberMicrophone(vm)
     // Folded, they only just fit side by side.
     val size = if (compact) 36.dp else 40.dp; val gap = if (compact) 3.dp else 4.dp
@@ -37,6 +37,8 @@ fun ControlBar(vm: DawViewModel, compact: Boolean) {
             // Folded, there is no room for this: it is in the project menu.
             if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record, size = size)
             StudioButton(R.drawable.ic_pointer, "Select regions", vm::togglePointer, on = vm.picked != null, size = size)
+            // Without the room, this is in the region menu.
+            if (roomy) StudioButton(R.drawable.ic_scissors, "Scissors", vm::toggleScissors, on = vm.scissors, size = size)
         }
     }
     val tools = @Composable {

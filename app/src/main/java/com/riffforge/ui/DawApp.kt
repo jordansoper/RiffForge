@@ -35,7 +35,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
 
     Surface(Modifier.fillMaxSize(), color = Studio.Panel, contentColor = Studio.Text) {
         Column(Modifier.safeDrawingPadding()) {
-            ControlBar(vm, compact = narrow)
+            ControlBar(vm, compact = narrow, roomy = window.first >= 720.dp)
             HorizontalDivider(color = Studio.Line)
             if (split) SplitWorkspace(vm) else SinglePane(vm)
         }

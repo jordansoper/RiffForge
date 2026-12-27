@@ -79,6 +79,8 @@ internal class Shortcuts(private val vm: DawViewModel, val map: Keymap) {
             Command.Paste -> if (copiedNotes && vm.region != null) vm.paste() else vm.track?.let { vm.pasteRegion(it, vm.project.bars.down(vm.live.beat)) }
             Command.Duplicate -> if (editing) vm.duplicateNotes() else if (vm.chosen.isNotEmpty()) vm.duplicateRegion()
             Command.SelectAll -> if (vm.notes.isNotEmpty() || vm.tool == Tool.Select && vm.picked == null && vm.region?.notes?.isNotEmpty() == true) vm.selectNotes { true } else vm.pickAll()
+            Command.Split -> if (editing) vm.splitNotes() else vm.splitRegion()
+            Command.Merge -> if (editing) vm.joinNotes() else vm.mergeRegions()
             Command.Delete -> delete()
             Command.Up -> transpose(1)
             Command.Down -> transpose(-1)
@@ -91,9 +93,10 @@ internal class Shortcuts(private val vm: DawViewModel, val map: Keymap) {
             Command.PlayPage -> show(Pane.Play)
             Command.Mixer -> show(Pane.Mixer)
             Command.Plugins -> show(Pane.Plugins)
-            Command.Pencil -> vm.tool = Tool.Draw
-            Command.Pointer -> vm.tool = Tool.Select
-            Command.Eraser -> vm.tool = Tool.Erase
+            Command.Pencil -> { vm.stopCutting(); vm.tool = Tool.Draw }
+            Command.Pointer -> { vm.stopCutting(); vm.tool = Tool.Select }
+            Command.Eraser -> { vm.stopCutting(); vm.tool = Tool.Erase }
+            Command.Scissors -> vm.toggleScissors()
         }
     }
     private fun show(p: Pane) { vm.pane = p; vm.tracksShown = false }

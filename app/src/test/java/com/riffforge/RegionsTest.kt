@@ -33,6 +33,34 @@ class RegionsTest {
         assertNull("one is heard and the other not", p.updateRegion(1) { it.copy(muted = false) }.joinable(1)); assertNotNull(p.joinable(1))
     }
 
+    @Test fun `regions are cut into equal parts and merged again`() {
+        val p = song(midi(1, 4.0, 16.0, note(0.0), note(5.0), note(15.0)).copy(name = "Riff", color = 2)).divideRegion(1, 2.0)
+        assertEquals((0..7).map { 4.0 + it * 2 }, p.starts()); assertTrue(p.all.all { it.length == 2.0 && it.name == "Riff" })
+        assertEquals(8, p.all.map { it.id }.toSet().size); assertEquals(listOf(4.0, 9.0, 19.0), p.flatten().map { it.start }.sorted())
+        val one = p.mergeNotes(p.all.map { it.id }).all.single()
+        assertEquals(4.0, one.start, 0.0); assertEquals(16.0, one.length, 0.0); assertEquals(listOf(0.0, 5.0, 15.0), one.notes.map { it.start }); assertEquals("Riff", one.name); assertEquals(2, one.color)
+        assertEquals("an uneven rest", listOf(4.0, 9.0, 14.0, 19.0), song(midi(1, 4.0, 16.0)).divideRegion(1, 5.0).starts())
+        val whole = song(midi(1, 0.0, 16.0)); assertEquals("not into dust", whole, whole.divideRegion(1, 0.05))
+    }
+
+    @Test fun `merging keeps gaps, overlaps and silence as they were heard`() {
+        val p = song(midi(2, 8.0, 4.0, note(0.0, pitch = 62), note(3.0, 5.0, 63)), midi(1, 0.0, 4.0, note(0.0)), midi(3, 9.0, 2.0, note(0.0, pitch = 70)).copy(muted = true), midi(4, 10.0, 6.0, note(0.0, pitch = 65)))
+        val m = p.mergeNotes(listOf(1, 2, 3, 4))
+        fun Project.heard() = flatten().map { Triple(it.start, it.end, it.pitch) }.sortedBy { it.first }
+        assertEquals(1, m.all.size); assertEquals(16.0, m.all[0].length, 0.0); assertEquals(p.heard(), m.heard()); assertEquals(5, m.all[0].notes.size); assertEquals(5, m.all[0].notes.map { it.id }.toSet().size)
+        assertEquals("only those asked for", 3, p.mergeNotes(listOf(1, 2)).all.size)
+        val bent = song(midi(1, 0.0).copy(wheels = listOf(Wheel(1, listOf(AutomationPoint(0.0, 0.5f))))), midi(2, 2.0, 4.0).copy(wheels = listOf(Wheel(1, listOf(AutomationPoint(0.0, 0.2f)))))).mergeNotes(listOf(1, 2))
+        assertTrue(bent.all[0].wheels[0].points.zipWithNext().all { (a, b) -> a.beat <= b.beat })
+    }
+
+    @Test fun `cut audio is one region again without a new file`() {
+        val p = song(Region(1, 0.0, 8.0, clip = AudioClip("a.wav", 0.5)), instrument = Instrument.Audio); val cut = p.divideRegion(1, 2.0); assertEquals(4, cut.all.size)
+        val back = cut.mergeCuts(cut.all.map { it.id })!!; assertEquals(p.all, back.all)
+        assertNull("a gap", cut.shiftRegions(listOf(cut.all.last().id), 1.0).let { q -> q.mergeCuts(q.all.map { it.id }) })
+        assertNull("a fade", cut.updateRegion(cut.all[1].id) { it.copy(fadeIn = Fade(1.0)) }.let { q -> q.mergeCuts(q.all.map { it.id }) })
+        val mixed = cut.mergedAudio(cut.all.map { it.id }, "b.wav").all.single(); assertEquals("b.wav", mixed.clip!!.file); assertEquals(8.0, mixed.length, 0.0)
+    }
+
     @Test fun `packing leaves muted regions out of what is heard`() {
         val p = song(midi(1, 0.0, 4.0, note(0.0)), midi(2, 0.0, 4.0, note(0.0, pitch = 70)).copy(muted = true)).packRegions(1)
         assertEquals(1, p.all.size); assertEquals(2, p.all[0].takes.size); assertFalse(p.all[0].muted); assertEquals(listOf(60), p.flatten().map { it.pitch })

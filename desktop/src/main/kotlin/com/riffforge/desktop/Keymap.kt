@@ -47,6 +47,8 @@ internal enum class Command(val group: String, val label: String, val usual: Lis
     Paste("Editing", "Paste", command(Key.V)),
     Duplicate("Editing", "Duplicate", command(Key.D)),
     SelectAll("Editing", "Select all", command(Key.A)),
+    Split("Editing", "Split at the playhead", command(Key.T)),
+    Merge("Editing", "Merge regions or join notes", command(Key.J)),
     Delete("Editing", "Delete", plain(Key.Delete, Key.Backspace)),
     Up("Editing", "Transpose up", listOf(Chord(Key.DirectionUp, alt = true))),
     Down("Editing", "Transpose down", listOf(Chord(Key.DirectionDown, alt = true))),
@@ -62,11 +64,12 @@ internal enum class Command(val group: String, val label: String, val usual: Lis
     Pencil("Pages and tools", "Pencil", plain(Key.P)),
     Pointer("Pages and tools", "Pointer", plain(Key.T)),
     Eraser("Pages and tools", "Eraser", plain(Key.E)),
+    Scissors("Pages and tools", "Scissors", plain(Key.I)),
 }
 
 /** What the mouse does, which cannot be changed. */
 internal val MouseList = listOf(
-    "Right click" to "Options, as holding a finger does", "Wheel" to "Scroll; sideways with Shift", "${if (onMac) "⌘" else "Ctrl+"}wheel" to "Zoom", "Alt+wheel" to "Height of the tracks",
+    "Right click" to "Options, as holding a finger does", "Wheel" to "Scroll; sideways with Shift", "${if (onMac) "⌘" else "Ctrl+"}wheel" to "Zoom", "Alt+wheel" to "Height of the tracks", "Alt+click with the scissors" to "Cut into equal parts",
 )
 
 /** Which keys do what: the usual ones and, in the settings, the player's own. */

@@ -23,7 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.riffforge.platform.painterResource
@@ -104,7 +104,7 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
                 }
             } }
         }
-        if (vm.picked != null) PickBar(vm, !compact)
+        if (vm.picked != null) PickBar(vm, !compact) else if (vm.scissors) ScissorsBar(vm)
     }
 }
 
@@ -213,6 +213,8 @@ private fun Ruler(vm: DawViewModel, view: TimeViewport, modifier: Modifier) {
 }
 
 private class Held(val at: Offset, val beat: Double, val region: Boolean)
+/** The scissors over a region. */
+private class Aim(val region: Long, val at: Double, val equal: Boolean)
 private enum class Drag { Pending, Pan, Move, Resize, FadeIn, FadeOut, Box }
 
 @Composable
@@ -229,6 +231,14 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
     // What a held finger was on.
     var held by remember { mutableStateOf<Held?>(null) }
     BackHandler(vm.picked != null) { vm.stopPicking() }
+    BackHandler(vm.scissors) { vm.stopCutting() }
+    // Where the scissors would cut.
+    var aim by remember { mutableStateOf<Aim?>(null) }
+    if (!vm.scissors) aim = null
+    val aimAt = { p: Offset, h: Float, near: Float, alt: Boolean ->
+        val beat = view.beat(p.x); val r = vm.lines.getOrNull((p.y / h).toInt())?.track?.regions?.findLast { beat >= it.start && beat < it.end }
+        aim = r?.let { vm.aim(it, beat, if (vm.snap.beats * view.pxPerBeat < near) 1.0 else vm.snap.beats) }?.let { Aim(r.id, it, alt || vm.cutEqually) }
+    }
     held?.let { h ->
         val close = { held = null }
         Box(Modifier.offset { IntOffset(h.at.x.toInt(), h.at.y.toInt()) }.size(1.dp)) {
@@ -253,6 +263,29 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 if (track == null && before == null && !mouse) return@awaitEachGesture
                 val beat = view.beat(down.position.x)
                 val hit = track?.regions?.findLast { beat >= it.start && beat < it.end }
+                if (vm.scissors && !currentEvent.buttons.isSecondaryPressed) {
+                    val h = vm.lineHeight.toPx(); val near = 8.dp.toPx()
+                    aimAt(down.position, h, near, currentEvent.keyboardModifiers.isAltPressed)
+                    var moving = false
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val c = e.changes.firstOrNull { it.pressed }
+                        // A second finger pinches, and one that goes up or down scrolls.
+                        if (e.changes.any { it.isConsumed }) { aim = null; return@awaitEachGesture }
+                        if (c == null) break
+                        val d = c.position - down.position
+                        if (!moving) {
+                            if (d.getDistance() < viewConfiguration.touchSlop) continue
+                            if (!mouse && abs(d.y) > abs(d.x)) { aim = null; return@awaitEachGesture }
+                            moving = true
+                        }
+                        c.consume()
+                        if (hit == null) view.pan(c.position.x - c.previousPosition.x) else aimAt(Offset(c.position.x, down.position.y), h, near, e.keyboardModifiers.isAltPressed)
+                    }
+                    aim?.takeIf { hit != null }?.let { vm.cutAt(it.region, it.at, it.equal) }
+                    aim = null
+                    return@awaitEachGesture
+                }
                 val edge = hit != null && vm.picked == null && view.x(hit.end) - down.position.x < 16.dp.toPx() && hit.length * view.pxPerBeat > 48.dp.toPx()
                 // The handles in the top corners of the selected region.
                 val grip = track?.regions?.find { vm.picked == null && it.id == vm.regionId && it.isAudio && it.length * view.pxPerBeat > 48.dp.toPx() }?.takeIf { down.position.y % vm.lineHeight.toPx() < 24.dp.toPx() }?.let { r ->
@@ -334,6 +367,15 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                     if (double) vm.newRegionAt(track.id, beat)
                 }
             }
+        }.pointerInput(Unit) {
+            // A mouse shows the cut before it is made.
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent()
+                    if (!vm.scissors || !e.changes[0].isMouse || e.buttons.areAnyPressed) continue
+                    if (e.type == PointerEventType.Exit) aim = null else if (e.type == PointerEventType.Move || e.type == PointerEventType.Enter) aimAt(e.changes[0].position, vm.lineHeight.toPx(), 8.dp.toPx(), e.keyboardModifiers.isAltPressed)
+                }
+            }
         },
     ) {
         onWidth(size.width)
@@ -350,6 +392,10 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
                 val shown = draft?.takeIf { it.id == r.id } ?: if (together && shift != 0.0) r.copy(start = r.start + shift) else r
                 region(view, shown, t, i * h, h - 1f, if (vm.picked != null) together else r.id == vm.regionId, t.muted, vm.project.tempo, waves) { at, w -> label(m, r.title(t), at, w, style, Color.Black) }
             }
+        }
+        aim?.let { a ->
+            val i = vm.lines.indexOfFirst { l -> l.track?.regions?.any { it.id == a.region } == true }; val r = vm.project.regionOf(a.region)
+            if (i >= 0 && r != null) (if (a.equal) r.cuts(a.at - r.start) else listOf(a.at)).forEach { drawLine(Color.White, Offset(view.x(it), i * h), Offset(view.x(it), (i + 1) * h - 1f), 2.dp.toPx()) }
         }
         box?.let {
             drawRect(Color(0x223D9BFF), it.topLeft, it.size)
