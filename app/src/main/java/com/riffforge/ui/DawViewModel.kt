@@ -46,6 +46,7 @@ import com.riffforge.storage.SoundShelf
 import com.riffforge.storage.SoundShelfFile
 import com.riffforge.storage.portable
 import com.riffforge.storage.SavedPatch
+import com.riffforge.storage.FeelLibrary
 import com.riffforge.storage.SynthLibrary
 import com.riffforge.storage.TuningLibrary
 import com.riffforge.storage.readUpTo
@@ -292,10 +293,10 @@ class DawViewModel(private val host: Host) : ViewModel() {
         notes = emptySet(); effect = null; clipboard = emptyList()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
-        hushed(); desk = ChordDesk(); drums = BeatDesk()
+        hushed(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         armed = emptySet(); monitor(null)
-        project = withFiles(p)
+        project = withFiles(p); desk = newDesk(); ghostOf = null
         trackId = p.tracks.firstOrNull()?.id
         regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
         editorView?.scroll = 0.0
@@ -533,7 +534,9 @@ class DawViewModel(private val host: Host) : ViewModel() {
     // --- Chords ------------------------------------------------------------------------------------
 
     /** What is being put together on the chords page. */
-    var desk by mutableStateOf(ChordDesk()); private set
+    var desk by mutableStateOf(newDesk()); private set
+    private fun newDesk() = ChordDesk().apply { project.key?.let { key = it.root; scale = it.scale } }
+    fun setKey(k: SongKey?) { edit { it.copy(key = k) }; if (k != null) { desk.key = k.root; desk.scale = k.scale } }
     private val chordLibrary = ChordLibrary(File(host.files, "chords.json"))
     /** Chords, patterns and progressions made by the player, for any project. */
     var shelf by mutableStateOf(chordLibrary.load()); private set
@@ -848,6 +851,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun transposeRegions(semitones: Int) { val ids = movable.map { it.id }; edit { p -> ids.fold(p) { q, id -> q.transposeRegion(id, semitones) } } }
     fun quantizeRegions(grid: Double) = eachWithNotes { p, id -> p.quantize(id, p.allNotes(id), grid) }
     fun humanizeRegions(milliseconds: Int, velocity: Float) = eachWithNotes { p, id -> p.humanize(id, p.allNotes(id), milliseconds / 1000.0 * p.tempo.bpm(p.regionOf(id)!!.start) / 60, velocity) }
+    /** Those of kits and recordings stay as they are. */
+    fun fitRegionsToKey() { val ids = movable.map { it.id }; edit { p -> ids.fold(p) { q, id -> q.fitToKey(id, q.allNotes(id)) } } }
     fun scaleVelocity(by: Float) = eachWithNotes { p, id -> p.scaleVelocity(id, by) }
     /** Lasting [by] times as long. */
     fun stretchRegions(by: Double) {
@@ -858,6 +863,50 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
     fun cycleRegions() { project.spanOf(chosen)?.let { s -> edit { it.copy(loopOn = true, loopStart = s.start, loopEnd = s.endInclusive) } } }
     fun moveRegions(ids: Collection<Long>, by: Double) = edit { it.shiftRegions(ids, by) }
+
+    private val feelLibrary = FeelLibrary(File(host.files, "grooves.json"))
+    /** Feels taken from regions, for any project. */
+    var feels by mutableStateOf(feelLibrary.load()); private set
+    private fun keepFeels(all: List<Feel>) { feels = all; if (!feelLibrary.save(all)) message = "Your grooves could not be saved." }
+    fun forgetFeel(f: Feel) = keepFeels(feels - f)
+    /** What is played in a region. For a recording it has to be listened to first. */
+    private suspend fun played(p: Project, r: Region) = r.clip?.let { c -> AudioController.listen(c.file)?.let { r.played(p.tempo, it) } } ?: r.played()
+    fun takeFeel(r: Region, name: String, grid: Double) {
+        val p = project
+        viewModelScope.launch {
+            val f = p.feelOf(name, r, played(p, r), grid)
+            if (f == null) message = "Nothing was found in this region to take a groove from."
+            else { keepFeels((feels.filterNot { it.name.equals(name, true) } + f).sortedBy { it.name.lowercase() }); message = "“$name” is with your grooves. Select other regions to give it to them." }
+        }
+    }
+    /** Gives the chosen regions a feel. */
+    fun giveFeel(f: Feel, timing: Double, force: Float) {
+        val all = chosenRegions.map { it.second }; val p = project
+        viewModelScope.launch {
+            val heard = all.mapNotNull { it.clip?.file }.distinct().associateWith { AudioController.listen(it) }
+            if (heard.values.any { it == null }) message = "A recording could not be listened to, so it stays as it is."
+            // One that was edited meanwhile stays as it is.
+            edit { now -> all.filter { now.regionOf(it.id) == p.regionOf(it.id) }.fold(now) { q, r ->
+                val c = r.clip
+                if (c == null) (if (r.isAudio) q else q.giveFeel(r.id, f, timing, force))
+                else heard[c.file]?.let { h -> r.piece()!!.let { x -> q.giveFeel(r.id, f, h.struck(x.source(p.tempo, r.start), x.source(p.tempo, r.end)), timing) } } ?: q
+            } }
+        }
+    }
+
+    // --- Sections of the song ---
+
+    /** The bar whose section is being asked about. */
+    var sectioning by mutableStateOf<Int?>(null)
+    fun changeBars(f: (Project) -> Project) { stop(); edit(f = f) }
+    fun deleteBars(name: String, from: Int, to: Int) { stop(); delete(name) { it.deleteBars(from, to) } }
+
+    /** Cuts each chosen recording by what [f] makes of it. */
+    fun cutRecordings(f: Project.(Region) -> Project) {
+        val ids = chosenRegions.filter { it.second.clip != null }.map { it.second.id }
+        keepingPicked { edit { ids.fold(it) { p, id -> p.regionOf(id)?.let { r -> p.f(r) } ?: p } } }
+        if (project.regionOf(regionId) == null) selectRegion(ids.firstOrNull { project.regionOf(it) != null })
+    }
 
     /** Recordings are written backwards to new files first; the old ones stay. */
     fun reverseRegions() {
@@ -1280,6 +1329,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private fun onNotes(f: (Project, Long, Set<Long>) -> Project) { val r = regionId ?: return; val ids = notes; if (ids.isNotEmpty()) edit { f(it, r, ids) } }
     fun muteNotes(on: Boolean) = onNotes { p, r, ids -> p.muteNotes(r, ids, on) }
     fun stretchNotes(by: Double) = onNotes { p, r, ids -> p.stretchNotes(r, ids, by) }
+    fun fitNotesToKey() = onNotes { p, r, ids -> p.fitToKey(r, ids) }
     fun reverseNotes() = onNotes { p, r, ids -> p.reverseNotes(r, ids) }
     fun joinNotes() = onNotes { p, r, ids -> p.joinNotes(r, ids) }
     private val cutAt get() = head.beat - (region?.start ?: 0.0)
@@ -1475,6 +1525,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun keepTrackHeight() { settings.put("trackHeight", trackHeight) }
     /** Whether MIDI recorded over a region, or round the cycle, makes takes. Otherwise it is added to the region. Audio always makes takes. */
     var midiTakes by mutableStateOf(settings.flag("midiTakes", true)); private set
+    /** Whether the piano roll has rows only for the key of the song. */
+    var onlyScale by mutableStateOf(settings.flag("onlyScale", false)); private set
+    fun showOnlyScale(on: Boolean) { onlyScale = on; settings.put("onlyScale", on) }
+    /** Whether it shows the notes of other tracks behind its own, and of which one if not all. */
+    var ghosts by mutableStateOf(settings.flag("ghosts", false)); private set
+    var ghostOf by mutableStateOf<Long?>(null); private set
+    fun showGhosts(on: Boolean, of: Long? = null) { ghosts = on; ghostOf = of; settings.put("ghosts", on) }
     fun toggleMidiTakes() { midiTakes = !midiTakes; settings.put("midiTakes", midiTakes) }
     /** Notes recorded as takes, in song time, by pass of the cycle. Null while they go straight into a region. */
     private var passes: java.util.TreeMap<Int, MutableList<Note>>? = null

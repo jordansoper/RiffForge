@@ -35,14 +35,14 @@ abstract class RegionMenuTests(private val name: String) : AppTest() {
 
     @Test fun notesOfAWholeRegion() {
         fresh()
-        hold(1); assertTrue("Transpose…" in menuRows().first); tap("Notes, speed and reverse  ›"); assertTrue(menuRows().second)
+        hold(1); assertTrue("Transpose…" in menuRows().first); tap("Change notes and audio  ›"); assertTrue(menuRows().second)
         tap("Quantize…"); tap("Quantize to 1/8"); picture("region-quantize-$name", app.onNode(isDialog())); press("Quantize"); assertEquals(0.0, first(1).notes[0].start, 0.0)
-        hold(1); tap("Notes, speed and reverse  ›"); tap("Velocity…"); app.onNodeWithContentDescription("Velocity").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(200f) }; settle(); press("Apply"); assertEquals(1f, first(1).notes[0].velocity)
-        hold(1); tap("Notes, speed and reverse  ›"); tap("Half speed"); assertEquals(8.0, first(1).notes[1].start, 0.0)
-        hold(1); tap("Notes, speed and reverse  ›"); tap("Double speed"); assertEquals(4.0, first(1).notes[1].start, 0.0)
+        hold(1); tap("Change notes and audio  ›"); tap("Velocity…"); app.onNodeWithContentDescription("Velocity").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(200f) }; settle(); press("Apply"); assertEquals(1f, first(1).notes[0].velocity)
+        hold(1); tap("Change notes and audio  ›"); tap("Half speed"); assertEquals(8.0, first(1).notes[1].start, 0.0)
+        hold(1); tap("Change notes and audio  ›"); tap("Double speed"); assertEquals(4.0, first(1).notes[1].start, 0.0)
         val length = first(1).length
-        hold(1); tap("Notes, speed and reverse  ›"); tap("Reverse"); assertEquals(length - 5, first(1).notes[0].start, 1e-9)
-        hold(1); tap("Notes, speed and reverse  ›"); tap("‹ Back"); tap("Repeat, join and cycle  ›"); assertTrue(menuRows().second); tap("Set cycle to region"); assertTrue(vm.project.loopOn); assertEquals(length, vm.project.loopEnd, 0.0)
+        hold(1); tap("Change notes and audio  ›"); tap("Reverse"); assertEquals(length - 5, first(1).notes[0].start, 1e-9)
+        hold(1); tap("Change notes and audio  ›"); tap("‹ Back"); tap("Repeat, join and cycle  ›"); assertTrue(menuRows().second); tap("Set cycle to region"); assertTrue(vm.project.loopOn); assertEquals(length, vm.project.loopEnd, 0.0)
     }
 
     @Test fun severalAtOnce() {

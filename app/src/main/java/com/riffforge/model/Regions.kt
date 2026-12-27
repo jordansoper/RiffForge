@@ -157,7 +157,7 @@ class Backwards(val file: String, val seconds: Double)
 
 private fun AudioClip.reversed(tempo: TempoMap, start: Double, length: Double, files: Map<String, Backwards>): AudioClip {
     val b = files.getValue(file)
-    return copy(file = b.file, offset = max(0.0, b.seconds - last(tempo, start, length)), flex = flex?.let { f ->
+    return copy(file = b.file, offset = max(0.0, b.seconds - last(tempo, start, length)), levels = levels.reversed().map { LevelPoint(max(0.0, b.seconds - it.at), it.db) }, flex = flex?.let { f ->
         f.copy(markers = f.markers.reversed().map { FlexMarker(b.seconds - it.at, length - it.beat) }, notes = f.notes.reversed().map { it.copy(start = b.seconds - it.end, end = b.seconds - it.start) })
     })
 }

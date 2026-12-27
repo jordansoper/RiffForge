@@ -80,6 +80,7 @@ fun NoteItems(vm: DawViewModel, track: Track, close: () -> Unit) {
             ask("Swing…", NoteDialog.Swing)
             ask("Humanize…", NoteDialog.Humanize)
             ask("Velocity…", NoteDialog.Velocity)
+            vm.project.key?.let { k -> if (!track.instrument.isKit) item("Fit to ${k.name}", chosen.any { it.pitch !in k }, vm::fitNotesToKey) }
             if (track.instrument.isStringed) item("Alternate strokes", true, vm::alternateStrokes)
             HorizontalDivider()
             item("Double speed", true) { vm.stretchNotes(0.5) }

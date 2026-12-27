@@ -25,11 +25,19 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Splitting and merging**: *Split at playhead* cuts every selected region that the playhead is in. The scissors cut a region where you touch it; slide to aim, or choose *Equal parts* (or hold Alt) to cut all of it into pieces as long as the first. *Merge* makes one region of those selected on each track. Notes stay notes, a cut recording is put back together, and other recordings are mixed into a new file without the track's fader, pan or plug-ins, which go on working on it. On a computer the keys are Ctrl or ⌘ with T and J, and I for the scissors.
 - **Notes** have the same menu in the piano roll and tab: hold one, or any of several that are selected, to cut, copy, repeat, transpose, mute, split, join, quantize, stretch or reverse them. Hold an empty place to paste there.
 - **Regions** can be cut, copied, repeated (so many times, or to the end of the song), transposed, muted, renamed, coloured, quantized, humanized, made louder or softer, played at half or double speed, and reversed. Audio keeps its pitch at another speed, and goes backwards in a new file. *Set cycle to region* loops it.
+- **Grooves:** *Take its groove…* in the menu of a region, under *Change notes and audio*, keeps how early, late and hard each step is played, for up to 8 bars. *Give it a groove…* gives it, or a plain swing, to the selected regions, as much as you like. Recordings are moved with Flex, hit by hit, and keep their loudness. A step on which the groove has nothing stays as it is.
+- **Strip silence and split at hits**, in the same place, cut the selected recordings into regions, with a picture of the cuts before they are made. The files stay whole, so an edge can be drawn out again.
 - **Select several regions** with the pointer in the bar at the top: tap them, or drag a box around them, then drag them or use the menu on them all. Everything is one step to undo.
 - **Freeze**, in the menu of a track or stack, plays the track from a file with its instrument and plug-ins at rest, which saves processing and memory. Fader, pan, sends, name and Live Loops cells stay free to change; a change to anything else unfreezes the track, and undo freezes it again. To play or record on it, unfreeze it first.
 - **Bounce in place** turns regions into recordings on new tracks, with their plug-ins or without. *Export…* saves them as a WAV or MIDI file.
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
+
+## Key and sections of the song
+
+- **Key:** tap *KEY* beside the time signature. It can be worked out from the notes that are there. The piano roll then dims the rows outside the key; *Only* leaves them out, except those that have notes. *Fit to* the key, in the menus of notes and regions, moves notes to the nearest one in it. Nothing changes by itself.
+- **Ghosts**, in the piano roll, shows the notes of all other tracks, or of one, faintly behind those you edit. Drum kits only show other kits.
+- **Sections:** hold a section in the song lane to copy, move or delete it, or to insert empty bars. It takes every track along, with tempo, time signatures, chords and automation. The cycle or a single bar can be used instead. Regions that go across an edge are cut there; Live Loops cells stay as they are.
 
 ## Tracks, sounds and templates
 
@@ -202,6 +210,8 @@ Select an audio region, open the editor and choose a Flex mode. From then on the
 | Flex Pitch | Voice, single notes | As Monophonic, with a pitch for each note |
 
 Flex Pitch finds the notes that were sung or played. Each has a pitch, fine pitch, vibrato, drift, gain and formant shift. Tune moves them all to a key, and "Create MIDI track from notes" copies them to an instrument. It cannot separate chords.
+
+*Level* draws the level over the recording, from silence to +12 dB, with or without Flex: tap to add a point, drag it, tap it again to remove it. The line belongs to the recording, so it goes along when the region is cut, moved or stretched, and comes before the plug-ins, unlike volume automation.
 
 The file is never changed. `AudioClip.flex` maps seconds of the file to beats, `AudioClip.plan` turns that into seconds, and `core/Flex.cpp` works the audio out in the background; playback treats the result like any other sample. Until it is ready, the previous version is heard. A region where nothing has moved plays the file itself. Takes in a folder keep their Flex edits, but flatten or unpack the folder to change them.
 

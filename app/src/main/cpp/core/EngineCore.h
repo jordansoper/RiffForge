@@ -159,6 +159,7 @@ private:
         double start = 0;  // where in the sample the clip begins
         double end = 0;    // beat at which the clip ends
         Fade in{}, out{};
+        const std::vector<Level>* levels = nullptr;  // the clip's, or null if it has none
         bool dry = false;  // waiting for storage
         DrumTone tone;
         void fade(float frames) { slope = -1.f / frames; }

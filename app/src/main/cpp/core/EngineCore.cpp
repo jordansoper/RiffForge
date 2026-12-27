@@ -463,7 +463,7 @@ void EngineCore::startClip(const Clip& c, double at) noexcept {
     // Joining part-way through needs a short fade, or it clicks. A true start keeps its attack.
     const bool whole = begin == 0.0;
     freePlayer() = {c.sample.get(), c.id, c.track, 0, begin * c.sample->rate, c.sample->rate / mSampleRate, c.gain, whole ? 1.f : 0.f, whole ? 0.f : 1.f / (mSampleRate * 0.004f),
-                     c.offset * c.sample->rate, c.end, c.in, c.out};
+                     c.offset * c.sample->rate, c.end, c.in, c.out, c.levels.empty() ? nullptr : &c.levels};
 }
 
 void EngineCore::renderPlayers(int from, int n) noexcept {
@@ -484,6 +484,9 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
         };
         const double rate = p.sample->rate, now = (p.pos - p.start) / rate, then = now + n * p.step / rate;
         const bool fading = p.clip >= 0 && ((p.in.length > 0 && now < p.in.end()) || (p.out.length > 0 && then > p.out.at));
+        // Worked out every few frames, with a straight line between.
+        constexpr int kLevelStep = 16;
+        float level = p.levels ? Level::gain(*p.levels, now) : 1.f, levelBy = 0.f;
         // A drum that was set goes by way of its shaping.
         std::array<float, kMaxBlock> dryL, dryR;
         const bool toned = static_cast<bool>(p.tone);
@@ -497,6 +500,14 @@ void EngineCore::renderPlayers(int from, int n) noexcept {
             const int64_t k1 = std::min(k + 1, frames - 1);
             float g = p.gain * p.env;
             if (fading) { const double t = (p.pos - p.start) / rate; g *= p.in.rise(t) * p.out.fall(t); }
+            if (p.levels) {
+                if ((i - from) % kLevelStep == 0) {
+                    const double t = (p.pos - p.start) / rate;
+                    level = Level::gain(*p.levels, t);
+                    levelBy = (Level::gain(*p.levels, t + kLevelStep * p.step / rate) - level) / kLevelStep;
+                }
+                g *= level; level += levelBy;
+            }
             at(k);
             if (l) {
                 const float a = l[k - first], b = r[k - first];
@@ -579,7 +590,7 @@ void EngineCore::adoptArrangement() noexcept {
             keep = true;
             p.gain = c.gain;
             p.end = c.end;
-            p.in = c.in; p.out = c.out;
+            p.in = c.in; p.out = c.out; p.levels = c.levels.empty() ? nullptr : &c.levels;
         }
         if (!keep) p.sample = nullptr;
     }

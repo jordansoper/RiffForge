@@ -16,6 +16,14 @@ float Lane::value(double at) const {
     return last->value + (next->value - last->value) * static_cast<float>((at - last->at) / (next->at - last->at));
 }
 
+float Level::gain(const std::vector<Level>& all, double t) {
+    if (all.empty()) return 1.f;
+    const auto next = std::upper_bound(all.begin(), all.end(), t, [](double at, const Level& l) { return at < l.at; });
+    float db = next == all.begin() ? next->db : (next - 1)->db;
+    if (next != all.begin() && next != all.end()) db += (next->db - db) * static_cast<float>((t - (next - 1)->at) / (next->at - (next - 1)->at));
+    return db <= kSilent ? 0.f : std::pow(10.f, db / 20.f);
+}
+
 bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
     size_t at = 0;
     const auto records = [&](size_t width, const auto& each) {
@@ -51,6 +59,15 @@ bool Arrangement::decodeSong(const double* in, size_t size, const Find& find) {
                }
                lanes.push_back(std::move(lane));
                return true;
+           })
+        && records(2, [&](const double* r) {
+               if (!(r[0] >= 0) || r[0] >= double(clips.size()) || !(r[1] >= 0) || r[1] * 2 > double(size - at)) return false;
+               auto& levels = clips[static_cast<size_t>(r[0])].levels;
+               for (auto n = static_cast<size_t>(r[1]); n > 0; --n, at += 2) {
+                   if (!(std::fabs(in[at]) < 1e15) || !std::isfinite(in[at + 1])) return false;
+                   levels.push_back({in[at], std::clamp(float(in[at + 1]), -100.f, 24.f)});
+               }
+               return true;
            });
 }
 
@@ -64,6 +81,7 @@ void Arrangement::tidy() {
     for (auto& c : clips)
         for (Fade* f : {&c.in, &c.out})
             if (!std::isfinite(f->at) || !std::isfinite(f->length) || !(f->power >= 0.1f && f->power <= 10.f)) *f = {};
+    for (auto& c : clips) std::stable_sort(c.levels.begin(), c.levels.end(), byAt);
     std::erase_if(zones, [](const Zone& z) { return !z.sample || z.track < 0 || z.track >= kMaxTracks || z.note < 0 || z.note > 127; });
     for (auto& z : zones) {
         z.gain = std::clamp(z.gain, 0.f, 8.f); z.pan = std::clamp(z.pan, -1.f, 1.f); z.tune = std::clamp(z.tune, -48.f, 48.f);

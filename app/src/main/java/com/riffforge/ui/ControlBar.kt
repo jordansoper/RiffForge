@@ -62,6 +62,7 @@ fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
 private fun Lcd(vm: DawViewModel, modifier: Modifier) {
     var tempo by remember { mutableStateOf(false) }
     var meter by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(false) }
     val p = vm.project
     Row(
@@ -78,11 +79,13 @@ private fun Lcd(vm: DawViewModel, modifier: Modifier) {
                 TimeSignature.Presets.forEach { DropdownMenuItem({ Text(it.toString()) }, { meter = false; vm.edit { p -> p.copy(timeSignature = it) } }) }
             }
         }
+        Cell(p.key?.short ?: "–", "KEY", p.key?.let { "Key ${it.name}" } ?: "Key of the song", Modifier.weight(1f)) { key = true }
         Box(Modifier.weight(1f)) {
             Cell(vm.stats?.latencyMs?.let { "%.0f ms".format(it) } ?: "–", "LATENCY", "Audio status", Modifier.fillMaxWidth()) { status = true }
             DropdownMenu(status, { status = false }) { AudioStatus(vm) }
         }
     }
+    if (key) KeyDialog(vm) { key = false }
     if (tempo) TempoDialog(p.bpm, p.tempoChanges.isNotEmpty(), { tempo = false }) { bpm -> vm.edit { it.copy(bpm = bpm) } }
 }
 

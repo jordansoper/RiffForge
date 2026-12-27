@@ -40,18 +40,34 @@ private val KeysWidth = 64.dp
 val EditorRulerHeight = 20.dp
 private val LaneHeight = 64.dp
 
-/** Vertical mapping: pitch rows, highest at the top. */
+/** Vertical mapping: pitch rows, highest at the top. Some pitches may have none. */
 @Stable
 internal class PitchViewport(initialRow: Float) {
     var row by mutableFloatStateOf(initialRow)
     var scroll by mutableFloatStateOf(0f)  // pixels from pitch 127
     var height = 0f
-    fun y(pitch: Int) = (127 - pitch) * row - scroll
+    /** The pitches that have a row, from the lowest. */
+    var rows by mutableStateOf((0..127).toList()); private set
+    private val at get() = rows.lastIndex
+    private val highest get() = max(0f, rows.size * row - height)
+    fun has(pitch: Int) = rows.binarySearch(pitch) >= 0
+    /** From the bottom. Without a row of its own, that of the next one up. */
+    private fun index(pitch: Int) = rows.binarySearch(pitch).let { if (it < 0) -it - 1 else it }.coerceAtMost(at)
+    fun y(pitch: Int) = (at - index(pitch)) * row - scroll
     /** The middle of the row, or somewhere between two. */
     fun y(pitch: Float) = (127.5f - pitch) * row - scroll
-    fun pitch(y: Float) = (127 - floor((y + scroll) / row).toInt()).coerceIn(0, 127)
-    fun pan(dy: Float) { scroll = (scroll - dy).coerceIn(0f, max(0f, 128 * row - height)) }
-    fun center(pitch: Float) { scroll = ((127 - pitch) * row - height / 2).coerceIn(0f, max(0f, 128 * row - height)) }
+    fun pitch(y: Float) = rows[(at - floor((y + scroll) / row).toInt()).coerceIn(0, at)]
+    fun pan(dy: Float) { scroll = (scroll - dy).coerceIn(0f, highest) }
+    fun center(pitch: Float) { val near = floor(pitch).toInt().coerceIn(0, 127); scroll = ((at - index(near) - (pitch - near)) * row - height / 2).coerceIn(0f, highest) }
+    /** Those on screen, from the lowest. */
+    fun shown(height: Float) = rows.subList(index(pitch(height)), index(pitch(0f)) + 1)
+    /** Changes which pitches have rows, with what is in the middle staying there. */
+    fun show(new: List<Int>) { if (new == rows) return; val middle = pitch(height / 2); rows = new; center(middle.toFloat()) }
+    /** Where each of [pitches] goes when all are moved up by [by] rows, or as far as they can be. */
+    fun moved(pitches: Collection<Int>, by: Int): Map<Int, Int> {
+        val all = pitches.map(::index); val step = by.coerceIn(-all.min(), at - all.max())
+        return pitches.associateWith { rows[index(it) + step] }
+    }
 }
 
 @Composable
@@ -73,6 +89,10 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     FollowPlayhead(view, vm.head) { gridSize.width }
 
     ShowRegion(vm, view) { gridSize.width }
+    val key = vm.project.key.takeIf { !track.instrument.isKit }
+    val limited = key != null && vm.onlyScale
+    val used = if (limited) vm.sheet.flatMapTo(sortedSetOf<Int>()) { r -> r.notes.map { it.pitch } } else null
+    LaunchedEffect(key, limited, used) { pitches.show(if (key != null && used != null) key.rows(used) else (0..127).toList()) }
     // Bring the notes into view when another region or track is opened.
     LaunchedEffect(vm.regionId, vm.trackId, gridSize.height > 0) {
         if (gridSize.height <= 0) return@LaunchedEffect
@@ -83,7 +103,7 @@ fun PianoRoll(vm: DawViewModel, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.background(Studio.Window)) {
-        EditorToolbar(vm, track)
+        EditorToolbar(vm, track) { RollTools(vm, track) }
         Row(Modifier.fillMaxWidth().weight(1f)) {
             Keys(vm, track, pitches)
             Column(Modifier.weight(1f)) {
@@ -199,12 +219,19 @@ private fun Keys(vm: DawViewModel, track: Track, pitches: PitchViewport) {
         ) {
             drawRect(if (drums) Studio.Panel else Color(0xFFE9E9EC))
             val lit = Studio.track(track)
-            for (p in pitches.pitch(size.height)..pitches.pitch(0f)) {
+            val all = pitches.rows.size == 128
+            for (p in pitches.shown(size.height)) {
                 val y = pitches.y(p); val h = pitches.row
                 if (drums) {
                     if (p == down) drawRect(lit, Offset(0f, y), Size(size.width, h))
                     track.drumName(p)?.let { label(m, it, Offset(4.dp.toPx(), y + (h - 13.dp.toPx()) / 2), size.width - 4.dp.toPx(), style, Studio.Text) }
                     drawLine(Studio.Line, Offset(0f, y + h), Offset(size.width, y + h))
+                } else if (!all) {
+                    // With some left out they are no longer a keyboard, so each has its name.
+                    val black = isBlackKey(p)
+                    drawRect(if (p == down) lit else if (black) Color(0xFF1A1A1C) else Color(0xFFE9E9EC), Offset(0f, y), Size(size.width, h))
+                    drawLine(Color(0xFF9A9AA0), Offset(0f, y + h), Offset(size.width, y + h))
+                    label(m, noteName(p), Offset(6.dp.toPx(), y + (h - 13.dp.toPx()) / 2), size.width - 6.dp.toPx(), style, if (black) Color(0xFFC8C8CC) else Color(0xFF55555A))
                 } else if (isBlackKey(p)) {
                     // The gap between white keys falls behind the middle of each black key.
                     drawLine(Color(0xFF9A9AA0), Offset(0f, y + h / 2), Offset(size.width, y + h / 2))
@@ -352,9 +379,9 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
                                 val chosen = target!!.region.notes.filter { it.id in vm.notes }
                                 var shift = if (grid > 0) snap(target.start + beats, grid) - target.start else beats
                                 shift = shift.coerceIn(-chosen.minOf { it.start }, max(0.0, target.region.length - MinNoteLength - chosen.maxOf { it.start }))
-                                val dp = (-d.y / pitches.row).roundToInt().coerceIn(-chosen.minOf { it.pitch }, 127 - chosen.maxOf { it.pitch })
-                                draft = chosen.associate { it.id to it.copy(start = it.start + shift, pitch = it.pitch + dp) }
-                                if (!vm.live.playing) say(target.note.pitch + dp, target.note.velocity, target.note.articulation)
+                                val to = pitches.moved(chosen.map { it.pitch }.toSet(), (-d.y / pitches.row).roundToInt())
+                                draft = chosen.associate { it.id to it.copy(start = it.start + shift, pitch = to.getValue(it.pitch)) }
+                                if (!vm.live.playing) say(to[target.note.pitch] ?: target.note.pitch, target.note.velocity, target.note.articulation)
                             }
                             NoteDrag.Resize -> {
                                 val end = target!!.start + target.note.length
@@ -398,9 +425,11 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
         val row = pitches.row
         val drums = track.instrument.isKit
         drawRect(Studio.Lane)
-        for (p in pitches.pitch(size.height)..pitches.pitch(0f)) {
+        val key = vm.project.key.takeIf { !drums }
+        for (p in pitches.shown(size.height)) {
             val y = pitches.y(p)
-            if (if (drums) p !in DrumNames else isBlackKey(p)) drawRect(Studio.LaneAlt, Offset(0f, y), Size(size.width, row))
+            if (key != null && (p - key.root).mod(12) == 0) drawRect(Color(0xFF3A3D47), Offset(0f, y), Size(size.width, row))
+            else if (if (drums) p !in DrumNames else if (key != null) p !in key else isBlackKey(p)) drawRect(Studio.LaneAlt, Offset(0f, y), Size(size.width, row))
             drawLine(if (p % 12 == 0 && !drums) Color(0x40FFFFFF) else Color(0x0FFFFFFF), Offset(0f, y + row), Offset(size.width, y + row))
         }
         val regions = vm.sheet
@@ -412,6 +441,22 @@ private fun NoteGrid(vm: DawViewModel, track: Track, view: TimeViewport, pitches
         regions.forEach { r ->
             if (r.id != vm.regionId) return@forEach
             listOf(r.start, r.end).forEach { val x = view.x(it); drawLine(color, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx()) }
+        }
+
+        if (vm.ghosts && vm.cell == null) vm.project.tracks.forEach { t ->
+            if (t.id == track.id || t.instrument.isKit != drums || t.muted || (vm.ghostOf != null && vm.ghostOf != t.id && vm.project.track(vm.ghostOf) != null)) return@forEach
+            val faint = lerp(Studio.track(t), Color.White, 0.2f)
+            t.regions.forEach { r ->
+                if (!r.muted && view.x(r.end) > 0 && view.x(r.start) < size.width) r.notes.forEach { n ->
+                    if (n.start < r.length && !n.muted && pitches.has(n.pitch)) {
+                        val x = view.x(r.start + n.start); val w = max(3f, (min(n.length, r.length - n.start) * view.pxPerBeat).toFloat() - 1f); val y = pitches.y(n.pitch)
+                        if (x < size.width && x + w > 0 && y < size.height && y + row > 0) {
+                            drawRoundRect(faint.copy(alpha = 0.22f), Offset(x, y + 1f), Size(w, row - 2f), CornerRadius(3.dp.toPx()))
+                            drawRoundRect(faint.copy(alpha = 0.5f), Offset(x, y + 1f), Size(w, row - 2f), CornerRadius(3.dp.toPx()), style = Stroke(1f))
+                        }
+                    }
+                }
+            }
         }
 
         fun note(start: Double, n: Note, selected: Boolean, dim: Boolean) {

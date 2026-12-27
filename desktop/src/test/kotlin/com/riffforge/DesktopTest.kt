@@ -199,6 +199,28 @@ class DesktopTest {
         assertEquals(2.5, x[0].size / 48000.0, 0.02)
     }
 
+    @Test fun `a line over a recording is heard, stretched and cut too`() {
+        val dir = File(host.files, "audio").apply { mkdirs() }
+        WavFile(File(dir, "L.wav")).use { it.write(listOf(FloatArray(48000) { 0.5f * kotlin.math.sin(it * 2 * Math.PI.toFloat() / 48) })) }
+        show()
+        app.runOnUiThread {
+            vm.edit { p ->
+                val c = AudioClip("L.wav", levels = listOf(LevelPoint(0.2, 0f), LevelPoint(0.4, -20f)))
+                var q = p.addTrack(Instrument.Audio); val t = q.tracks.last().id
+                q = q.addClip(t, c, 0.0, 1.0).addClip(t, c, 4.0, 1.0)
+                val (a, b) = q.tracks.last().regions
+                // The first is cut in the middle of the slope, the second plays at half speed.
+                q.stretchRegion(b.id, 2.0).splitRegion(a.id, 0.6)
+            }
+            vm.startPicking(); vm.pickAll(); vm.mergeRegions()
+        }
+        until(30) { vm.export == null }; settle()
+        val x = samples(File(dir, app.runOnUiThread { vm.project.tracks.last().regions.single() }.clip!!.file), 2)[0]
+        fun peak(t: Double) = (0 until 480).maxOf { kotlin.math.abs(x[(t * 48000).toInt() + it]) }
+        assertEquals(0.5f, peak(0.1), 0.01f); assertEquals(0.158f, peak(0.295), 0.012f); assertEquals(0.05f, peak(0.6), 0.003f)
+        assertEquals(0.5f, peak(2.2), 0.05f); assertEquals(0.158f, peak(2.595), 0.03f); assertEquals(0.05f, peak(3.2), 0.01f)
+    }
+
     @Test fun fieldsTakeTheLettersThemselves() {
         show(); drums()
         app.runOnUiThread { assertFalse(keys!!.typing) }

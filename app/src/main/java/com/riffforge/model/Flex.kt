@@ -166,12 +166,17 @@ fun Flex.moveNote(index: Int, beats: Double): Flex {
 }
 
 /** Puts the moments [at], in seconds of the file, on the grid, or part of the way there. */
-fun Project.quantizeAudio(id: Long, at: List<Double>, grid: Double, strength: Double = 1.0): Project = flexed(id) { r, f ->
+fun Project.quantizeAudio(id: Long, at: List<Double>, grid: Double, strength: Double = 1.0): Project {
+    val start = regionOf(id)?.start ?: return this
+    return placeAudio(id, at) { it + strength * (snap(start + it, grid) - start - it) }
+}
+
+/** Puts the moments [at], in seconds of the file, where [to] says, in beats of the region. Markers there were are replaced. */
+internal fun Project.placeAudio(id: Long, at: List<Double>, to: (Double) -> Double): Project = flexed(id) { r, f ->
     val from = f.source(0.0); val end = FlexMarker(f.source(r.length), r.length)
     val placed = ArrayList<FlexMarker>()
     at.filter { it >= from && it < end.at - FlexGap }.sorted().forEach { s ->
-        val now = f.beat(s)
-        val beat = now + strength * (snap(r.start + now, grid) - r.start - now)
+        val beat = to(f.beat(s))
         val last = placed.lastOrNull()
         if (beat < end.beat - FlexGap && beat > -Same && (last == null || (beat > last.beat + FlexGap && s > last.at + FlexGap))) placed += FlexMarker(s, max(0.0, beat))
     }

@@ -1726,6 +1726,31 @@ static void clipsFade() {
     cross(sine(1730, 10), 0.5f);
     cross(tone, 1.f);
 }
+// A line over a clip is followed in dB, wherever playback joins it and while it is redrawn.
+static void clipsFollowTheirLine() {
+    const auto tone = sine(1000, 4);
+    Arrangement a; a.clips = {{0, 8, 1, 0, 0.0, 0.3f, tone, {}, {}, {{0.0, -60}, {0.5, -60}, {0.500001, 0}, {1.0, 0}, {2.0, -20}, {3.0, 6}}}};
+    a.tidy();
+    CHECK(Level::gain(a.clips[0].levels, 0.2) == 0.f && std::fabs(Level::gain(a.clips[0].levels, 1.5) - 0.3162f) < 1e-3f && std::fabs(Level::gain(a.clips[0].levels, 9) - 1.9953f) < 1e-3f);
+    Arrangement plain = a; plain.clips[0].levels.clear();
+    const auto play = [](const Arrangement& what, double from) { auto e = audioEngine(); e->setArrangement(what); Event go{Event::Type::Play}; go.position = from; e->post(go); return run(*e, 48000 * 3); };
+    for (double from : {0.0, 2.6}) {
+        const auto with = play(a, from), without = play(plain, from);
+        double worst = 0;
+        for (size_t i = 960; i < with.size(); ++i) {
+            const double t = from / 2 + double(i / 2) / 48000;
+            if (std::fabs(t - 0.5) < 0.001) continue;
+            worst = std::max(worst, std::fabs(double(with[i]) - without[i] * double(Level::gain(a.clips[0].levels, t))));
+        }
+        std::printf("line over a clip from beat %.1f: off by %.5f\n", from, worst);
+        CHECK(worst < 0.001);
+    }
+    // Drawn anew, and taken away, while it plays.
+    auto e = audioEngine(); e->setArrangement(a); Event go{Event::Type::Play}; go.position = 3.0; e->post(go); run(*e, 9600);
+    e->setArrangement(plain); run(*e, 480); const auto after = run(*e, 9600), other = play(plain, 3.0);
+    float loud = 0, same = 0; for (size_t i = 0; i < 9600; ++i) { loud = std::max(loud, std::fabs(after[i])); same = std::max(same, std::fabs(other[i + 20000])); }
+    CHECK(std::fabs(loud - same) < 0.02f * same);
+}
 static void punchRecordsOnlyItsRange() {
     auto e = audioEngine();
     int64_t clock = 0;
@@ -1922,11 +1947,11 @@ static void pitchToolsAreSoon() {
 static void songsDecodeAndRefuseNonsense() {
     const auto s = sine(100, 0.1);
     const auto find = [&](int f, bool) { return f == 0 ? s : nullptr; };
-    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 30, 40, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0.01, 0.05, 0.01, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9};
+    const std::vector<double> ok = {1, 4, 90, 1, 8, 3, 4, 2, 0, 4, 11, 2, 0.5, 0.8, 0, 0, 1, 0.5, 1, 1, 0.5, 0, 4, 12, 2, 0, 1, 9, 0, 0, 1, 0, 0, 1, 1, 3, 36, 0, 30, 40, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0.01, 0.05, 0.01, 1, 20, -1, 0, 2, 0, 0.1, 4, 0.9, 1, 0, 2, 0, -6, 0.05, 3};
     Arrangement a;
     CHECK(a.decodeSong(ok.data(), ok.size(), find));
     a.tidy();
-    CHECK(a.tempos.size() == 1 && a.meters.size() == 1 && a.clips.size() == 1 && a.clips[0].id == 11 && a.zones.size() == 1 && a.lanes.size() == 1 && a.lanes[0].points.size() == 2);
+    CHECK(a.tempos.size() == 1 && a.meters.size() == 1 && a.clips.size() == 1 && a.clips[0].id == 11 && a.zones.size() == 1 && a.lanes.size() == 1 && a.lanes[0].points.size() == 2 && a.clips[0].levels.size() == 2 && a.clips[0].levels[1].db == 3.f);
     for (size_t n = 0; n < ok.size(); ++n) { std::vector<double> part(ok.begin(), ok.begin() + long(n)); Arrangement x; CHECK(!x.decodeSong(part.data(), n, find)); }
     uint32_t seed = 1;
     auto e = engine();
@@ -2101,7 +2126,7 @@ int main(int argc, char**) {
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

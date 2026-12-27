@@ -37,7 +37,7 @@ class SynthTest {
         assertEquals(Instrument.Synth, p.tracks[0].instrument); assertEquals(82f, p.tracks[0].synth[SynthParam.Resonance])
         p = p.withControl(p.tracks[0].id, SynthParam.Cutoff.target, 700f).set { it.withAutomation(SynthParam.Cutoff.target, listOf(AutomationPoint(0.0, 100f))) }
         assertEquals(700f, p.tracks[0].synth[SynthParam.Cutoff]); assertEquals(p, p.reloaded())
-        assertEquals(listOf(1.0, p.tracks[0].slot.toDouble(), -3.0, SynthParam.Cutoff.ordinal.toDouble(), 1.0, 0.0, 100.0), p.encodeSong(emptyList()).drop(4))
+        assertEquals(listOf(1.0, p.tracks[0].slot.toDouble(), -3.0, SynthParam.Cutoff.ordinal.toDouble(), 1.0, 0.0, 100.0, 0.0), p.encodeSong(emptyList()).drop(4))
         assertTrue(p.useSound(p.tracks[0].id, SoundLibrary.first { it.name == "Harp" }).tracks[0].synth.isEmpty())
     }
 
@@ -48,7 +48,7 @@ class SynthTest {
         val z = p.tracks[0].sampleZones
         assertEquals(0..66, z.keysOf(z[0])); assertEquals(67..127, z.keysOf(z[1]))
         val song = p.encodeSong(listOf("a.wav", "b.wav"))
-        assertEquals(4 + 2 * 17 + 1, song.size); assertEquals(listOf(60.0, 0.0, -1.0, -1.0, 0.0, 1.0, 1.0), song.toList().subList(5, 12))
+        assertEquals(4 + 2 * 17 + 2, song.size); assertEquals(listOf(60.0, 0.0, -1.0, -1.0, 0.0, 1.0, 1.0), song.toList().subList(5, 12))
         val edited = p.set { t -> t.withZones(t.sampleZones.map { it.copy(loop = true) }) }
         assertTrue(edited.tracks[0].samples.isEmpty()); assertEquals(edited, edited.reloaded()); assertEquals(setOf("a.wav", "b.wav"), edited.audioFiles())
     }

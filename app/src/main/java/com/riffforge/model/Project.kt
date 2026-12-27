@@ -86,9 +86,9 @@ data class Note(
     val end get() = start + length
 }
 
-/** Part of a file in the audio library, playing from [offset] seconds in, at its own speed unless [flex] says otherwise. */
+/** Part of a file in the audio library, playing from [offset] seconds in, at its own speed unless [flex] says otherwise. [levels] make parts of it louder or softer than the rest. */
 @Serializable
-data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f, val flex: Flex? = null)
+data class AudioClip(val file: String, val offset: Double = 0.0, val gain: Float = 1f, val flex: Flex? = null, val levels: List<LevelPoint> = emptyList())
 
 /** Holds notes, or on an audio track a [clip], or several [takes] of either. A [session], [pattern] or [motion] is what the notes are made from; see [refreshed]. */
 @Serializable
@@ -228,6 +228,8 @@ data class Project(
     /** The columns of the Live Loops grid, and when what is launched there starts. */
     val scenes: List<Scene> = DefaultScenes,
     val grid: LaunchGrid = LaunchGrid.Bar,
+    /** Null if it has not been said. */
+    val key: SongKey? = null,
     /** Its effects and automation. Its level is [masterGain]. */
     val master: Track = Track(MasterId, MasterSlot, "Stereo Out", Instrument.Master, gain = 1f),
 ) {

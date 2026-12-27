@@ -25,7 +25,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** What can be asked about the regions that are chosen. */
-enum class RegionDialog { Repeat, Transpose, Quantize, Humanize, Velocity, Rename, Colour, Bounce, Export }
+enum class RegionDialog { Repeat, Transpose, Quantize, Humanize, Velocity, Rename, Colour, Bounce, Export, Strip, Hits, TakeFeel, GiveFeel }
 
 @Composable
 fun RegionMenu(vm: DawViewModel) {
@@ -67,10 +67,16 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             ask("Quantize…", notes, RegionDialog.Quantize)
             ask("Humanize…", notes, RegionDialog.Humanize)
             ask("Velocity…", notes, RegionDialog.Velocity)
+            if (one) ask("Take its groove…", all[0].second.let { it.notes.isNotEmpty() || it.clip != null }, RegionDialog.TakeFeel)
+            ask("Give it a groove…", notes || all.any { it.second.clip != null }, RegionDialog.GiveFeel)
+            vm.project.key?.let { k -> item("Fit to ${k.name}", !vm.transposable.isEmpty(), vm::fitRegionsToKey) }
             HorizontalDivider()
             item("Double speed", true) { vm.stretchRegions(0.5) }
             item("Half speed", true) { vm.stretchRegions(2.0) }
             item("Reverse", !vm.busy, vm::reverseRegions)
+            val clips = all.any { it.second.clip != null }
+            ask("Strip silence…", clips, RegionDialog.Strip)
+            ask("Split at hits…", clips, RegionDialog.Hits)
         }
         Page.Audio -> {
             ask("Bounce in place…", all.any { it.first.instrument.hasAudio }, RegionDialog.Bounce)
@@ -92,7 +98,7 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             ask("Colour…", true, RegionDialog.Colour)
             HorizontalDivider()
             MenuItem("Repeat, join and cycle  ›") { page = Page.Arrange }
-            MenuItem("Notes, speed and reverse  ›") { page = Page.Change }
+            MenuItem("Change notes and audio  ›") { page = Page.Change }
             MenuItem("Bounce and export  ›") { page = Page.Audio }
             if (vm.picked == null) item("Select more regions", !vm.gridShown, vm::startPicking)
             if (one) SingleItems(vm, all[0].second, close)
@@ -181,6 +187,10 @@ fun RegionDialogs(vm: DawViewModel) {
         RegionDialog.Velocity -> VelocityDialog(close, vm::scaleVelocity)
         RegionDialog.Rename -> NameDialog(if (all.size == 1) "Rename region" else "Rename ${all.size} regions", name, close, onDone = vm::nameRegions)
         RegionDialog.Colour -> ColourDialog(all.map { it.second.color }.distinct().singleOrNull(), "Same as the track", Studio.track(all[0].first), close, vm::colorRegions)
+        RegionDialog.Strip -> StripDialog(vm, close)
+        RegionDialog.Hits -> HitsDialog(vm, close)
+        RegionDialog.TakeFeel -> TakeFeelDialog(vm, all[0].second, name, close)
+        RegionDialog.GiveFeel -> GiveFeelDialog(vm, close)
         RegionDialog.Bounce -> BounceDialog(all, close, vm::bounce)
         RegionDialog.Export -> ExportDialog(all, bits, { bits = it }, close, { saveAudio("${name.fileName()}.wav") }) { saveMidi("${name.fileName()}.mid") }
     }
@@ -312,7 +322,7 @@ private fun ExportDialog(all: List<Pair<Track, Region>>, bits: Int, onBits: (Int
 }
 
 @Composable
-private fun Stepper(value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun Stepper(value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     TextToggle("−", less, false, onLess, height = 44.dp)
     Text(value, Modifier.width(56.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
     TextToggle("+", more, false, onMore, height = 44.dp)

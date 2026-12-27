@@ -8,7 +8,7 @@ fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.material.flatMap
 
 /**
  * Everything the engine plays except notes, as one flat list: tempos, time signatures, clips, samples and
- * automation in turn (what keyboards' wheels do counts as automation), each a count and then its records. [sound] gives what to play for a piece, and from how far in. Read by Arrangement::decodeSong in cpp/core.
+ * automation in turn (what keyboards' wheels do counts as automation), and the lines over clips, each a count and then its records. [sound] gives what to play for a piece, and from how far in. Read by Arrangement::decodeSong in cpp/core.
  */
 fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Double> = { it.clip.file to it.source(tempo, it.start) }): DoubleArray {
     val out = ArrayList<Double>()
@@ -28,5 +28,8 @@ fun Project.encodeSong(files: List<String>, sound: (Piece) -> Pair<String, Doubl
     add(lanes.size + wheels.size)
     lanes.forEach { (slot, a) -> val synth = synthParam(a.target); add(slot, a.effect?.ordinal ?: if (synth != null) -3 else -1, synth?.ordinal ?: a.param, a.points.size); a.points.forEach { add(it.beat, it.value) } }
     wheels.forEach { (t, w) -> add(t.slot, -2, PlayedWheels.indexOf(w.number), w.points.size); w.points.forEach { add(it.beat, it.value * if (w.number == BendWheel) t.bendRange else 1) } }
+    // Lines over clips, each with which of the clips above it is for.
+    val levels = clips.mapIndexed { i, (_, _, p) -> i to p.encodeLevels(tempo) }.filter { it.second.isNotEmpty() }
+    add(levels.size); levels.forEach { (i, l) -> add(i, l.size / 2); l.forEach { add(it) } }
     return out.toDoubleArray()
 }

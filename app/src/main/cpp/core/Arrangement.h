@@ -33,6 +33,15 @@ private:
     float shaped(double x) const { return std::pow(static_cast<float>(std::clamp(x, 0.0, 1.0)), power); }
 };
 
+// How much louder or softer a clip is made there: straight lines in dB between points, held at both ends.
+// Times are in seconds from where the clip starts.
+struct Level {
+    double at;
+    float db;
+    static constexpr float kSilent = -60.f;  // and below
+    static float gain(const std::vector<Level>& all, double t);
+};
+
 // Recorded or imported audio. It plays at its own speed whatever the tempo.
 struct Clip {
     double start, end;
@@ -42,6 +51,7 @@ struct Clip {
     float gain;
     std::shared_ptr<const Sample> sample;
     Fade in{}, out{};
+    std::vector<Level> levels{};  // empty: as it is
 };
 
 // A sample a track's notes can play. Drum tracks use it only for exactly `note`, unpitched and whole. The sampler

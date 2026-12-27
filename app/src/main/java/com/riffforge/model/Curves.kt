@@ -72,7 +72,7 @@ fun List<AutomationPoint>.overwritten(from: Double, to: Double, new: List<Automa
 }
 
 /** Without points that change nothing: repeated ones, and those in the middle of a level or a jump. */
-private fun List<AutomationPoint>.tidied(): List<AutomationPoint> {
+internal fun List<AutomationPoint>.tidied(): List<AutomationPoint> {
     val out = ArrayList<AutomationPoint>()
     forEach { p ->
         while (out.isNotEmpty()) {

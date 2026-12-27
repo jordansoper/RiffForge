@@ -16,12 +16,16 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 - 64 tracks and 16 buses, up from 16 and 8
 - Freezing tracks
 - Recording several inputs at once, with an arm button on each audio track
+- A key for the song, piano roll rows limited to it, and notes of other tracks shown behind
+- Sections of the song copied, moved, deleted and inserted
+- A level curve inside each recording
+- Strip silence, and splitting at hits
+- Grooves taken from one region and given to others
 
 ## 1. Gaps met in nearly every session
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Insert, delete, copy and move whole sections of the song | Logic, Cubase, Fender Studio Pro | M |
 | Move or copy a plug-in to another track | All | S |
 | Versions of a project to go back to, and automatic backups | Logic, Cubase | M |
 | Export as MP3, AAC or FLAC, with dither and normalising | All | M |
@@ -33,8 +37,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 |---|---|---|
 | Keep what was just played although Record was off | [Live: "Live is always listening to MIDI input"](https://www.ableton.com/en/manual/recording-new-clips/), Logic | S |
 | Punch in by hand while playing | Pro Tools, Logic | M |
-| Volume curve inside a region (clip gain) | [Pro Tools](https://www.avid.com/pro-tools/pricing) | M |
-| Strip silence, and split at hits | [REAPER: dynamic split](http://dl.reaper.fm/userguide/ReaperUserGuide501a.pdf), Logic | S |
 | Find the tempo of a recording, and make the song follow it | [Logic: Smart Tempo](https://support.apple.com/guide/logicpro/lgcp022a8b80/mac), [Fender Studio Pro](https://www.fender.com/newsroom/270227-presonus-introduces-the-daw-for-all-studio-one-pro-7-with-all-new-innovative-production-tools/) | L |
 | Split a finished recording into vocals, drums, bass and the rest | [Logic](https://support.apple.com/guide/logicpro/extract-vocal-instrumental-stems-stem-lgcp61bae908/mac), [Cubase 15](https://www.steinberg.net/cubase/new-features/new-in-15/), Live, FL Studio | XL |
 | Turn chords and drums in a recording into MIDI (melodies can be already) | [Fender Studio Pro 8](https://www.soundonsound.com/reviews/fender-studio-pro-8), Live | L |
@@ -49,11 +51,8 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Song key, and piano roll rows limited to the scale | [Live 12](https://www.ableton.com/en/live-manual/12/), FL Studio, Logic | S |
-| Notes of other tracks shown faintly behind (ghost notes) | FL Studio, Logic | S |
 | Notation: write, read and print a score | [Logic](https://support.apple.com/guide/logicpro/share-a-score-lgcp853609ab/mac), [Cubase](https://www.steinberg.net/cubase/release-notes/15/) | XL |
 | Enter notes step by step from a keyboard | Logic, Cubase | S |
-| Take the feel of one region and give it to others (groove pool) | [Live](https://www.ableton.com/en/manual/using-grooves/), Logic | M |
 | Find the chords of a recording or MIDI region | [Logic 12: Chord ID](https://support.apple.com/guide/logicpro/lgcp022a8b80/mac) | M |
 | Note tools: strum, ornaments, random, generated melodies | [Live 12: MIDI Tools](https://www.ableton.com/en/shop/live/), FL Studio | M |
 | Chance, repeats and conditions per note | Live, [Bitwig](https://www.bitwig.com/overview/), Logic's step sequencer | M |
@@ -126,6 +125,5 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 ## A suggested order
 
 1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
-2. **Song and notes:** song key and scale, ghost notes, inserting and moving sections, clip gain, strip silence, groove from a region.
-3. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.
-4. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.
+2. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.
+3. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.

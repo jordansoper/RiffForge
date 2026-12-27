@@ -39,8 +39,8 @@ fun SongLane(vm: DawViewModel, view: TimeViewport, headerWidth: Dp) {
             TextToggle("Auto", "Automation", vm.automating, { vm.automating = !vm.automating }, height = 26.dp)
         }
         Canvas(
-            Modifier.weight(1f).fillMaxHeight().clipToBounds().semantics { contentDescription = "Song sections. Tap a bar to add a section, tempo or time signature." }
-                .pointerInput(Unit) { detectTapGestures { at -> editing = vm.project.bars.bar(view.beat(at.x)) } },
+            Modifier.weight(1f).fillMaxHeight().clipToBounds().semantics { contentDescription = "Song sections. Tap a bar to add a section, tempo or time signature. Hold one to move, copy or delete a section." }
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { at -> vm.sectioning = vm.project.bars.bar(view.beat(at.x)) }) { at -> editing = vm.project.bars.bar(view.beat(at.x)) } },
         ) {
             drawRect(Color(0xFF242427))
             val p = vm.project
@@ -61,11 +61,12 @@ fun SongLane(vm: DawViewModel, view: TimeViewport, headerWidth: Dp) {
             }
         }
     }
-    editing?.let { bar -> SongPointDialog(vm.project, bar, { editing = null }) { name, bpm, ts -> vm.edit { it.setSongPoint(bar, name, bpm, ts) } } }
+    vm.sectioning?.let { bar -> SectionDialog(vm, bar) { vm.sectioning = null } }
+    editing?.let { bar -> SongPointDialog(vm.project, bar, { editing = null }, { editing = null; vm.sectioning = bar }) { name, bpm, ts -> vm.edit { it.setSongPoint(bar, name, bpm, ts) } } }
 }
 
 @Composable
-private fun SongPointDialog(p: Project, bar: Int, onClose: () -> Unit, onDone: (String?, Int?, TimeSignature?) -> Unit) {
+private fun SongPointDialog(p: Project, bar: Int, onClose: () -> Unit, onBars: () -> Unit, onDone: (String?, Int?, TimeSignature?) -> Unit) {
     val beat = p.bars.barStart(bar)
     val first = bar == 0
     var name by remember { mutableStateOf(p.markers.find { abs(it.beat - beat) < 1e-6 }?.name.orEmpty()) }
@@ -93,6 +94,7 @@ private fun SongPointDialog(p: Project, bar: Int, onClose: () -> Unit, onDone: (
                         }
                     }
                 }
+                TextToggle("Move, copy or delete bars…", "Move, copy or delete bars", false, onBars, height = 40.dp, padding = 12.dp)
             }
         },
         confirmButton = { TextButton({ onClose(); onDone(name.trim().ifEmpty { null }, tempo, signature) }, enabled = valid) { Text("Set") } },

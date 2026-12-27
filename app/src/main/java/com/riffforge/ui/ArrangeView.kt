@@ -479,7 +479,7 @@ fun DrawScope.wave(view: TimeViewport, tempo: TempoMap, wave: FloatArray, p: Pie
         val a = (p.source(tempo, view.beat(px)) * 100).toInt() + 1; val b = (p.source(tempo, view.beat(px + 2f)) * 100).toInt() + 1
         var peak = 0f
         for (i in max(1, a)..min(wave.lastIndex, max(a, b))) peak = max(peak, wave[i])
-        val tallness = max(1f, min(1f, peak * p.clip.gain) * tall)
+        val tallness = max(1f, min(1f, peak * if (p.clip.levels.isEmpty()) p.clip.gain else p.clip.gainAt(p.source(tempo, view.beat(px)))) * tall)
         drawLine(color, Offset(px, mid - tallness), Offset(px, mid + tallness), 2f)
         px += 2f
     }

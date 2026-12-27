@@ -41,7 +41,7 @@ import kotlin.math.pow
 import kotlin.math.round
 
 private val PitchKeys = 44.dp
-private enum class FlexDrag { Pending, View, Marker, Pitch, Time }
+internal enum class FlexDrag { Pending, View, Marker, Pitch, Time }
 
 /** An audio region with its timing, and in Flex Pitch its notes, to move about. */
 @Composable
@@ -53,6 +53,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
     val pitches = remember { PitchViewport(with(density) { 22.dp.toPx() }) }
     var width by remember { mutableFloatStateOf(0f) }
     var tall by remember { mutableFloatStateOf(0f) }
+    var levelling by remember(region.id) { mutableStateOf(false) }
     var marker by remember(region.id) { mutableStateOf<Int?>(null) }
     var chosen by remember(region.id) { mutableStateOf(emptySet<Int>()) }
     var draft by remember(region.id) { mutableStateOf<Region?>(null) }
@@ -83,7 +84,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
     val change = { r: Region -> vm.edit { p -> p.updateRegion(region.id) { r } } }
 
     Column(modifier.background(Studio.Window)) {
-        FlexToolbar(vm, region, heard, selection, selectedMarker, { marker = null }) { chosen = it; marker = null }
+        FlexToolbar(vm, region, heard, selection, selectedMarker, levelling, { levelling = !levelling }, { marker = null }) { chosen = it; marker = null }
         Row(Modifier.fillMaxWidth()) {
             if (inPitch) Spacer(Modifier.width(PitchKeys).height(EditorRulerHeight).background(Studio.Panel))
             Box(Modifier.weight(1f)) { EditorRuler(vm, view) }
@@ -92,6 +93,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
             if (inPitch) Spacer(Modifier.width(PitchKeys).fillMaxHeight().background(Studio.Panel))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 TimingLane(vm, track, region, shown, view, heard, waves[clip.file], selectedMarker, { width = it }, { marker = it; chosen = emptySet() }, { draft = it }, change)
+                if (levelling) LevelLane(vm, region, shown, view, { draft = it }, change)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) { playhead(view, vm.head, vm.recording) }
             }
         }
@@ -109,7 +111,7 @@ fun FlexEditor(vm: DawViewModel, track: Track, region: Region, modifier: Modifie
 }
 
 @Composable
-private fun FlexToolbar(vm: DawViewModel, region: Region, heard: Heard?, selection: Set<Int>, marker: Int?, deselect: () -> Unit, choose: (Set<Int>) -> Unit) {
+private fun FlexToolbar(vm: DawViewModel, region: Region, heard: Heard?, selection: Set<Int>, marker: Int?, levelling: Boolean, onLevels: () -> Unit, deselect: () -> Unit, choose: (Set<Int>) -> Unit) {
     val clear = { choose(emptySet()) }
     val flex = region.clip!!.flex
     val working by AudioController.flexing.collectAsState()
@@ -138,6 +140,7 @@ private fun FlexToolbar(vm: DawViewModel, region: Region, heard: Heard?, selecti
                 deselect(); vm.edit { p -> p.updateRegion(region.id) { r -> r.copy(clip = r.clip?.copy(flex = r.clip.flex?.unpin(marker))) } }
             }, size = 36.dp)
         }
+        TextToggle("Level", "Draw the level over the recording", levelling, onLevels, height = 36.dp, padding = 12.dp)
         Box {
             TextToggle("Edit ▾", "Edit audio", false, { menu = true }, height = 36.dp)
             DropdownMenu(menu, { menu = false }) {
@@ -151,12 +154,14 @@ private fun FlexToolbar(vm: DawViewModel, region: Region, heard: Heard?, selecti
                     }
                     HorizontalDivider()
                 }
+                if (region.clip.levels.isNotEmpty()) { item("Reset level", true) { vm.edit { it.setLevels(region.id, emptyList()) } }; HorizontalDivider() }
                 RegionItems(vm) { menu = false }
             }
         }
         TextToggle("Input", "Show the input", false, { vm.showInput = true }, height = 36.dp, padding = 12.dp)
         Text(
             when {
+                levelling -> "Tap to add a point, drag it, tap it again to remove it."
                 flex == null -> "Turn Flex on to move and tune parts of this recording."
                 heard == null -> "Listening…"
                 working -> "Working…"
@@ -195,8 +200,9 @@ private fun QuantizeAudioDialog(vm: DawViewModel, region: Region, heard: Heard?,
 
 @Composable
 private fun TuneDialog(vm: DawViewModel, region: Region, selection: Set<Int>, onClose: () -> Unit) {
-    var scale by remember { mutableStateOf(TuneScale.Chromatic) }
-    var root by remember { mutableIntStateOf(0) }
+    val key = vm.project.key
+    var scale by remember { mutableStateOf(when (key?.scale) { null -> TuneScale.Chromatic; Scale.Major -> TuneScale.Major; Scale.Minor -> TuneScale.Minor; else -> TuneScale.Chromatic }) }
+    var root by remember { mutableIntStateOf(key?.root ?: 0) }
     var strength by remember { mutableFloatStateOf(1f) }
     AlertDialog(
         onClose, title = { Text(if (selection.isEmpty()) "Tune every note" else "Tune selected notes") },
@@ -222,7 +228,7 @@ private fun pitchName(root: Int) = noteName(60 + root).trimEnd { it.isDigit() ||
  * One finger drags or taps, two zoom and scroll. [begin] decides from the first movement what a drag does, [moved] gets
  * how far it has gone, [end] is called when it is let go, and [tapped] if it never moved.
  */
-private suspend fun PointerInputScope.flexGestures(
+internal suspend fun PointerInputScope.flexGestures(
     view: TimeViewport, panY: (Float) -> Unit, begin: (Offset, Offset) -> FlexDrag, moved: (FlexDrag, Offset, Offset) -> Unit, end: (Boolean) -> Unit, tapped: (Offset) -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown()
