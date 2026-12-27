@@ -25,10 +25,10 @@ jobs:
           for f in RiffForge-*; do case "$f" in "RiffForge-${TAG#v}-"* | "RiffForge-${TAG#v}.apk") ;; *) echo "$f is not ${TAG#v}"; exit 1 ;; esac; done
           sha256sum RiffForge-*
       - run: |
-          commit=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
+          # Of this branch: a workflow may not tag a commit that has other workflows.
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh api "repos/$GH_REPO/contents/docs/releases/$TAG.md" -H "Accept: application/vnd.github.raw" > notes.md
-            gh release create "$TAG" --target "$commit" --title "RiffForge ${TAG#v}" --notes-file notes.md --prerelease --draft
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "RiffForge ${TAG#v}" --notes-file notes.md --prerelease --draft
           fi
           gh release upload "$TAG" RiffForge-* --clobber
           gh release edit "$TAG" --draft=false
