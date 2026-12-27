@@ -464,10 +464,11 @@ class DesktopTest {
         show(); Assume.assumeTrue("this computer has somewhere to play", sounds())
         app.runOnUiThread { vm.addTracks(1, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null); vm.setMidi { it.copy(followClock = true) } }
         val start = System.nanoTime() + 20_000_000; val period = 60e9 / 131.4 / 24; var on = true; var late = 0L
+        // A busy computer wakes this thread late, so ticks say when they were due, as those of a driver do. HandsOnTest has uneven ones.
         val sender = kotlin.concurrent.thread {
             vm.clockIn.feed(0xFA, 0, start)
             var i = 0
-            while (on) { val at = start + (i * period).toLong(); val wait = at - System.nanoTime(); if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()); val now = System.nanoTime(); late = maxOf(late, now - at); vm.clockIn.feed(0xF8, 0, now); i++ }
+            while (on) { val at = start + (i * period).toLong(); val wait = at - System.nanoTime(); if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()); late = maxOf(late, System.nanoTime() - at); vm.clockIn.feed(0xF8, 0, at); i++ }
         }
         try {
             until(5) { vm.live.playing }
@@ -476,9 +477,7 @@ class DesktopTest {
             val said = "off by $off beats, playing ${AudioController.clock()?.playing}, tempo ${vm.project.bpm}, ticks up to ${late / 1_000_000} ms late"; println("the song is $said")
             // A clock that stands still for half a second has stopped, as far as anyone can tell.
             Assume.assumeTrue("this computer can send a clock: $said", late < 400_000_000)
-            // Of what the ticks themselves are late, no more than a third may be heard.
-            assertTrue(said, abs(off) < 0.05 + late / period / 24 / 3);
-            // Where ticks come very unevenly it may take a second reading.
+            assertTrue(said, abs(off) < 0.05);
             until(10) { abs(vm.project.bpm - 131.4) < 1 }
         } finally { on = false; sender.join() }
         vm.clockIn.feed(0xFC, 0, System.nanoTime()); until(5) { !vm.live.playing }
