@@ -1,11 +1,12 @@
 package com.riffforge.audio
 
 import kotlin.math.abs
+import kotlin.math.ln
 
 /**
  * Works out where another device is in its song from its MIDI clock: 24 ticks to a beat, and messages that
  * start, stop and place it. Ticks arrive unevenly, so tempo and place are those of a straight line through the
- * last ones. Times are of System.nanoTime. [feed] and what reads the result may run on different threads.
+ * last ones, which those that were held up on the way hardly bend. Times are of System.nanoTime. [feed] and what reads the result may run on different threads.
  */
 class ClockFollower {
     private val times = LongArray(Window)
@@ -15,7 +16,8 @@ class ClockFollower {
     /** Messages take effect with the tick after them. */
     private var starting = false
     private var line: Line? = null
-    private class Line(val at: Long, val tick: Double, val period: Double)
+    /** [uneven] is how far the farthest tick is from it. */
+    private class Line(val at: Long, val tick: Double, val period: Double, val uneven: Double, val misfit: Double)
 
     /** Whether the other device plays. Counts how often it has started or jumped. */
     @Volatile var running = false; private set
@@ -46,22 +48,44 @@ class ClockFollower {
     /** The number of a tick, and what place in the song it is. */
     private var placed = 0L to 0L
 
-    /** A line through the last ticks: fewer of them where the tempo has just changed. */
+    /** A line through the last ticks: fewer of them where the tempo has just changed, which is where those are even. */
     private fun fit() {
         val all = minOf(count, Window.toLong()).toInt()
         if (all < 3) return
-        val long = through(all); val short = if (all > Short) through(Short) else long
-        line = if (abs(short.period / long.period - 1) > 0.03) short else long
+        val long = through(all, line); val short = if (all > Short) through(Short, null) else long
+        val best = if (abs(short.period / long.period - 1) > 0.03 && short.uneven < short.period / 32) short else long
+        // Ticks that were held up and came all at once say nothing about the tempo.
+        if (60e9 / (best.period * PerBeat) in 10.0..600.0) line = best
     }
-    private fun through(n: Int): Line {
+    /**
+     * Ticks far from the line of the others, as they were held up, count for little. Which those are depends on the line
+     * one starts from: once from all of them alike, and once from the [last] line. The one that fits better is taken.
+     */
+    private fun through(n: Int, last: Line?): Line {
+        val a = through(n, 0.0, 0.0, false)
+        if (last == null) return a
+        val b = through(n, last.at + last.period * (count - 1 - last.tick) - times[((count - 1) % Window).toInt()], last.period, true)
+        return if (b.misfit < a.misfit) b else a
+    }
+    private fun through(n: Int, start: Double, tempo: Double, known: Boolean): Line {
         val end = times[((count - 1) % Window).toInt()]
-        var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0
-        for (i in 0 until n) {
-            val x = -i.toDouble(); val y = (times[((count - 1 - i) % Window).toInt()] - end).toDouble()
-            sx += x; sy += y; sxx += x * x; sxy += x * y
+        var from = start; var period = tempo
+        repeat(5) { pass ->
+            var s = 0.0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0
+            for (i in 0 until n) {
+                val x = -i.toDouble(); val y = (times[((count - 1 - i) % Window).toInt()] - end).toDouble()
+                val far = if (pass == 0 && !known) 0.0 else (y - from - period * x) / Near
+                val w = 1 / (1 + far * far)
+                s += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y
+            }
+            period = (s * sxy - sx * sy) / (s * sxx - sx * sx); from = (sy - period * sx) / s
         }
-        val period = (n * sxy - sx * sy) / (n * sxx - sx * sx)
-        return Line(end + ((sy - period * sx) / n).toLong(), (count - 1).toDouble(), period)
+        var uneven = 0.0; var misfit = 0.0
+        for (i in 0 until n) {
+            val far = abs(times[((count - 1 - i) % Window).toInt()] - end - from + period * i)
+            uneven = maxOf(uneven, far); misfit += ln(1 + (far / Near) * (far / Near))
+        }
+        return Line(end + from.toLong(), (count - 1).toDouble(), period, uneven, misfit)
     }
 
     /** Null until a few ticks have come, or when they no longer do. */
@@ -78,6 +102,7 @@ class ClockFollower {
         const val PerBeat = 24
         private const val Window = 48
         private const val Short = 8
+        private const val Near = 4e6
         private const val Lost = 500_000_000L
     }
 }

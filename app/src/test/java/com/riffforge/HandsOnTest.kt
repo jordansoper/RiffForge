@@ -223,6 +223,22 @@ class HandsOnTest {
         assertNull(c.beat(ms(t + 2000))); assertFalse(c.running); assertNull(c.bpm(ms(t + 2000)))
     }
 
+    @Test fun `a clock that comes in bunches is followed evenly`() {
+        // Held up for a while now and then, after which what was missed comes at once; and always up to 8 ms late.
+        for (hold in listOf(60.0, 150.0, 300.0)) for (seed in 1..5) {
+            val c = ClockFollower(); val luck = Random(seed); val period = 60000 / 131.4 / 24
+            c.feed(0xFA, ms(1000.0)); var free = 0.0; var worst = 0.0; var fastest = 0.0
+            for (i in 0 until 480) {
+                val due = 1000 + i * period
+                if (i % 96 == 80) free = due + hold
+                val came = maxOf(due + luck.nextDouble(0.0, 8.0), free).also { free = maxOf(free, it) }
+                c.feed(0xF8, ms(came))
+                if (i > 60) { worst = maxOf(worst, abs(c.beat(ms(came))!! - (came - 1000) / period / 24)); fastest = maxOf(fastest, abs(c.bpm(ms(came))!! / 131.4 - 1)) }
+            }
+            assertTrue("held $hold: off by $worst beats", worst < 0.04); assertTrue("held $hold: tempo off by $fastest", fastest < 0.03)
+        }
+    }
+
     @Test fun `the song is steered to where the clock is`() {
         // A simulated song that starts 0.2 beats late, at a tempo that is not quite the clock's.
         var here = -0.2; var there = 0.0; var worst = 0.0

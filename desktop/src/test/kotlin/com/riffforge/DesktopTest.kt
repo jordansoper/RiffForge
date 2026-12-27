@@ -463,17 +463,20 @@ class DesktopTest {
     @Test fun `the song keeps time with a clock`() {
         show(); Assume.assumeTrue("this computer has somewhere to play", sounds())
         app.runOnUiThread { vm.addTracks(1, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null); vm.setMidi { it.copy(followClock = true) } }
-        val start = System.nanoTime() + 20_000_000; val period = 60e9 / 131.4 / 24; var on = true
+        val start = System.nanoTime() + 20_000_000; val period = 60e9 / 131.4 / 24; var on = true; var late = 0L
         val sender = kotlin.concurrent.thread {
             vm.clockIn.feed(0xFA, 0, start)
             var i = 0
-            while (on) { val at = start + (i * period).toLong(); val wait = at - System.nanoTime(); if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()); vm.clockIn.feed(0xF8, 0, System.nanoTime()); i++ }
+            while (on) { val at = start + (i * period).toLong(); val wait = at - System.nanoTime(); if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()); val now = System.nanoTime(); late = maxOf(late, now - at); vm.clockIn.feed(0xF8, 0, now); i++ }
         }
         try {
             until(5) { vm.live.playing }
             var off = 1.0; val end = System.nanoTime() + 7_000_000_000L
             until(10) { AudioController.clock()?.let { c -> off = c.beat - (c.at - start) / period / 24 }; System.nanoTime() > end }
-            println("the song is off by $off beats"); assertTrue("$off", abs(off) < 0.05); assertEquals(131, vm.project.bpm)
+            val said = "off by $off beats, playing ${AudioController.clock()?.playing}, tempo ${vm.project.bpm}, ticks up to ${late / 1_000_000} ms late"; println("the song is $said")
+            // A clock that stands still for half a second has stopped, as far as anyone can tell.
+            Assume.assumeTrue("this computer can send a clock: $said", late < 400_000_000)
+            assertTrue(said, abs(off) < 0.05); assertEquals(said, 131, vm.project.bpm)
         } finally { on = false; sender.join() }
         vm.clockIn.feed(0xFC, 0, System.nanoTime()); until(5) { !vm.live.playing }
         app.runOnUiThread { vm.setMidi { MidiSetup() } }
