@@ -185,7 +185,17 @@ class Host {
 /** Runs plug-ins from other makers. See audio/Guests.kt. */
 object PluginPrograms {
     /** Takes a plug-in, or looks into a file of them. Null where none can run. */
-    val file: File? by lazy { File(resources, if (onWindows) "riffforge-plugin.exe" else "riffforge-plugin").takeIf { it.isFile && (it.canExecute() || it.setExecutable(true)) } }
+    val file: File? by lazy { runnable(File(resources, if (onWindows) "riffforge-plugin.exe" else "riffforge-plugin"), Host.instance.files) }
+
+    /** Packages lose the mark that a file may be run, and an installed one cannot be given it back: then a copy in [own] is run. */
+    internal fun runnable(f: File, own: File): File? = when {
+        !f.isFile -> null
+        f.canExecute() -> f
+        else -> runCatching {
+            val new = File.createTempFile(f.name, "", own.apply { mkdirs() }); f.copyTo(new, true); check(new.setExecutable(true))
+            File(own, f.name).also { Files.move(new.toPath(), it.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        }.onFailure { logError("The program for plug-ins", it) }.getOrNull()
+    }
     val formats = if (onMac) PluginFormat.entries.toList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)
 
     /** Where installers put them. Audio Units are known to the system instead. */

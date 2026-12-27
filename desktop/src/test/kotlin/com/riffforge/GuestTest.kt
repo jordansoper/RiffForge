@@ -73,6 +73,14 @@ class GuestTest {
         }
     }
 
+    @Test fun `the program runs from a package that lost its mark`() {
+        val real = PluginPrograms.file!!; val packed = File(home, "packed").apply { mkdirs() }.let { real.copyTo(File(it, real.name)) }; packed.setExecutable(false)
+        val run = PluginPrograms.runnable(packed, File(home, "own"))!!; assertTrue(run.canExecute())
+        assertEquals(run, PluginPrograms.runnable(packed, File(home, "own")))
+        val p = ProcessBuilder(run.path, "scan", "clap", File(System.getProperty("riffforge.plugins"), "riffforge-test.clap").path).start().apply { outputStream.close() }
+        assertTrue(p.inputStream.bufferedReader().readText().startsWith("found\t")); assertNull(PluginPrograms.runnable(File(home, "none"), home))
+    }
+
     @Test fun `one between a track and the mix is heard in time and in tune with its knobs`() {
         for (format in listOf(PluginFormat.Clap, PluginFormat.Vst3)) {
             val f = of(format, false); val id = track(Instrument.Lead)

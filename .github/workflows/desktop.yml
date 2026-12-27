@@ -49,6 +49,11 @@ jobs:
           for i in $(seq 40); do sleep 2; ls "$home"/captures/*.nam >/dev/null 2>&1 && break; done; sleep 8
           cat "$RUNNER_TEMP/log"; ls "$home" "$home/captures"
           kill -0 $p; ! grep "Exception in thread" "$RUNNER_TEMP/log"; kill $p
+      - name: Look into a plug-in with the packaged program
+        run: |
+          f=$(find desktop/build/compose/binaries/main/app -name 'riffforge-plugin*' -type f); cp "$f" "$RUNNER_TEMP/"; f="$RUNNER_TEMP/$(basename "$f")"; chmod +x "$f"
+          t="$PWD/desktop/build/engine/plugins/riffforge-test.clap"; [ "$RUNNER_OS" != Windows ] || t=$(cygpath -w "$t")
+          "$f" scan clap "$t" < /dev/null | tee "$RUNNER_TEMP/found"; grep "Test Tone" "$RUNNER_TEMP/found"
       - name: Collect
         run: |
           version=$(sed -n 's/^riffforge.version=//p' gradle.properties); out="RiffForge-$version-${{ matrix.name }}"; mkdir out

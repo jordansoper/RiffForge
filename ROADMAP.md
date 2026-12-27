@@ -4,7 +4,7 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 **Seen in** names programs known for the feature, not all that have it. A link leads to a maker's page or a review that a web search showed to name the feature; the pages themselves were not read in full. Entries without a link are from general knowledge and should be checked before they are copied in detail. **Size** is a guess at the work: S small, M medium, L large, XL a project of its own.
 
-## Built since this list was made, not yet released
+## Built since this list was made
 
 - Projects between devices on the same network
 - Tracks dragged into place (*Move up* and *Move down* were there before) and colours for them
