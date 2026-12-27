@@ -74,6 +74,13 @@ internal val MouseList = listOf(
     "Right click" to "Options, as holding a finger does", "Wheel" to "Scroll; sideways with Shift", "${if (onMac) "⌘" else "Ctrl+"}wheel" to "Zoom", "Alt+wheel" to "Height of the tracks", "Alt+click with the scissors" to "Cut into equal parts",
 )
 
+/** Which control does the same as a command, by its description. Not made until it is needed, as [Command] uses this file while it is made. */
+private val Controls by lazy { mapOf(
+    "Play" to Command.Play, "Stop" to Command.Play, "Go to start" to Command.ToStart, "Record" to Command.Record, "Keep what was just played" to Command.Keep, "Cycle" to Command.Cycle, "Metronome" to Command.Metronome,
+    "Undo" to Command.Undo, "Redo" to Command.Redo, "Editor page" to Command.Editor, "Chords page" to Command.Chords, "Beats page" to Command.Chords, "Tab page" to Command.Tab, "Play page" to Command.PlayPage, "Mixer page" to Command.Mixer, "Plug-ins page" to Command.Plugins,
+    "Draw tool" to Command.Pencil, "Select tool" to Command.Pointer, "Erase tool" to Command.Eraser, "Scissors" to Command.Scissors,
+) }
+
 /** Which keys do what: the usual ones and, in the settings, the player's own. */
 internal class Keymap(private val settings: Settings) {
     /** Only what was changed. An empty list is a command without a key. */
@@ -82,6 +89,8 @@ internal class Keymap(private val settings: Settings) {
 
     fun chords(c: Command): List<Chord> = own[c] ?: c.usual
     fun text(c: Command) = chords(c).joinToString(" or ").ifEmpty { "None" }
+    /** The first key for what the control with this description does. */
+    fun forControl(description: String): String? = Controls[description]?.let { chords(it).firstOrNull()?.toString() }
     fun changed(c: Command) = c in own
     val anyChanged get() = own.isNotEmpty()
     fun find(chord: Chord): Command? = Command.entries.find { chord in chords(it) }

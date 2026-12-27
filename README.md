@@ -2,7 +2,7 @@
 
 A music studio that works the way Logic Pro does, for Android foldables, Windows, macOS and Linux. Kotlin/Compose UI, and a C++20 engine on Oboe on Android and miniaudio elsewhere.
 
-**Status: 0.11.0.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 37 plug-ins with up to eight per channel, CLAP, VST3 and Audio Unit plug-ins on computers, a library of loops, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 51 instruments and a browser of ready-made sounds. 43 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app uses the network only to share projects with devices nearby, once you turn that on; it asks for the microphone only when you record or listen to an input.
+**Status: 0.11.1.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 37 plug-ins with up to eight per channel, CLAP, VST3 and Audio Unit plug-ins on computers, a library of loops, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 51 instruments and a browser of ready-made sounds. 43 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app uses the network only to share projects with devices nearby, once you turn that on; it asks for the microphone only when you record or listen to an input.
 
 Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 
@@ -312,9 +312,13 @@ A region can hold a `Session` (what a player is asked for), a `StepPattern` or a
 
 The rhythms are in `model/Session.kt`, written as text.
 
+## Tips
+
+Rest the mouse on a control for half a second to see what it does and its shortcut, or hold a finger on it: it is not pressed. What already opens options when held, such as a track, has its tip for the mouse only.
+
 ## Tunings
 
-Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. Tunings you make are offered in every project, and each track keeps its own copy.
+Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. A track's tuning and number of strings can be changed at any time: hold or right-click the track and choose *Tuning and strings…*, or use the tuning button on the Tab and Play pages. If it has notes you are asked whether to **transpose** them (same frets, so the part moves with the strings) or **keep** them (same sound, new frets), and told how many would no longer fit. Tunings you make are offered in every project, and each track keeps its own copy.
 
 ## Instruments
 

@@ -96,15 +96,17 @@ private fun Cells(vm: DawViewModel, across: ScrollState, onOpen: () -> Unit, mod
 private fun SceneHeader(vm: DawViewModel, s: Scene) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    val tip = rememberTip("Start this scene. Right-click for options")
     Row(
         Modifier.width(CellWidth).fillMaxHeight().padding(2.dp).clip(RoundedCornerShape(6.dp)).background(Studio.Raised)
-            .holdable("Scene options", Role.Button, { menu = true }) { vm.press(MidiTarget(MidiDoes.Scene, number = s.id.toInt())) }.semantics { contentDescription = "Launch ${s.name}" },
+            .tip(tip, hold = false).holdable("Scene options", Role.Button, { menu = true }) { vm.press(MidiTarget(MidiDoes.Scene, number = s.id.toInt())) }.semantics { contentDescription = "Launch ${s.name}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(R.drawable.ic_play), null, Modifier.padding(start = 6.dp).size(14.dp), tint = Studio.Play)
+        TipBubble(tip); Icon(painterResource(R.drawable.ic_play), null, Modifier.padding(start = 6.dp).size(14.dp), tint = Studio.Play)
         Text(s.name, Modifier.weight(1f).padding(start = 5.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box {
-            Box(Modifier.size(28.dp, 34.dp).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) { Icon(painterResource(R.drawable.ic_more), null, Modifier.size(14.dp), tint = Studio.Dim) }
+            val more = rememberTip("Options")
+            Box(Modifier.size(28.dp, 34.dp).tip(more).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) { TipBubble(more); Icon(painterResource(R.drawable.ic_more), null, Modifier.size(14.dp), tint = Studio.Dim) }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true })
                 DropdownMenuItem({ Text("Duplicate scene") }, { menu = false; vm.edit { it.duplicateScene(s.id) } }, enabled = vm.project.scenes.size < MaxScenes)
@@ -147,8 +149,9 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
     val length = if (bars == bars.roundToInt().toDouble()) "${bars.roundToInt()}" else "%.1f".format(bars)
     val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: r.motion?.pattern?.name ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length" + if (c.follow != null) " →" else ""
     if (vm.cellTake?.at(t.id, s.id) == true) { RecordingCell(vm, t, s); return }
+    val tip = rememberTip("Start or stop this loop. Right-click for options")
     Box(
-        Modifier.fillMaxSize().rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { if (!vm.learn.on) vm.selectRegion(r.id); vm.press(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt())) }.semantics {
+        Modifier.fillMaxSize().tip(tip, hold = false).rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { if (!vm.learn.on) vm.selectRegion(r.id); vm.press(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt())) }.semantics {
             contentDescription = "${t.name}, ${s.name}"
             selected = chosen
             stateDescription = if (waiting == true) "Starting" else if (playing) (if (waiting == false) "Stopping" else "Playing") else "Stopped"
@@ -167,7 +170,9 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
             if ((waiting == true || playing && waiting == false) && vm.live.beat.mod(1.0) < 0.5) drawRoundRect(if (waiting == true) Studio.Play else Studio.Record, at, box, radius, style = edge)
         }
         Box(Modifier.align(Alignment.TopEnd)) {
-            Box(Modifier.size(30.dp, 28.dp).clickable { menu = true }.semantics { contentDescription = "${t.name}, ${s.name} options" }, Alignment.TopCenter) { Icon(painterResource(R.drawable.ic_more), null, Modifier.padding(top = 3.dp).size(14.dp), tint = Color.Black) }
+            TipBubble(tip)
+            val more = rememberTip("Options")
+            Box(Modifier.size(30.dp, 28.dp).tip(more).clickable { menu = true }.semantics { contentDescription = "${t.name}, ${s.name} options" }, Alignment.TopCenter) { TipBubble(more); Icon(painterResource(R.drawable.ic_more), null, Modifier.padding(top = 3.dp).size(14.dp), tint = Color.Black) }
             DropdownMenu(menu, { menu = false }) {
                 val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
                 item("Edit") { vm.selectRegion(r.id); onOpen() }
@@ -193,12 +198,13 @@ private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
     var choosing by remember { mutableStateOf(false) }
     val microphone = rememberMicrophone(vm)
     if (vm.cellTake?.at(t.id, s.id) == true) { RecordingCell(vm, t, s); return }
+    val tip = rememberTip("Add a loop here")
     Box(
-        Modifier.fillMaxSize().padding(1.dp).clip(RoundedCornerShape(6.dp)).background(if (t.id == vm.trackId) Color(0xFF2C2C30) else Studio.Lane)
+        Modifier.fillMaxSize().tip(tip).padding(1.dp).clip(RoundedCornerShape(6.dp)).background(if (t.id == vm.trackId) Color(0xFF2C2C30) else Studio.Lane)
             .clickable(role = Role.Button) { if (!vm.learn.choose(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt()))) menu = true }.semantics { contentDescription = "${t.name}, ${s.name}, empty" },
         Alignment.Center,
     ) {
-        Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = Color(0xFF55555A))
+        TipBubble(tip); Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = Color(0xFF55555A))
         DropdownMenu(menu, { menu = false }) {
             val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
             if (t.instrument.hasNotes) t.instrument.kinds.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }

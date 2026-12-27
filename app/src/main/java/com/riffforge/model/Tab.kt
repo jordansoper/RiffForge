@@ -94,16 +94,33 @@ fun Project.enterPowerChord(
     }
 }
 
+/**
+ * How far along string 0 of [old] is found in [new] when strings were added or taken away: wherever the rest
+ * are nearest to what they were, and if that is a tie then counted from the thinnest.
+ */
+internal fun stringShift(old: List<Int>, new: List<Int>): Int = (minOf(0, new.size - old.size)..maxOf(0, new.size - old.size)).sortedDescending().let { all ->
+    val ends = if (new.size < old.size) all.reversed() else all
+    ends.minBy { by -> old.indices.filter { it + by in new.indices }.map { abs(new[it + by] - old[it]) }.average() }
+}
+
+/** How many semitones every string moves by, or null if they do not move together. */
+fun tuningShift(old: List<Int>, new: List<Int>): Int? = stringShift(old, new).let { by -> old.indices.filter { it + by in new.indices }.map { new[it + by] - old[it] }.distinct().singleOrNull() }
+
+/** Notes that had a place on the strings and would not in [tuning]. */
+fun Project.lostBy(trackId: Long, tuning: Tuning, keepFrets: Boolean): Int {
+    fun Project.placed() = track(trackId)?.let { t -> t.material.filter { !it.generated }.sumOf { fingering(it.notes, t.strings).size } } ?: 0
+    return maxOf(0, placed() - retune(trackId, tuning, keepFrets).placed())
+}
+
 /** Switches tuning. Keeping frets transposes the part; otherwise the pitches stay and are refingered. */
 fun Project.retune(trackId: Long, tuning: Tuning, keepFrets: Boolean): Project = updateTrack(trackId) { t ->
-    val old = t.strings
+    val old = t.strings; val by = stringShift(old, tuning.strings)
     val preset = tuning in t.tunings
     t.copy(tuning = if (preset) tuning.name else null, customTuning = tuning.takeIf { !preset }).mapMaterial { r ->
         if (r.generated) return@mapMaterial r  // whoever plays it will play it in the new tuning
         val at = if (keepFrets) fingering(r.notes, old) else emptyMap()
         r.copy(notes = r.notes.map { n ->
-            // Count from the thinnest string, so extra low strings are added underneath.
-            val string = at[n.id]?.let { it.string + tuning.strings.size - old.size }
+            val string = at[n.id]?.let { it.string + by }
             val open = string?.let { tuning.strings.getOrNull(it) }
             if (open == null) n.copy(string = null) else n.copy(string = string, pitch = (open + at.getValue(n.id).fret).coerceIn(0, 127))
         })

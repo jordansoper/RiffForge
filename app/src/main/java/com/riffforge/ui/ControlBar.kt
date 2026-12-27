@@ -110,12 +110,16 @@ private fun Position(vm: DawViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun Cell(value: String, caption: String, description: String, modifier: Modifier, big: Boolean = false, onClick: () -> Unit) = Column(
-    modifier.fillMaxHeight().clickable(enabled = !big, onClick = onClick).semantics { contentDescription = description },
+private fun Cell(value: String, caption: String, description: String, modifier: Modifier, big: Boolean = false, onClick: () -> Unit) {
+  val tip = rememberTip(tipFor(description))
+  Column(
+    modifier.fillMaxHeight().tip(tip).clickable(enabled = !big, onClick = onClick).semantics { contentDescription = description },
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
+    TipBubble(tip)
     Text(value, color = Studio.LcdText, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = if (big) 18.sp else 15.sp, lineHeight = 20.sp, maxLines = 1)
     Text(caption, color = Studio.LcdText.copy(alpha = 0.6f), fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1)
+  }
 }
 
 /** What the device actually granted, which can differ from what we asked for. */

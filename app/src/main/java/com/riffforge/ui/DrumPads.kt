@@ -161,7 +161,7 @@ private fun Knobs(vm: DawViewModel, t: Track, note: Int, d: DrumSound, name: Str
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(10.dp), maxItemsInEachRow = if (params.size > 4) 3 else 4) {
             params.forEach { p ->
                 key(t.id, note, p) {
-                    Knob(p.spec.name, d[p], ParamRange(p.min, p.max, p.default), p.format(d[p]), { v -> vm.setDrum(t, note, p.name) { it.with(p, v) } }, log = p.spec.log, color = color, size = 46.dp)
+                    Knob(p.spec.name, d[p], ParamRange(p.min, p.max, p.default), p.format(d[p]), { v -> vm.setDrum(t, note, p.name) { it.with(p, v) } }, log = p.spec.log, color = color, size = 46.dp, tip = knobTip(p.spec.name, "Drums"))
                 }
             }
         }

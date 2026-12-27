@@ -531,4 +531,34 @@ class DesktopTest {
         app.runOnUiThread { vm.undo() }; assertNotNull(vm.project.track(id)!!.frozen); assertTrue(file.isFile)
         app.runOnUiThread { vm.edit { it.copy(bpm = 90) } }; assertNull(vm.project.track(id)!!.frozen)
     }
+
+    private fun tips() = app.onAllNodesWithTag("tip").fetchSemanticsNodes().map { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") { it.text } to n.boundsInWindow }
+
+    @Test fun `resting the mouse on something says what it is and its key`() {
+        show(); val cycle = app.onNodeWithContentDescription("Cycle"); val was = vm.project.loopOn
+        cycle.performMouseInput { enter(center) }; app.mainClock.advanceTimeBy(300); assertTrue(tips().isEmpty())
+        app.mainClock.advanceTimeBy(500); val (text, at) = tips().single()
+        assertEquals("Loop part of the song", text); assertTrue(at.top >= cycle.fetchSemanticsNode().boundsInWindow.bottom); app.onNodeWithTag("tip", true).assertExists(); picture("tip")
+        cycle.performMouseInput { moveTo(center + Offset(2f, 2f)) }; settle(); assertEquals(1, tips().size)
+        cycle.performMouseInput { exit(Offset(-400f, -400f)) }; settle(); assertTrue(tips().isEmpty())
+        // Pressing is not hindered, and needs no more telling.
+        cycle.performMouseInput { enter(center); press(); release() }; settle(); assertEquals(!was, vm.project.loopOn); assertTrue(tips().isEmpty())
+        cycle.performMouseInput { exit(Offset(-400f, -400f)) }
+        assertEquals("C", keys!!.map.forControl("Cycle")); keys!!.map.set(Command.Cycle, Chord(Key.Q)); assertEquals("Q", keys!!.map.forControl("Cycle")); assertNull(keys!!.map.forControl("Play in time"))
+    }
+
+    @Test fun `only the innermost thing under the mouse speaks`() {
+        show(); app.runOnUiThread { vm.edit { it.addTrack(Instrument.Guitar) } }; settle(); val t = vm.project.tracks.first()
+        app.onAllNodesWithContentDescription("Mute ${t.name}")[0].performMouseInput { enter(center) }; settle(); settle()
+        assertEquals(listOf("Mute ${t.name}"), tips().map { it.first })
+        app.onAllNodesWithContentDescription("Mute ${t.name}")[0].performMouseInput { exit(Offset(-300f, -300f)) }; settle()
+        app.onNodeWithContentDescription("${t.name} track").performMouseInput { enter(Offset(60f, 12f)) }; settle(); settle()
+        assertEquals(listOf("${t.name}: right-click for options"), tips().map { it.first })
+        app.onNodeWithContentDescription("${t.name} track").performMouseInput { exit(Offset(-300f, -300f)) }
+        // Of the arrangement, only where there is a region.
+        app.runOnUiThread { vm.newRegionAt(t.id, 0.0) }; settle()
+        arrangement().performMouseInput { enter(Offset(20f, 20f)) }; settle(); settle()
+        assertEquals(listOf("Double-click to edit, right-click for options"), tips().map { it.first })
+        arrangement().performMouseInput { moveTo(Offset(20f, 190f)) }; settle(); settle(); assertTrue(tips().isEmpty())
+    }
 }

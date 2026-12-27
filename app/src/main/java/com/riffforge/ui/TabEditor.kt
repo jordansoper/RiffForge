@@ -305,19 +305,3 @@ private fun FretPad(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxWidth
         }
     }
 }
-
-@Composable
-fun TuningMenu(vm: DawViewModel, track: Track) {
-    var chosen by remember { mutableStateOf<Tuning?>(null) }
-    TuningChoice(vm, track.instrument.isBass, track.currentTuning) { t ->
-        if (t.strings == track.strings || track.material.all { it.notes.isEmpty() || it.generated }) vm.edit { it.retune(track.id, t, false) } else chosen = t
-    }
-    chosen?.let { t ->
-        AlertDialog(
-            { chosen = null }, title = { Text("Change to ${t.name}") },
-            text = { Text("Keep the frets to move the part to the new tuning, or keep the notes and let the frets change.") },
-            confirmButton = { TextButton({ chosen = null; vm.edit { it.retune(track.id, t, true) } }) { Text("Keep frets") } },
-            dismissButton = { TextButton({ chosen = null; vm.edit { it.retune(track.id, t, false) } }) { Text("Keep notes") } },
-        )
-    }
-}

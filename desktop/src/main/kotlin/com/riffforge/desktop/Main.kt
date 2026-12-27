@@ -34,6 +34,7 @@ import com.riffforge.platform.logError
 import com.riffforge.platform.toast
 import com.riffforge.ui.DawApp
 import com.riffforge.ui.DawViewModel
+import com.riffforge.ui.LocalShortcut
 import com.riffforge.ui.theme.RiffForgeTheme
 import com.riffforge.ui.theme.Studio
 import kotlinx.coroutines.delay
@@ -95,7 +96,7 @@ internal fun Desktop(host: Host, vm: DawViewModel = viewModel { DawViewModel(hos
     val usual = LocalViewConfiguration.current
     // A mouse is steadier than a finger.
     val steady = remember(usual) { object : ViewConfiguration by usual { override val touchSlop get() = usual.touchSlop / 6 } }
-    CompositionLocalProvider(LocalViewConfiguration provides steady) {
+    CompositionLocalProvider(LocalViewConfiguration provides steady, LocalShortcut provides keys.map::forControl) {
         // While a name is being typed its letters are not commands.
         InterceptPlatformTextInput({ request, next -> keys.typing = true; try { next.startInputMethod(request) } finally { keys.typing = false } }) {
             RiffForgeTheme {

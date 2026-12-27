@@ -178,11 +178,13 @@ private fun Pads(title: String, chords: List<Chord>, desk: ChordDesk, playing: B
     Flow {
         chords.forEach { c ->
             Row(Modifier.width(108.dp).height(52.dp).clip(RoundedCornerShape(8.dp)).background(Studio.Raised)) {
-                Column(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button) { hear(c) }.semantics { contentDescription = "Hear ${c.name}" }.padding(start = 10.dp), Arrangement.Center) {
+                val first = rememberTip("Hear ${c.name}"); val second = rememberTip("Add ${c.name} to the progression")
+                Column(Modifier.weight(1f).fillMaxHeight().tip(first).clickable(role = Role.Button) { hear(c) }.semantics { contentDescription = "Hear ${c.name}" }.padding(start = 10.dp), Arrangement.Center) {
+                    TipBubble(first)
                     Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(c.numeral(desk.key), style = MaterialTheme.typography.labelSmall, color = Studio.Dim, maxLines = 1)
                 }
-                Box(Modifier.width(38.dp).fillMaxHeight().background(Studio.Click.copy(alpha = 0.35f)).clickable(role = Role.Button) { desk.add(c); if (!playing) hear(c) }.semantics { contentDescription = "Add ${c.name}" }, Alignment.Center) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                Box(Modifier.width(38.dp).fillMaxHeight().background(Studio.Click.copy(alpha = 0.35f)).tip(second).clickable(role = Role.Button) { desk.add(c); if (!playing) hear(c) }.semantics { contentDescription = "Add ${c.name}" }, Alignment.Center) { TipBubble(second); Text("+", style = MaterialTheme.typography.titleMedium) }
             }
         }
     }

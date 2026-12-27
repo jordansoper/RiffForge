@@ -40,8 +40,9 @@ internal fun ArpChip(vm: DawViewModel, t: Track, selected: Boolean) {
             .clickable { vm.arpOpen = true; vm.patchOpen = false }.semantics { this.selected = selected },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp).clickable { vm.setArp(t) { it.copy(on = !it.on) } }.semantics { contentDescription = "Arpeggiator ${if (arp.on) "on" else "off"}" }, Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_power), null, Modifier.size(18.dp), tint = if (arp.on) ArpColor else Studio.Dim)
+        val tip = rememberTip(if (arp.on) "Turn it off" else "Turn it on")
+        Box(Modifier.size(40.dp).tip(tip).clickable { vm.setArp(t) { it.copy(on = !it.on) } }.semantics { contentDescription = "Arpeggiator ${if (arp.on) "on" else "off"}" }, Alignment.Center) {
+            TipBubble(tip); Icon(painterResource(R.drawable.ic_power), null, Modifier.size(18.dp), tint = if (arp.on) ArpColor else Studio.Dim)
         }
         Text("Arpeggiator", Modifier.padding(end = 12.dp), style = MaterialTheme.typography.labelLarge, color = if (arp.on) Studio.Text else Studio.Dim)
     }

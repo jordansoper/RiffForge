@@ -79,7 +79,7 @@ internal fun ColumnScope.GuestPanel(vm: DawViewModel, track: Track, slot: Effect
             key(slot.type, i, k.id) {
                 Knob(k.name, own, now?.let { ParamRange(0f, 1f, it.default.toFloat()) } ?: Whole, if (vm.automated(track, target)) "auto" else now?.text?.ifBlank { null } ?: "${(own * 100).roundToInt()} %",
                     { vm.setControl(track, target, it.stepped(k.steps), "fx${slot.type.ordinal}.$i.${track.id}") }, color = color,
-                    shown = { if (vm.automated(track, target) || vm.writing(track, target)) vm.shown(track, target) else own }, onTouch = { vm.touchControl(track, target, it) })
+                    shown = { if (vm.automated(track, target) || vm.writing(track, target)) vm.shown(track, target) else own }, onTouch = { vm.touchControl(track, target, it) }, tip = k.name)
             }
         }
     }

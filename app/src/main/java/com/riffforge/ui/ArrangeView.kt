@@ -157,14 +157,15 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
     val selected = t.id == vm.trackId
     val color = Studio.track(t)
     var menu by remember { mutableStateOf(false) }
+    val tip = rememberTip(if (t.instrument.isTrack) "${t.name}: right-click for options" else t.name)
     Row(
         Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp)
             .background(if (selected) Color(0xFF48484D) else Studio.Panel)
-            .holdable("Track options", onHold = { if (t.instrument.isTrack) { vm.selectTrack(t.id); menu = true } }) { vm.selectTrack(t.id) }
+            .tip(tip, hold = false).holdable("Track options", onHold = { if (t.instrument.isTrack) { vm.selectTrack(t.id); menu = true } }) { vm.selectTrack(t.id) }
             .semantics { this.selected = selected; contentDescription = "${t.name} track" },
     ) {
         if (inside) Box(Modifier.width(10.dp).fillMaxHeight().background(vm.project.stackOf(t)?.let { stackColor(vm.project, it) }?.copy(alpha = 0.45f) ?: Studio.Panel))
-        Box(Modifier.width(5.dp).fillMaxHeight().background(color))
+        Box(Modifier.width(5.dp).fillMaxHeight().background(color)) { TipBubble(tip) }
         Column(Modifier.weight(1f).padding(start = 8.dp, end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!short || !compact) Icon(painterResource(t.instrument.icon), null, Modifier.dragLine(vm, t.id, t.name).padding(vertical = 5.dp).padding(end = 4.dp).size(18.dp), tint = color)
@@ -176,7 +177,8 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t); if (!compact) ArmToggle(vm, t) }
                 if (t.instrument.isTrack) Box {
                     // With no room for it, holding the track still opens the menu.
-                    if (!short || !compact) Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
+                    val more = rememberTip("Options")
+                    if (!short || !compact) Box(Modifier.size(32.dp).tip(more).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) { TipBubble(more);
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
                     TrackMenu(vm, t, menu) { menu = false }
@@ -293,8 +295,15 @@ private fun Lanes(vm: DawViewModel, view: TimeViewport, onOpenRegion: () -> Unit
             }
         }
     }
+    val tip = rememberTip("Double-click to edit, right-click for options")
+    val rowPx by rememberUpdatedState(with(androidx.compose.ui.platform.LocalDensity.current) { vm.lineHeight.toPx() })
+    SideEffect { tip.part = { p ->
+        val row = (p.y / rowPx).toInt(); val beat = view.beat(p.x)
+        if (vm.scissors) null else vm.lines.getOrNull(row)?.track?.regions?.findLast { beat >= it.start && beat < it.end }?.let { it.id to Rect(p.x, row * rowPx, p.x + 1, (row + 1) * rowPx) }
+    } }
+    TipBubble(tip)
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Arrangement. Double-tap an empty lane to add a region. Hold a region for its options." }.pointerInput(Unit) {
+        Modifier.fillMaxSize().tip(tip, hold = false).clipToBounds().semantics { contentDescription = "Arrangement. Double-tap an empty lane to add a region. Hold a region for its options." }.pointerInput(Unit) {
             var lastTap = 0L
             var lastTapAt = Offset.Zero
             awaitEachGesture {

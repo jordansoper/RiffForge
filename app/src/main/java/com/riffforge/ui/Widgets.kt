@@ -75,38 +75,45 @@ fun StudioButton(
     on: Boolean = false, active: Color = Studio.Accent, enabled: Boolean = true, size: Dp = 40.dp,
     onHold: (() -> Unit)? = null,
 ) {
+    val tip = rememberTip(tipFor(description), description)
     Box(
-        modifier.size(size).clip(RoundedCornerShape(8.dp)).background(if (on) active else Studio.Raised)
+        modifier.size(size).tip(tip, onHold == null).clip(RoundedCornerShape(8.dp)).background(if (on) active else Studio.Raised)
             .then(if (onHold == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier.holdable("$description settings", Role.Button, onHold, onClick))
             .semantics { contentDescription = description; if (on) stateDescription = "On" }
             .alpha(if (enabled) 1f else 0.35f),
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, Modifier.size(size * 0.55f), tint = if (on) Color.Black else Studio.Text) }
+    ) { TipBubble(tip); Icon(painterResource(icon), null, Modifier.size(size * 0.55f), tint = if (on) Color.Black else Studio.Text) }
 }
 
 /** A button with its name under the picture. */
 @Composable
-fun NamedButton(@DrawableRes icon: Int, name: String, enabled: Boolean, onClick: () -> Unit) = Column(
-    Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Studio.Raised).clickable(enabled, role = Role.Button, onClick = onClick)
+fun NamedButton(@DrawableRes icon: Int, name: String, enabled: Boolean, onClick: () -> Unit) {
+  val tip = rememberTip(tipFor(name, name), name)
+  Column(
+    Modifier.size(40.dp).tip(tip).clip(RoundedCornerShape(8.dp)).background(Studio.Raised).clickable(enabled, role = Role.Button, onClick = onClick)
         .clearAndSetSemantics { contentDescription = name; role = Role.Button; if (enabled) onClick { onClick(); true } else disabled() }.alpha(if (enabled) 1f else 0.4f),
     Arrangement.Center, Alignment.CenterHorizontally,
 ) {
+    TipBubble(tip)
     Icon(painterResource(icon), null, Modifier.size(20.dp), tint = Studio.Text)
     Text(name, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp), color = Studio.Text, maxLines = 1)
+  }
 }
 
 @Composable
 fun TextToggle(
     text: String, description: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
     active: Color = Studio.Accent, height: Dp = 32.dp, padding: Dp = 8.dp,
+    about: String = description, tip: String? = tipFor(about, text),
 ) {
+    val said = rememberTip(tip, about)
     Box(
-        modifier.height(height).widthIn(min = height).clip(RoundedCornerShape(6.dp)).background(if (on) active else Studio.Raised)
+        modifier.tip(said).height(height).widthIn(min = height).clip(RoundedCornerShape(6.dp)).background(if (on) active else Studio.Raised)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description; selected = on }
             .padding(horizontal = padding),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = MaterialTheme.typography.labelMedium, color = if (on) Color.Black else Studio.Text, maxLines = 1) }
+    ) { TipBubble(said); Text(text, style = MaterialTheme.typography.labelMedium, color = if (on) Color.Black else Studio.Text, maxLines = 1) }
 }
 
 fun toNorm(v: Float, r: ParamRange, log: Boolean) =
@@ -120,21 +127,22 @@ fun Knob(
     label: String, value: Float, range: ParamRange, text: String, onChange: (Float) -> Unit, modifier: Modifier = Modifier,
     log: Boolean = false, color: Color = Studio.Accent, size: Dp = 52.dp,
     /** Where to draw it, if something else can move it. */
-    shown: () -> Float = { value }, onTouch: (Boolean) -> Unit = {},
+    shown: () -> Float = { value }, onTouch: (Boolean) -> Unit = {}, tip: String? = knobTip(label),
 ) {
+    val said = rememberTip(tip, label)
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(shown)
     val touch by rememberUpdatedState(onTouch)
     val put = { v: Float -> touch(true); change(v); touch(false) }
     Column(
-        modifier.width(maxOf(size + 12.dp, 64.dp)).semantics(mergeDescendants = true) {
+        modifier.width(maxOf(size + 12.dp, 64.dp)).tip(said, press = false).semantics(mergeDescendants = true) {
             contentDescription = "$label, $text"
             progressBarRangeInfo = ProgressBarRangeInfo(value, range.min..range.max)
             setProgress { put(it.coerceIn(range.min, range.max)); true }
         },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Canvas(
+        Box { TipBubble(said); Canvas(
             Modifier.size(size)
                 .pointerInput(range, log) {
                     var norm = 0f
@@ -159,7 +167,7 @@ fun Knob(
             val a = Math.toRadians(135.0 + 270.0 * n)
             val dir = Offset(cos(a).toFloat(), sin(a).toFloat())
             drawLine(Color.White, center + dir * (rad * 0.35f), center + dir * (rad * 0.9f), 2.dp.toPx(), StrokeCap.Round)
-        }
+        } }
         Text(label, style = MaterialTheme.typography.labelSmall, color = Studio.Dim, maxLines = 1)
         Text(text, style = MaterialTheme.typography.labelSmall, color = Studio.Text, maxLines = 1)
     }
@@ -174,8 +182,9 @@ fun gainText(g: Float) = if (g < 0.001f) "-∞" else "%.1f".format(20 * log10(g)
 fun MiniFader(gain: Float, color: Color, description: String, onChange: (Float) -> Unit, modifier: Modifier = Modifier, shown: () -> Float = { gain }, onTouch: (Boolean) -> Unit = {}) {
     val change by rememberUpdatedState(onChange)
     val touch by rememberUpdatedState(onTouch)
-    Canvas(
-        modifier.height(28.dp).semantics {
+    val tip = rememberTip(tipFor(description))
+    Box(modifier.height(28.dp).tip(tip, hold = false)) { TipBubble(tip); Canvas(
+        Modifier.fillMaxSize().semantics {
             contentDescription = description
             progressBarRangeInfo = ProgressBarRangeInfo(gainToFader(gain), 0f..1f)
             setProgress { touch(true); change(faderToGain(it)); touch(false); true }
@@ -192,7 +201,7 @@ fun MiniFader(gain: Float, color: Color, description: String, onChange: (Float) 
         drawRoundRect(Color(0xFF151517), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
         drawRoundRect(color, Offset(0f, y - h / 2), Size(x, h), CornerRadius(h))
         drawCircle(Color(0xFFD8D8DC), 7.dp.toPx(), Offset(x.coerceIn(7.dp.toPx(), size.width - 7.dp.toPx()), y))
-    }
+    } }
 }
 
 /** Single-line text that never overflows its box; draws nothing if there is no room. */

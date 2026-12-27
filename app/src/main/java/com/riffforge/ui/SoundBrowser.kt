@@ -110,6 +110,9 @@ private fun SoundRow(s: Sound, on: Boolean, favourite: Boolean, onFavourite: () 
 }
 
 @Composable
-internal fun Mark(sign: String, about: String, color: Color, onClick: () -> Unit) = Box(
-    Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = about }, Alignment.Center,
-) { Text(sign, color = color, style = MaterialTheme.typography.titleMedium) }
+internal fun Mark(sign: String, about: String, color: Color, onClick: () -> Unit) {
+  val tip = rememberTip(about)
+  Box(
+    Modifier.size(44.dp).tip(tip).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = about }, Alignment.Center,
+) { TipBubble(tip); Text(sign, color = color, style = MaterialTheme.typography.titleMedium) }
+}

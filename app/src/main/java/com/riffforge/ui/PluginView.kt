@@ -120,17 +120,18 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
 private fun ChainChip(e: EffectSlot, selected: Boolean, onSelect: () -> Unit, options: @Composable (Boolean, () -> Unit) -> Unit, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     var menu by remember { mutableStateOf(false) }
+    val tip = rememberTip("${e.label}: right-click for options"); val power = rememberTip(if (e.bypassed) "Turn it on" else "Turn it off")
     Row(
         Modifier.height(40.dp).clip(shape).background(if (e.bypassed) Color(0xFF333337) else Studio.Raised)
             .border(if (selected) 2.dp else 0.dp, if (selected) e.type.color else Color.Transparent, shape)
-            .holdable("Plug-in options", onHold = { menu = true }, onClick = onSelect).semantics { this.selected = selected },
+            .tip(tip, hold = false).holdable("Plug-in options", onHold = { menu = true }, onClick = onSelect).semantics { this.selected = selected },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options(menu) { menu = false }
         Box(
-            Modifier.size(40.dp).clickable(onClick = onToggle).semantics { contentDescription = "${e.label} ${if (e.bypassed) "off" else "on"}" },
+            Modifier.size(40.dp).tip(power).clickable(onClick = onToggle).semantics { contentDescription = "${e.label} ${if (e.bypassed) "off" else "on"}" },
             contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.ic_power), null, Modifier.size(18.dp), tint = if (e.bypassed) Studio.Dim else e.type.color) }
+        ) { TipBubble(power); TipBubble(tip); Icon(painterResource(R.drawable.ic_power), null, Modifier.size(18.dp), tint = if (e.bypassed) Studio.Dim else e.type.color) }
         Text(e.label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.labelLarge, color = if (e.bypassed) Studio.Dim else Studio.Text)
     }
 }
@@ -191,7 +192,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(type.params[p].name, Modifier.width(76.dp).padding(top = 10.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
                         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        choices.forEachIndexed { i, c -> TextToggle(c, "${type.params[p].name} $c", value(p).roundToInt() == i, { set(p, i.toFloat()) }, active = type.color, height = 36.dp) }
+                        choices.forEachIndexed { i, c -> TextToggle(c, "${type.params[p].name} $c", value(p).roundToInt() == i, { set(p, i.toFloat()) }, active = type.color, height = 36.dp, tip = knobTip(type, p)) }
                         }
                     }
                 } }
@@ -201,7 +202,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
                         key(type, p) {
                             Knob(spec.name, value(p), AudioController.range(type, p), if (vm.automated(track, type to p)) "auto" else spec.format(if (vm.writing(track, type to p)) vm.shown(track, type to p) else value(p)),
                                 { vm.setControl(track, type to p, it, "fx${type.ordinal}.$p.${track.id}") }, log = spec.log, color = type.color,
-                                shown = { vm.shown(track, type to p).let { v -> if (spec.whole) v.roundToInt().toFloat() else v } }, onTouch = { vm.touchControl(track, type to p, it) })
+                                shown = { vm.shown(track, type to p).let { v -> if (spec.whole) v.roundToInt().toFloat() else v } }, onTouch = { vm.touchControl(track, type to p, it) }, tip = knobTip(type, p))
                         }
                     }
                 }

@@ -74,7 +74,7 @@ class EditorsTest : AppTest() {
 
     // Unfolded only: under Robolectric, any dialog with a text field that is as wide as the screen never goes idle.
     @Test fun `a tuning is made once and used again`() {
-        tap("Tuning: Standard E"); tap("Custom tuning…")
+        tap("Tuning: Standard E"); tap("Tuning and strings…")
         repeat(2) { tap("String 6 down") }; tap("String 1 up"); tap("Add low string")
         picture("tuning-dialog", app.onAllNodes(isDialog()).onLast())
         press("Use tuning"); press("Create")

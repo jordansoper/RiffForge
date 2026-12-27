@@ -71,7 +71,7 @@ private fun Section(vm: DawViewModel, t: Track, s: SynthSection, modifier: Modif
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Text(p.spec.name, Modifier.widthIn(min = 52.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
                 p.spec.choices!!.forEachIndexed { i, c ->
-                    TextToggle(c, "${s.name} ${p.spec.name} $c", value(p).roundToInt() == i, { vm.edit { it.withControl(t.id, p.target, i.toFloat()) } }, active = SynthColor, height = 34.dp)
+                    TextToggle(c, "${s.name} ${p.spec.name} $c", value(p).roundToInt() == i, { vm.edit { it.withControl(t.id, p.target, i.toFloat()) } }, active = SynthColor, height = 34.dp, tip = knobTip(p.spec.name, s.name))
                 }
             }
         }
@@ -81,7 +81,7 @@ private fun Section(vm: DawViewModel, t: Track, s: SynthSection, modifier: Modif
                     val target = p.target
                     Knob(p.spec.name, value(p), AudioController.range(p), if (vm.automated(t, target)) "auto" else p.spec.format(if (vm.writing(t, target)) vm.shown(t, target) else value(p)),
                         { vm.setControl(t, target, it, "synth${p.ordinal}.${t.id}") }, log = p.spec.log, color = SynthColor, size = 46.dp,
-                        shown = { vm.shown(t, target) }, onTouch = { vm.touchControl(t, target, it) })
+                        shown = { vm.shown(t, target) }, onTouch = { vm.touchControl(t, target, it) }, tip = knobTip(p.spec.name, s.name))
                 }
             }
         }

@@ -81,7 +81,7 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
             Modifier.fillMaxWidth().background(Studio.Panel).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Pane.entries.forEach { p -> TextToggle(p.name(vm), p.name(vm), vm.pane == p, { vm.pane = p }, height = 36.dp) }
+            Pane.entries.forEach { p -> TextToggle(p.name(vm), p.name(vm), vm.pane == p, { vm.pane = p }, height = 36.dp, about = "${p.name(vm)} page") }
             Box(
                 Modifier.weight(1f).height(36.dp).semantics { contentDescription = "Drag to resize the editor" }
                     .pointerInput(total) { detectVerticalDragGestures { c, dy -> c.consume(); top = (top + dy / total).coerceIn(0.2f, 0.75f) } },
@@ -106,7 +106,7 @@ private fun SinglePane(vm: DawViewModel) {
         Row(Modifier.fillMaxWidth().background(Studio.Panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextToggle(if (vm.gridShown) "Loops" else "Tracks", if (vm.gridShown) "Show Live Loops" else "Tracks", tracks, { vm.tracksShown = true }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
             Pane.entries.forEach { p ->
-                TextToggle(p.name(vm), p.name(vm), !tracks && vm.pane == p, { vm.pane = p; vm.tracksShown = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp)
+                TextToggle(p.name(vm), p.name(vm), !tracks && vm.pane == p, { vm.pane = p; vm.tracksShown = false }, Modifier.weight(1f), height = 44.dp, padding = 1.dp, about = "${p.name(vm)} page")
             }
         }
     }

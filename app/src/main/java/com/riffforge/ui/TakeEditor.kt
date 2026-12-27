@@ -101,7 +101,8 @@ private fun TakeName(vm: DawViewModel, folder: Region, t: Take, only: Boolean) {
     ) {
         Text(t.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Box {
-            Box(Modifier.width(36.dp).height(LaneHeight).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
+            val more = rememberTip("Options")
+            Box(Modifier.width(36.dp).height(LaneHeight).tip(more).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) { TipBubble(more);
                 Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
             }
             DropdownMenu(menu, { menu = false }) {

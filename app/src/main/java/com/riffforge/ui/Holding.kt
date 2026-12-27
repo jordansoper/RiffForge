@@ -50,6 +50,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var colouring by remember { mutableStateOf(false) }
     var grouping by remember { mutableStateOf(false) }
+    var tuning by remember { mutableStateOf(false) }
     var stacking by remember { mutableStateOf<StackKind?>(null) }
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
@@ -60,6 +61,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         if (t.frozen != null) item("Unfreeze") { vm.unfreeze(listOf(t.id)) }
         else if (t.instrument.isTrack && t.instrument.hasAudio) MenuItem("Freeze", t.toFreeze().isNotEmpty()) { onClose(); vm.freeze(listOf(t.id)) }
         item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
+        if (t.instrument.isStringed) item("Tuning and strings…") { tuning = true }
         if (t.instrument.isKit) item("Edit drum pads") { vm.openPads(t) }
         if (t.instrument.isPatched) item(if (t.instrument == Instrument.Sampler) "Samples" else "Edit synthesizer") { vm.selectTrack(t.id); vm.patchOpen = true; vm.openPlugins() }
         item("Channel groups…") { grouping = true }
@@ -83,6 +85,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     }
     if (colouring) ColourDialog(t.color, "Usual colour", Studio.track(t.slot), { colouring = false }) { c -> vm.setTrack(null, t.id) { it.copy(color = c) } }
     GroupMenu(vm, t, grouping) { grouping = false }
+    if (tuning) TrackTuning(vm, t) { tuning = false }
     stacking?.let { StackDialog(vm, t, it) { stacking = null } }
     if (renaming) NameDialog("Rename ${if (t.instrument.isTrack) "track" else "bus"}", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }

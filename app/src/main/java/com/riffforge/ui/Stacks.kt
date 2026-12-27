@@ -93,10 +93,13 @@ private fun TrackChoice(vm: DawViewModel, chosen: Set<Long>, own: Stack?, onChan
 }
 
 @Composable
-fun Disclosure(vm: DawViewModel, s: Stack, size: Dp = 32.dp) = Box(
-    Modifier.size(size).clip(RoundedCornerShape(6.dp)).clickable { vm.toggleStack(s) }.semantics { contentDescription = "${if (s.open) "Close" else "Open"} ${s.name}" },
+fun Disclosure(vm: DawViewModel, s: Stack, size: Dp = 32.dp) {
+  val tip = rememberTip(if (s.open) "Hide the tracks inside" else "Show the tracks inside")
+  Box(
+    Modifier.size(size).tip(tip).clip(RoundedCornerShape(6.dp)).clickable { vm.toggleStack(s) }.semantics { contentDescription = "${if (s.open) "Close" else "Open"} ${s.name}" },
     contentAlignment = Alignment.Center,
-) { Text(if (s.open) "▼" else "▶", color = Studio.Text, style = MaterialTheme.typography.labelMedium) }
+) { TipBubble(tip); Text(if (s.open) "▼" else "▶", color = Studio.Text, style = MaterialTheme.typography.labelMedium) }
+}
 
 @Composable
 fun StackMuteSolo(vm: DawViewModel, s: Stack) {
@@ -113,12 +116,13 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
     val color = stackColor(vm.project, s)
     var menu by remember { mutableStateOf(false) }
     val short = height < TwoRows
+    val tip = rememberTip("${s.name}: right-click for options")
     Row(
         Modifier.fillMaxWidth().height(height).padding(bottom = 1.dp).background(if (on) Color(0xFF48484D) else Color(0xFF2A2A2E))
-            .holdable("Stack options", onHold = { menu = true }) { if (sum != null) vm.selectTrack(sum.id) else vm.toggleStack(s) }
+            .tip(tip, hold = false).holdable("Stack options", onHold = { menu = true }) { if (sum != null) vm.selectTrack(sum.id) else vm.toggleStack(s) }
             .semantics { selected = on; contentDescription = "${s.name} stack" },
     ) {
-        Box(Modifier.width(5.dp).fillMaxHeight().background(color))
+        Box(Modifier.width(5.dp).fillMaxHeight().background(color)) { TipBubble(tip) }
         Column(Modifier.weight(1f).padding(end = 2.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Disclosure(vm, s)
@@ -126,7 +130,8 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
                 Text(s.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { StackMuteSolo(vm, s) }
                 Box {
-                    if (!short || !compact) Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) {
+                    val more = rememberTip("Options")
+                    if (!short || !compact) Box(Modifier.size(32.dp).tip(more).clickable { menu = true }.semantics { contentDescription = "${s.name} options" }, Alignment.Center) { TipBubble(more);
                         Icon(painterResource(R.drawable.ic_more), null, Modifier.size(16.dp), tint = Studio.Dim)
                     }
                     StackMenu(vm, s, menu) { menu = false }

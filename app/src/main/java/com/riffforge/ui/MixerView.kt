@@ -70,8 +70,9 @@ private val StripModifier = Modifier.width(92.dp).fillMaxHeight().padding(end = 
 private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: () -> Unit, stack: Stack? = null) {
     val selected = t.id == vm.trackId
     var menu by remember { mutableStateOf(false) }
+    val tip = rememberTip("${t.name}: right-click for options")
     Column(
-        StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).holdable("Channel options", onHold = { vm.selectTrack(t.id); menu = true }) { vm.selectTrack(t.id) }.padding(4.dp),
+        StripModifier.background(if (selected) Color(0xFF424247) else Studio.Panel).tip(tip, hold = false).holdable("Channel options", onHold = { vm.selectTrack(t.id); menu = true }) { vm.selectTrack(t.id) }.padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (stack != null) StackMenu(vm, stack, menu) { menu = false } else TrackMenu(vm, t, menu) { menu = false }
@@ -102,6 +103,7 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
             Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t)).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TipBubble(tip)
             Icon(painterResource(if (t.frozen != null) R.drawable.ic_freeze else t.instrument.icon), null, Modifier.size(14.dp), tint = Color.Black)
             Text(t.name, Modifier.padding(start = 4.dp), color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -151,8 +153,9 @@ private fun GroupStrip(vm: DawViewModel, g: ChannelGroup, inserts: Boolean) {
             TextToggle("M", "Mute ${g.name}", g.muted, { vm.press(MidiTarget(MidiDoes.GroupMute, g.id)) }, active = Studio.Mute, height = 28.dp)
             TextToggle("S", "Solo ${g.name}", g.soloed, { vm.press(MidiTarget(MidiDoes.GroupSolo, g.id)) }, active = Studio.Solo, height = 28.dp)
         }
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(groupColor(g)).clickable { editing = true }.semantics { contentDescription = "Change ${g.name}" }.padding(4.dp)) {
-            Text(g.name, color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val tip = rememberTip("Change the group")
+        Box(Modifier.fillMaxWidth().tip(tip).clip(RoundedCornerShape(5.dp)).background(groupColor(g)).clickable { editing = true }.semantics { contentDescription = "Change ${g.name}" }.padding(4.dp)) {
+            TipBubble(tip); Text(g.name, color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     if (editing) GroupDialog(vm, g, null) { editing = false }
@@ -197,10 +200,13 @@ private fun Routing(vm: DawViewModel, t: Track) {
 }
 
 @Composable
-private fun InsertSlot(text: String, lit: Boolean, color: Color = Color(0xFF2F6FB5), description: String? = null, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) color else Color(0xFF48484D)).then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.holdable("Plug-in options", onHold = onHold, onClick = onClick)).semantics { if (description != null) contentDescription = description },
+private fun InsertSlot(text: String, lit: Boolean, color: Color = Color(0xFF2F6FB5), description: String? = null, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+  val tip = rememberTip(description ?: when { text == "+ Insert" -> "Add an effect"; text.startsWith("→") || text.startsWith("Sends") -> "Where the sound goes"; text.startsWith("MIDI ch") -> "Where the notes go"; onHold != null -> "$text: right-click for options"; else -> "Open $text" })
+  Box(
+    Modifier.fillMaxWidth().height(26.dp).tip(tip, hold = onHold == null).clip(RoundedCornerShape(5.dp)).background(if (lit) color else Color(0xFF48484D)).then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.holdable("Plug-in options", onHold = onHold, onClick = onClick)).semantics { if (description != null) contentDescription = description },
     contentAlignment = Alignment.Center,
-) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
+) { TipBubble(tip); Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
+}
 
 /** Has a meter for each of [channels], or one for the loudest of them if [joined]. */
 @Composable
@@ -209,7 +215,9 @@ private fun Fader(gain: Float, description: String, live: LiveState, channels: I
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(shown)
     val touch by rememberUpdatedState(onTouch)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    val tip = rememberTip(tipFor(description))
+    Column(modifier.tip(tip, hold = false), horizontalAlignment = Alignment.CenterHorizontally) {
+        TipBubble(tip)
         Text(if (automated) "auto" else "${gainText(gain)} dB", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
         Canvas(
             Modifier.weight(1f).width(72.dp).semantics {
