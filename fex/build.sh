@@ -3,7 +3,7 @@
 # processor, RiffForge's plug-in host for Windows, and the programs that test them. For Linux on Intel.
 #   ANDROID_NDK_HOME=... fex/build.sh <empty folder to work in>
 # It leaves <folder>/tree, which goes to <app's data>/wine, <folder>/x64 and <folder>/bench.
-# Needs: autoconf bison flex gettext cmake ninja g++ g++-mingw-w64-x86-64-posix
+# Needs: autoconf bison flex gettext cmake ninja g++ g++-mingw-w64-x86-64-posix gcc-mingw-w64-i686 python3
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
 W=$(mkdir -p "$1" && cd "$1" && pwd); shift
@@ -19,6 +19,8 @@ fetch() {
   get mingw.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/$mingw/llvm-mingw-$mingw-ucrt-ubuntu-22.04-x86_64.tar.xz 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
   [ -d "$W/mingw" ] || { mkdir "$W/mingw.part"; tar xJf "$W/mingw.tar.xz" -C "$W/mingw.part" --strip-components=1; mv "$W/mingw.part" "$W/mingw"; }
   [ -d "$W/wine" ] || { mkdir "$W/wine.part"; tar xzf "$W/wine.tar.gz" -C "$W/wine.part" --strip-components=1; patch -d "$W/wine.part" -p1 < "$here/wine.patch"; mv "$W/wine.part" "$W/wine"; }
+  get freetype.tar.gz https://codeload.github.com/freetype/freetype/tar.gz/refs/tags/VER-2-14-1 44bd69d1f0750603410cfd4f26f1c5523c5a3a087a2dfa8639b757dc7c6677be
+  [ -d "$W/freetype" ] || { mkdir "$W/freetype.part"; tar xzf "$W/freetype.tar.gz" -C "$W/freetype.part" --strip-components=1; mv "$W/freetype.part" "$W/freetype"; }
   mkdir -p "$W/wine/dlls/wineriff.drv"; cp "$here"/driver/* "$W/wine/dlls/wineriff.drv/"
   [ -d "$W/FEX" ] || { git clone -q --depth 1 --branch $fex --recurse-submodules --shallow-submodules -j8 https://github.com/FEX-Emu/FEX "$W/FEX.part"; mv "$W/FEX.part" "$W/FEX"; }
 }
@@ -39,12 +41,18 @@ emulator() {
   }
   one b-fex arm64ec-w64-mingw32 arm64ecfex; one b-fex32 aarch64-w64-mingw32 wow64fex
 }
+fonts() {  # what Wine draws text with
+  step fonts
+  cmake -S "$W/freetype" -B "$W/b-freetype" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=ON -DFT_DISABLE_{ZLIB,BZIP2,PNG,HARFBUZZ,BROTLI}=ON -DCMAKE_INSTALL_PREFIX="$W/deps" > "$W/b-freetype.log" 2>&1
+  ninja -C "$W/b-freetype" install >> "$W/b-freetype.log" 2>&1
+}
 windows() {
   step wine; paths; mkdir -p "$W/b-wine"; cd "$W/b-wine"
   # Its own Android build would want Gradle, for a screen that this does without.
-  [ -f Makefile ] || GRADLE=/bin/true CC=aarch64-linux-android29-clang AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip CFLAGS=-O2 CROSSCFLAGS=-O2 ../wine/configure --host=aarch64-linux-android \
+  [ -f Makefile ] || GRADLE=/bin/true CC=aarch64-linux-android29-clang AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip CFLAGS=-O2 CROSSCFLAGS=-O2 FREETYPE_CFLAGS="-I$W/deps/include/freetype2" FREETYPE_LIBS="-L$W/deps/lib -lfreetype" ../wine/configure --host=aarch64-linux-android \
     --with-wine-tools="$W/b-tools" --enable-archs=arm64ec,aarch64,i386 --disable-tests --disable-wineandroid.drv --prefix=/wine --exec-prefix=/wine \
-    --without-x --without-freetype --without-opengl --without-vulkan --without-gnutls --without-gstreamer --without-unwind --without-ffmpeg --without-cups --without-dbus > configure.log 2>&1
+    --without-x --without-opengl --without-vulkan --without-gnutls --without-gstreamer --without-unwind --without-ffmpeg --without-cups --without-dbus > configure.log 2>&1
   local all=(loader/wine server/wineserver loader/wine.inf nls/all)
   for d in $(parts); do all+=("$d/all"); done
   make -j$jobs "${all[@]}" > make.log 2>&1 || { grep -n 'error:\|\*\*\*' make.log | head -20; return 1; }
@@ -64,6 +72,8 @@ own() {  # RiffForge's host, and plug-ins to test with
   aarch64-linux-android29-clang++ -std=c++20 -O2 -static-libstdc++ fex/bench.cpp desktop/cpp/GuestClient.cpp desktop/cpp/guest/Wire.cpp -o "$W/bench" &
   aarch64-linux-android29-clang -O2 fex/jail.c -o "$W/jail" &
   x86_64-w64-mingw32-gcc -O2 -s fex/hello.c -o "$W/x64/hello.exe" &
+  i686-w64-mingw32-gcc -O2 -s -static fex/window.c -o "$W/x64/window32.exe" -lgdi32 &
+  x86_64-w64-mingw32-gcc -O2 -s -static fex/window.c -o "$W/x64/window64.exe" -lgdi32 &
   local p; for p in $(jobs -p); do wait "$p"; done
   cp "$W/x64/riffforge-test.clap" "$W/x64/riffforge-test.vst3"
 }
@@ -78,9 +88,10 @@ collect() {
     for f in "$d"/*.so; do [ ! -f "$f" ] || llvm-strip -o "$T/lib/wine/aarch64-unix/$(basename "$f")" "$f"; done
   done
   llvm-strip -o "$T/bin/wine" loader/wine; llvm-strip -o "$T/bin/wineserver" server/wineserver
+  llvm-strip -o "$T/lib/wine/aarch64-unix/libfreetype.so" "$W/deps/lib/libfreetype.so"
   cp loader/wine.inf "$T/share/wine/"; cp "$W"/wine/nls/*.nls "$T/share/wine/nls/"; cp "$W"/wine/fonts/*.ttf "$T/share/wine/fonts/"
   # Wine looks for the emulators under the names they have on Windows.
   aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/xtajit64.dll" "$W/b-fex/Bin/libarm64ecfex.dll"
   aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/xtajit.dll" "$W/b-fex32/Bin/libwow64fex.dll"
 }
-if [ $# = 0 ]; then fetch; own; tools; emulator; windows; collect; else for s; do $s; done; fi
+if [ $# = 0 ]; then fetch; own; tools; emulator; fonts; windows; collect; else for s; do $s; done; fi

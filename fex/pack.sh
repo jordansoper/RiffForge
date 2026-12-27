@@ -18,6 +18,7 @@ def walk(top):
 libs = 'compiler-rt ffmpeg jpeg lcms2 mpg123 musl png symcrypt tiff vkd3d xml2 xslt zlib'.split()
 texts = [('WINE 11.23, which runs Windows programs. Changed for RiffForge-fex by fex/wine.patch.\nIts source: https://github.com/wine-mirror/wine/tree/wine-11.23\nThe changes, and how to build it: https://github.com/jordansoper/RiffForge/tree/claude/fex/fex\nGNU Lesser General Public License, version 2.1 or later:', ['wine/LICENSE', 'wine/COPYING.LIB']),
     ('FEX 2612.1, which runs programs for Intel processors on ARM ones: https://github.com/FEX-Emu/FEX', ['FEX/LICENSE'] + ['FEX/External/' + f for f in ('cephes/LICENSE', 'fmt/LICENSE', 'range-v3/LICENSE.txt', 'rpmalloc/LICENSE', 'tiny-json/LICENSE', 'unordered_dense/LICENSE', 'xxhash/LICENSE')]),
+    ('FREETYPE 2.14.1, which draws text for Windows programs: https://github.com/freetype/freetype\nPortions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.', ['freetype/LICENSE.TXT', 'freetype/docs/FTL.TXT']),
     ('LLVM-MINGW, parts of which are in both: https://github.com/mstorsjo/llvm-mingw', ['mingw/LICENSE.TXT'])]
 for l in libs:
     f = [f for f in sorted(os.listdir(f'{work}/wine/libs/{l}')) if f.upper().startswith(('LICEN', 'COPYING', 'COPYRIGHT'))]

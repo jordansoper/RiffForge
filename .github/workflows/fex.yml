@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
       - id: tree
         uses: actions/cache@v4
         with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh', 'fex/driver/**') }}" }
@@ -22,7 +22,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; fex/build.sh work fetch
           fex/build.sh work emulator & fex/build.sh work tools; wait %1
-          fex/build.sh work windows collect
+          fex/build.sh work fonts windows collect
       - if: failure()
         run: tail -n 60 work/b-fex.log work/b-fex32.log work/b-wine/make.log work/b-wine/configure.log || true
       - run: |
