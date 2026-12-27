@@ -8,16 +8,41 @@ on:
 concurrency: { group: "fex-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
+  draw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: mesa
+        uses: actions/cache@v4
+        with: { path: work/mesa, key: "fex-mesa-${{ hashFiles('fex/mesa.sh', 'fex/mesa.patch') }}" }
+      - if: steps.mesa.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison ninja-build
+      - if: steps.mesa.outputs.cache-hit != 'true'
+        run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME fex/mesa.sh work
+      - if: steps.mesa.outputs.cache-hit != 'true'
+        name: The copy of Mesa on GitHub is the original
+        run: |
+          mkdir original && curl -fsSL --retry 3 https://archive.mesa3d.org/mesa-26.3.3.tar.xz | tar xJ -C original --strip-components=1
+          patch -d original -p1 < fex/mesa.patch; diff -rq original work/draw/src | grep -v "^Only in work/draw/src" | tee differs; [ ! -s differs ]
+      - if: failure()
+        run: tail -n 60 work/draw/*.log || true
+      - uses: actions/upload-artifact@v4
+        with: { name: mesa, path: work/mesa, retention-days: 3 }
   build:
+    needs: draw
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - timeout-minutes: 5
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+      - uses: actions/download-artifact@v4
+        with: { name: mesa, path: work/mesa }
       - id: tree
         uses: actions/cache@v4
-        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh', 'fex/driver/**') }}" }
+        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh', 'fex/driver/**', 'fex/mesa.sh', 'fex/mesa.patch') }}" }
       - if: steps.tree.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; fex/build.sh work fetch
@@ -27,7 +52,7 @@ jobs:
         run: tail -n 60 work/b-fex.log work/b-fex32.log work/b-wine/make.log work/b-wine/configure.log || true
       - run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; mkdir -p work/mingw/bin; fex/build.sh work own
-          chmod +x work/bench work/jail; tar cf - -C work tree x64 bench jail | zstd -q -10 -T0 -o work.tar.zst; ls -la work.tar.zst
+          chmod +x work/bench work/jail work/draws; tar cf - -C work tree x64 bench jail draws | zstd -q -10 -T0 -o work.tar.zst; ls -la work.tar.zst
       - uses: actions/upload-artifact@v4
         with: { name: work, path: work.tar.zst, compression-level: 0, retention-days: 3 }
   arm:

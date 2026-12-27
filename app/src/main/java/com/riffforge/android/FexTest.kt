@@ -147,6 +147,7 @@ internal object FexTest {
     }
     fun report(host: Host): String = buildString {
         appendLine("RiffForge-fex ${host.version}, ${Build.MANUFACTURER} ${Build.MODEL}, ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}, Android ${Build.VERSION.RELEASE}")
+        appendLine("Windows drawn by the ${if (Wine.byChip) "graphics chip" else "processor"}. Chip: ${Wine.chip ?: "cannot"}. Processor: ${Wine.processor ?: "cannot"}")
         appendLine(names); trouble?.let { appendLine("Trouble: $it") }
         reading?.let { r -> lines(r).forEach { (a, b) -> appendLine("$a: $b") }; verdict(r).forEach { (a, b) -> appendLine("${if (b) "yes" else "NO"}: $a") } }
         val failed = Guests.list.value.files.filter { it.error != null }
@@ -167,6 +168,7 @@ internal fun WithWine(app: @Composable () -> Unit) {
     var ready by remember { mutableStateOf(Wine.unpacked) }
     var done by remember { mutableFloatStateOf(0f) }
     var trouble by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(ready) { if (ready) withContext(Dispatchers.IO) { Wine.measure() } }
     if (ready) { WithWindows(app); if (FexTest.shown) FexDialog { FexTest.shown = false }; return }
     LaunchedEffect(Unit) {
         try { withContext(Dispatchers.IO) { Wine.unpack { done = it } }; FexTest.shown = true; ready = true } catch (e: java.io.IOException) { logError("Wine was not unpacked", e); trouble = e.message ?: "$e" }
@@ -208,6 +210,7 @@ internal fun FexDialog(onClose: () -> Unit) {
                 Text("The test plays an instrument into an effect, and measures whether this device keeps up. You should hear chords. Leave the app open while it runs.", color = Studio.Dim)
                 Choice("Instrument", plays, found.filter { it.plays }, !FexTest.running) { plays = it }
                 Choice("Effect", effect, found.filter { !it.plays }, !FexTest.running) { effect = it }
+                Drawer()
                 scanning?.let { Text("Looking for plug-ins… $it", color = Studio.Dim) }
                 failed.forEach { Text("${File(it.path).name}: ${it.error}", color = Studio.Dim, style = MaterialTheme.typography.bodySmall) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -233,6 +236,18 @@ internal fun FexDialog(onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClose, enabled = !FexTest.running) { Text("Close") } },
     )
+}
+
+/** Who draws the windows of plug-ins. Drivers differ, so that the player can choose the other when something looks wrong. */
+@Composable
+private fun Drawer() = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+    Text("Drawing", Modifier.width(104.dp), color = Studio.Dim)
+    if (!Wine.measured) { Text("Trying the graphics chip…", color = Studio.Dim); return@FlowRow }
+    fun ms(d: Wine.Draws?) = d?.let { String.format(Locale.ROOT, " (%.0f ms)", it.ms) } ?: " (cannot)"
+    if (Wine.chip == null) { Text("Drawn by the processor${ms(Wine.processor)}. This device's graphics chip cannot do it; the report may say why.", color = Studio.Dim); return@FlowRow }
+    TextToggle("Graphics chip${ms(Wine.chip)}", "Windows are drawn by the graphics chip", Wine.byChip, { Wine.drawBy(true) }, height = 40.dp, padding = 14.dp)
+    TextToggle("Processor${ms(Wine.processor)}", "Windows are drawn by the processor", !Wine.byChip, { Wine.drawBy(false) }, height = 40.dp, padding = 14.dp)
+    Text("What draws the windows of plug-ins. A change counts from the next time a plug-in starts.", color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

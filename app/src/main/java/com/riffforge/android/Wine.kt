@@ -2,6 +2,7 @@ package com.riffforge.platform
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.system.Os
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,8 @@ object Wine {
             putAll(mapOf("PATH" to "/system/bin", "ANDROID_ROOT" to "/system", "ANDROID_DATA" to "/data", "HOME" to home.path, "USER" to "player", "TMPDIR" to context!!.cacheDir.path, "LD_LIBRARY_PATH" to unix,
                 "WINEPREFIX" to prefix.path, "WINESERVER" to server.path, "WINEANDROIDNLS" to "$home/share/wine/nls", "WINENTDLL" to "$unix/ntdll.so", "WINEANDROIDLOADER" to loader!!.path, "WINEDEBUG" to "err+all,fixme-all"))
             WineScreen.path?.let { put("RIFFSCREEN", it) }
+            put("MESA_SHADER_CACHE_DIR", File(context!!.cacheDir, "mesa").path)
+            if (!byChip) put("LIBGL_ALWAYS_SOFTWARE", "1")
         }
     }
 
@@ -105,6 +108,43 @@ object Wine {
 
     /** Has Wine stay for a while after its last program, as it takes seconds to start. */
     private fun keep() { try { ProcessBuilder(server.path, "-p120").at().redirectErrorStream(true).redirectOutput(File("/dev/null")).start() } catch (e: IOException) { logError("Wine's server did not start", e) } }
+
+    // --- Drawing ---------------------------------------------------------------------------------------------------
+
+    /** Something that can draw the windows of plug-ins that use Direct2D, Direct3D or OpenGL, and how long it takes for a large one. */
+    data class Draws(val name: String, val version: String, val ms: Double)
+    /** The graphics chip, if it can, and the processor. Null until [measure] has tried them. */
+    var chip by mutableStateOf<Draws?>(null); private set
+    var processor by mutableStateOf<Draws?>(null); private set
+    var measured by mutableStateOf(false); private set
+    var byChip by mutableStateOf(false); private set
+    private val drawn by lazy { File(context!!.noBackupFilesDir, "draws") }
+
+    /** Finds out who draws faster. Another Android may have another driver, so that it is asked again. Slow the first time. */
+    @Synchronized fun measure() {
+        if (measured || loader == null) return
+        val here = "$made ${Build.FINGERPRINT}"
+        val kept = runCatching { drawn.readLines() }.getOrDefault(emptyList())
+        if (kept.size == 4 && kept[0] == here) { chip = draws(kept[1]); processor = draws(kept[2]); byChip = kept[3] == "chip" && chip != null } else {
+            processor = draws(ask(false)); chip = draws(ask(true))?.takeIf { it.name.startsWith("zink", true) }
+            byChip = chip?.let { c -> processor?.let { c.ms < it.ms } ?: true } ?: false
+            keep(here)
+        }
+        measured = true
+    }
+    /** From the next start of a plug-in on. */
+    fun drawBy(chip: Boolean) { byChip = chip && this.chip != null; keep("$made ${Build.FINGERPRINT}") }
+    private fun keep(here: String) { runCatching { drawn.writeText(listOf(here, line(chip), line(processor), if (byChip) "chip" else "processor").joinToString("\n")) } }
+    private fun line(d: Draws?) = d?.let { "${it.name}|${it.version}|${it.ms}" } ?: "none"
+    internal fun draws(said: String): Draws? = said.trim().split('|').takeIf { it.size == 3 }?.let { (name, version, ms) -> ms.toDoubleOrNull()?.let { Draws(name, version, it) } }
+    private fun ask(chip: Boolean): String = try {
+        val out = File(context!!.cacheDir, "draws.txt")
+        val p = ProcessBuilder(File(libraries, "libdraws.so").path).at().apply { if (chip) environment().remove("LIBGL_ALWAYS_SOFTWARE") else environment()["LIBGL_ALWAYS_SOFTWARE"] = "1" }
+            .redirectOutput(out).redirectError(ProcessBuilder.Redirect.appendTo(log)).start()
+        if (!p.waitFor(20, TimeUnit.SECONDS)) { p.destroyForcibly(); note("The ${if (chip) "graphics chip" else "processor"} did not finish drawing.") }
+        else if (p.exitValue() != 0) note("Drawing by the ${if (chip) "graphics chip" else "processor"} ended with ${p.exitValue()}.")
+        out.readText()
+    } catch (e: IOException) { note("Drawing could not be tried: ${e.message}"); "" }
 
     fun note(what: String) { runCatching { log.appendText(what + "\n") } }
 

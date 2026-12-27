@@ -4,7 +4,7 @@
 set -euo pipefail
 W=$(cd "$1" && pwd); P=$(cd "$2" && pwd); here=$(cd "$(dirname "$0")" && pwd); rm -rf "$3"; O=$(mkdir -p "$3" && cd "$3" && pwd)
 mkdir -p "$O/jniLibs/arm64-v8a" "$O/assets"
-cp "$W/tree/bin/wine" "$O/jniLibs/arm64-v8a/libwine.so"; cp "$W/tree/bin/wineserver" "$O/jniLibs/arm64-v8a/libwineserver.so"
+cp "$W/tree/bin/wine" "$O/jniLibs/arm64-v8a/libwine.so"; cp "$W/tree/bin/wineserver" "$O/jniLibs/arm64-v8a/libwineserver.so"; cp "$W/draws" "$O/jniLibs/arm64-v8a/libdraws.so"
 python3 -I - "$W" "$P" "$O/assets/wine.zip" "$here" <<'E2'
 import filecmp, os, sys, zipfile
 work, prefix, out, here = sys.argv[1:]
@@ -19,6 +19,8 @@ libs = 'compiler-rt ffmpeg jpeg lcms2 mpg123 musl png symcrypt tiff vkd3d xml2 x
 texts = [('WINE 11.23, which runs Windows programs. Changed for RiffForge-fex by fex/wine.patch.\nIts source: https://github.com/wine-mirror/wine/tree/wine-11.23\nThe changes, and how to build it: https://github.com/jordansoper/RiffForge/tree/claude/fex/fex\nGNU Lesser General Public License, version 2.1 or later:', ['wine/LICENSE', 'wine/COPYING.LIB']),
     ('FEX 2612.1, which runs programs for Intel processors on ARM ones: https://github.com/FEX-Emu/FEX', ['FEX/LICENSE'] + ['FEX/External/' + f for f in ('cephes/LICENSE', 'fmt/LICENSE', 'range-v3/LICENSE.txt', 'rpmalloc/LICENSE', 'tiny-json/LICENSE', 'unordered_dense/LICENSE', 'xxhash/LICENSE')]),
     ('FREETYPE 2.14.1, which draws text for Windows programs: https://github.com/freetype/freetype\nPortions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.', ['freetype/LICENSE.TXT', 'freetype/docs/FTL.TXT']),
+    ('MESA 26.3.3, which draws for Windows programs. Changed for RiffForge-fex by fex/mesa.patch: https://www.mesa3d.org', ['mesa/Mesa.txt']),
+    ('LLVM 21.1.8, which is in Mesa: https://llvm.org', ['mesa/LLVM.txt']),
     ('LLVM-MINGW, parts of which are in both: https://github.com/mstorsjo/llvm-mingw', ['mingw/LICENSE.TXT'])]
 for l in libs:
     f = [f for f in sorted(os.listdir(f'{work}/wine/libs/{l}')) if f.upper().startswith(('LICEN', 'COPYING', 'COPYRIGHT'))]

@@ -27,6 +27,7 @@ unzip -q "$T/runtime.apex" apex_payload.img -d "$T"
 mkdir -p "$R"/{system/bin,apex/com.android.runtime,linkerconfig,data/data/com.riffforge.fex/files,dev,proc,sys,tmp}
 debugfs -R "rdump / $R/apex/com.android.runtime" "$T/apex_payload.img" 2>/dev/null
 debugfs -R "dump /system/bin/toybox $R/system/bin/toybox" "$T/system" 2>/dev/null
+mkdir -p "$R/system/lib64"; for l in log z sync cutils base c++; do debugfs -R "dump /system/lib64/lib$l.so $R/system/lib64/lib$l.so" "$T/system" 2>/dev/null; done  # what OpenGL needs
 chmod +x "$R"/system/bin/toybox "$R"/apex/com.android.runtime/bin/*
 ln -sf /apex/com.android.runtime/bin/linker64 "$R/system/bin/linker64"
 echo > "$R/linkerconfig/ld.config.txt"

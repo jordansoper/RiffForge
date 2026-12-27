@@ -8,59 +8,32 @@
  wine_fn_config_makefile dlls/winewayland.drv enable_winewayland_drv
  wine_fn_config_makefile dlls/winex11.drv enable_winex11_drv
  wine_fn_config_makefile dlls/winexinput.sys enable_winexinput_sys
---- a/loader/main.c
-+++ b/loader/main.c
-@@ -31,6 +31,9 @@
- #include <unistd.h>
- #include <dlfcn.h>
- #include <limits.h>
-+#ifdef __ANDROID__
-+# include <malloc.h>
-+#endif
- #ifdef HAVE_SYS_SYSCTL_H
- # include <sys/sysctl.h>
- #endif
-@@ -195,11 +198,18 @@
-  */
- int main( int argc, char *argv[] )
+--- a/dlls/dxgi/output.c
++++ b/dlls/dxgi/output.c
+@@ -363,14 +363,17 @@
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_output_WaitForVBlank(IDXGIOutput6 *iface)
  {
--    void *handle;
-+    void *handle = NULL;
+-    static BOOL once = FALSE;
++    /* There is no display here to ask: this one refreshes 60 times a second. */
++    LARGE_INTEGER frequency, now;
++    LONGLONG period;
  
-     init_reserved_areas();
+-    if (!once++)
+-        FIXME("iface %p stub!\n", iface);
+-    else
+-        TRACE("iface %p stub!\n", iface);
++    TRACE("iface %p.\n", iface);
  
--    if ((handle = try_dlopen( get_self_exe() )) ||
-+#ifdef __ANDROID__
-+    /* a tag in the top byte of a pointer does not survive becoming a Windows handle */
-+    mallopt( M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE );
-+    /* programs must be among an app's libraries, where the rest of Wine cannot be */
-+    if (getenv( "WINENTDLL" )) handle = dlopen( getenv( "WINENTDLL" ), RTLD_NOW | RTLD_NODELETE );
-+#endif
-+
-+    if (handle || (handle = try_dlopen( get_self_exe() )) ||
-         (handle = try_dlopen( argv[0] )))
-     {
-         void (*init_func)(int, char **) = dlsym( handle, "__wine_main" );
---- a/loader/wine.inf.in
-+++ b/loader/wine.inf.in
-@@ -54,7 +54,7 @@
- RegisterDlls=RegisterDllsSection
- WineFakeDlls=FakeDlls
- UpdateInis=SystemIni
--CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles,WinmdFiles
-+CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles
- AddReg=\
-     Classes,\
-     ContentIndex,\
-@@ -111,7 +111,7 @@
- [BaseWow64Install]
- RegisterDlls=RegisterDllsSection
- WineFakeDlls=FakeDllsWin32,FakeDllsWow64
--CopyFiles=NlsFiles,WinmdFiles
-+CopyFiles=NlsFiles
- AddReg=\
-     CurrentVersion,\
-     Debugger,\
+-    return E_NOTIMPL;
++    QueryPerformanceFrequency(&frequency);
++    QueryPerformanceCounter(&now);
++    period = frequency.QuadPart / 60;
++    Sleep(((period - now.QuadPart % period) * 1000 + frequency.QuadPart - 1) / frequency.QuadPart);
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_output_TakeOwnership(IDXGIOutput6 *iface, IUnknown *device, BOOL exclusive)
 --- a/dlls/kernelbase/process.c
 +++ b/dlls/kernelbase/process.c
 @@ -824,6 +824,10 @@
@@ -122,20 +95,6 @@
      }
  
      set_dll_path();
---- a/dlls/ntdll/unix/virtual.c
-+++ b/dlls/ntdll/unix/virtual.c
-@@ -2216,6 +2216,11 @@
- 
-     /* only try mmap if media is not removable (or if we require write access),
-        and if alignment is correct */
-+#ifdef __ANDROID__
-+    /* Android does not let an app run code from a file mapping that was written to (execmod),
-+     * which relocating an image does. Anonymous memory is allowed. */
-+    if (!(vprot & VPROT_WRITECOPY))
-+#endif
-     if ((!removable || (flags & MAP_SHARED)) && host_addr == map_addr && host_size == map_size)
-     {
-         if (mmap( host_addr, host_size, prot, flags, fd, offset ) != MAP_FAILED)
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
 @@ -1223,6 +1223,25 @@
@@ -173,6 +132,86 @@
      switch (ESR_ELx_EC(esr))
      {
      case ESR_ELx_EC_IABT_LOW:
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2216,6 +2216,11 @@
+ 
+     /* only try mmap if media is not removable (or if we require write access),
+        and if alignment is correct */
++#ifdef __ANDROID__
++    /* Android does not let an app run code from a file mapping that was written to (execmod),
++     * which relocating an image does. Anonymous memory is allowed. */
++    if (!(vprot & VPROT_WRITECOPY))
++#endif
+     if ((!removable || (flags & MAP_SHARED)) && host_addr == map_addr && host_size == map_size)
+     {
+         if (mmap( host_addr, host_size, prot, flags, fd, offset ) != MAP_FAILED)
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -1108,6 +1108,39 @@
+     }
+ }
+ 
++/* For a driver that shows memory only (wineriff.drv): puts the front buffer into the window as any other picture. */
++static void read_framebuffer_surface( struct opengl_drawable *drawable )
++{
++    const struct opengl_funcs *funcs = &display_funcs;
++    const SIZE size = drawable->virtual_size;
++    BITMAPINFO info = {.bmiHeader = {.biSize = sizeof(info.bmiHeader), .biWidth = size.cx, .biHeight = size.cy, .biPlanes = 1,
++                                     .biBitCount = 32, .biCompression = BI_RGB, .biSizeImage = size.cx * size.cy * 4}};
++    HWND hwnd = get_client_surface_window( drawable->client );
++    void *pixels;
++    HDC hdc;
++
++    if (!hwnd || size.cx <= 0 || size.cy <= 0 || !(pixels = malloc( info.bmiHeader.biSizeImage ))) return;
++
++    if (drawable->read_fbo != drawable->draw_fbo)
++    {
++        funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->draw_fbo );
++        funcs->p_glReadBuffer( GL_COLOR_ATTACHMENT0 );
++        funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, drawable->read_fbo );
++        funcs->p_glDrawBuffer( GL_COLOR_ATTACHMENT0 );
++        funcs->p_glBlitFramebuffer( 0, 0, size.cx, size.cy, 0, 0, size.cx, size.cy, GL_COLOR_BUFFER_BIT, GL_NEAREST );
++    }
++    funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, drawable->read_fbo );
++    funcs->p_glReadBuffer( GL_COLOR_ATTACHMENT0 );
++    funcs->p_glReadPixels( 0, 0, size.cx, size.cy, GL_BGRA, GL_UNSIGNED_BYTE, pixels );
++
++    if ((hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE )))
++    {
++        NtGdiSetDIBitsToDeviceInternal( hdc, 0, 0, size.cx, size.cy, 0, 0, 0, size.cy, pixels, &info, DIB_RGB_COLORS, 0, 0, FALSE, 0 );
++        NtUserReleaseDC( hwnd, hdc );
++    }
++    free( pixels );
++}
++
+ static void framebuffer_surface_flush( struct opengl_drawable *drawable, UINT flags )
+ {
+     struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
+@@ -1170,6 +1203,11 @@
+             if (!surface->swapchain) opengl_drawable_swap( surface->target );
+         }
+     }
++    else if (flags & GL_FLUSH_PRESENT && drawable->client)
++    {
++        make_thread_context_current( surface->root_context, NULL );
++        read_framebuffer_surface( drawable );
++    }
+ 
+     make_client_context_current();
+ }
+@@ -1225,6 +1263,11 @@
+         blit_framebuffer_surface( drawable );
+         if (!surface->swapchain) opengl_drawable_swap( surface->target );
+     }
++    else if (drawable->client)
++    {
++        make_thread_context_current( surface->root_context, NULL );
++        read_framebuffer_surface( drawable );
++    }
+ 
+     make_client_context_current();
+ 
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -5767,15 +5767,16 @@
@@ -196,6 +235,59 @@
  static TWIPS_ENTRY( SMCAPTIONHEIGHT, -225, METRICS_KEY, "SmCaptionHeight" );
  static TWIPS_ENTRY( SMCAPTIONWIDTH, -225, METRICS_KEY, "SmCaptionWidth" );
  
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -31,6 +31,9 @@
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #include <limits.h>
++#ifdef __ANDROID__
++# include <malloc.h>
++#endif
+ #ifdef HAVE_SYS_SYSCTL_H
+ # include <sys/sysctl.h>
+ #endif
+@@ -195,11 +198,18 @@
+  */
+ int main( int argc, char *argv[] )
+ {
+-    void *handle;
++    void *handle = NULL;
+ 
+     init_reserved_areas();
+ 
+-    if ((handle = try_dlopen( get_self_exe() )) ||
++#ifdef __ANDROID__
++    /* a tag in the top byte of a pointer does not survive becoming a Windows handle */
++    mallopt( M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE );
++    /* programs must be among an app's libraries, where the rest of Wine cannot be */
++    if (getenv( "WINENTDLL" )) handle = dlopen( getenv( "WINENTDLL" ), RTLD_NOW | RTLD_NODELETE );
++#endif
++
++    if (handle || (handle = try_dlopen( get_self_exe() )) ||
+         (handle = try_dlopen( argv[0] )))
+     {
+         void (*init_func)(int, char **) = dlsym( handle, "__wine_main" );
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -54,7 +54,7 @@
+ RegisterDlls=RegisterDllsSection
+ WineFakeDlls=FakeDlls
+ UpdateInis=SystemIni
+-CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles,WinmdFiles
++CopyFiles=ColorFiles,EtcFiles,InfFiles,NlsFiles,SortFiles
+ AddReg=\
+     Classes,\
+     ContentIndex,\
+@@ -111,7 +111,7 @@
+ [BaseWow64Install]
+ RegisterDlls=RegisterDllsSection
+ WineFakeDlls=FakeDllsWin32,FakeDllsWow64
+-CopyFiles=NlsFiles,WinmdFiles
++CopyFiles=NlsFiles
+ AddReg=\
+     CurrentVersion,\
+     Debugger,\
 --- a/programs/explorer/desktop.c
 +++ b/programs/explorer/desktop.c
 @@ -40,7 +40,7 @@

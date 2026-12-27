@@ -9,11 +9,11 @@ mkdir -p "$R$N" "$R$F/x64"
 mount --bind "$W/tree" "$R$N"; mount -o remount,bind,ro "$R$N"; mount -t proc proc "$R/proc"; mount --rbind /dev "$R/dev"; mount --bind /sys "$R/sys"
 trap 'umount "$R$N" "$R/proc" "$R/sys"; umount -l "$R/dev"' EXIT
 cp "$W"/x64/* "$R$F/x64/"; cp "$W/bench" "$W/jail" "$R$F/"
-mkdir -p "$R$L"; cp "$W/tree/bin/wine" "$R$L/libwine.so"; cp "$W/tree/bin/wineserver" "$R$L/libwineserver.so"
+mkdir -p "$R$L"; cp "$W/tree/bin/wine" "$R$L/libwine.so"; cp "$W/tree/bin/wineserver" "$R$L/libwineserver.so"; cp "$W/draws" "$R$L/libdraws.so"
 rm -rf "$R$F/screen"; mkdir "$R$F/screen"; python3 -c 'import struct, sys; sys.stdout.buffer.write(struct.pack("5i", 0x31534652, 1280, 800, 0, 0) + bytes(56 * 64))' > "$R$F/screen/table"  # as the app does: see driver/screen.h
 chown -R 10123:10123 "$R$F"; chmod 755 "$R" "$R/data" "$R/data/data" "$R$D" "$R/data/app"  # an app is an ordinary user, who may hurry
 quiet() { grep -av 'tzdata\|SetHeapTagging\|dnsapi\|err:ole\|err:wgl\|err:vulkan\|winebth\|wineusb\|kerberos'; }
-in_android() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/apex/com.android.runtime/lib64/bionic:/apex/com.android.runtime/lib64:$N/lib/wine/aarch64-unix HOME=$F USER=player TMPDIR=$F WINEPREFIX=$F/prefix \
+in_android() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/apex/com.android.runtime/lib64/bionic:/apex/com.android.runtime/lib64:/system/lib64:$N/lib/wine/aarch64-unix HOME=$F USER=player TMPDIR=$F WINEPREFIX=$F/prefix \
   WINESERVER=$L/libwineserver.so WINEANDROIDNLS=$N/share/wine/nls WINENTDLL=$N/lib/wine/aarch64-unix/ntdll.so WINEANDROIDLOADER=$L/libwine.so WINEDEBUG=err+all,fixme-all RIFFSCREEN=$F/screen ${EXTRA:-} timeout -k 2 "${T:-60}" $hurry chroot --userspec=10123:10123 "$R" ${JAIL-$F/jail} "$@"; }
 win() { in_android $L/libwine.so "$@"; }
 X='Z:\data\data\com.riffforge.fex\files\x64'; bad=0
@@ -38,6 +38,8 @@ P
   hands | win "$X\\riffforge-screen.exe"; wait $w
 }
 for bits in 64 32; do check "window, $bits bits" "clicked with 'Hello 1'" window $bits; done
+check "drawing by the processor" "llvmpipe" in_android $L/libdraws.so
+check "a window with OpenGL" ", drawn" win "$X\\gl.exe"
 bench() { in_android $F/bench $F "$seconds" "$2" "$F/x64/$1" com.riffforge.load.synth com.riffforge.load.reverb $L/libwine.so "$X\\riffforge-plugin.exe"; }
 T=$((seconds + 25))
 check "192 frames"      "gaps 0," bench riffforge-load.clap 192

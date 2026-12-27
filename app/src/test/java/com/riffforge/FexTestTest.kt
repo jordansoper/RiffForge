@@ -54,6 +54,10 @@ class FexTestTest : AppTest() {
             picture("fex window")
         } finally { WineScreen.windows.clear(); WineScreen.words.clear() }
     }
+    @Test fun `it reads what the test of drawing says`() {
+        assertEquals(Wine.Draws("zink Vulkan 1.3(Xclipse)", "4.6 (Core Profile) Mesa", 4.5), Wine.draws("zink Vulkan 1.3(Xclipse)|4.6 (Core Profile) Mesa|4.5\n"))
+        assertNull(Wine.draws("")); assertNull(Wine.draws("none"))
+    }
     @Test fun `paths are given as Windows has them`() {
         assertEquals("Z:\\data\\a b\\c.vst3", Wine.windows("/data/a b/c.vst3")); assertEquals("clap", Wine.windows("clap"))
     }

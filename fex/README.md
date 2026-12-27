@@ -12,15 +12,19 @@
 `wine.patch` holds the changes to Wine: it finds its parts in those places, does not map private files as writable code, and does without what Android leaves out.
 
 ## What does not work
-- The windows of plug-ins that draw with Direct2D, Direct3D or OpenGL, which are most of the newer ones (Surge XT, Dexed): there is no OpenGL yet, and the plug-in's host ends when such a window is opened.
+- Windows that need OpenGL 4.x or Direct3D 11 with compute shaders, when the graphics chip cannot draw and the processor has to.
 - 32-bit plug-ins (their installers work), VST2, and most plug-ins that need to be activated.
 
 ## Windows
 `driver/` is Wine's display driver for RiffForge. It puts each window into a file that the app shares and shows over its own screen (`WineScreen.kt`, `screen_jni.cpp`). `riffforge-screen.exe` (`screen.cpp`) does in Windows what the player does there.
 
+## Drawing
+Newer plug-ins draw with Direct2D, Direct3D or OpenGL, all of which Wine turns into OpenGL. Android's own is OpenGL ES, which Wine cannot use, so that `mesa.sh` builds Mesa. It has the graphics chip do it by way of Android's Vulkan (zink), or else the processor (llvmpipe). `draws.c` tries both on the device, and the app takes the faster one; the player can take the other in "Windows plug-ins…". The picture is read back into the window (`win32u/opengl.c` in `wine.patch`), as an app has no screen of its own to give to Wine. `mesa.patch` lets Mesa do without DRM devices and with desktop OpenGL on Android. `dxgi` tells of 60 refreshes a second, which plug-ins made with JUCE wait for.
+
 ## Build
 On Linux for Intel, with the Android NDK (29) and what `build.sh` lists at its top:
 ```
+ANDROID_NDK_HOME=... fex/mesa.sh work
 ANDROID_NDK_HOME=... fex/build.sh work fetch own tools emulator fonts windows collect
 sudo fex/android.sh root         # Android's own C library, out of Google's system image
 sudo fex/test.sh work root       # on ARM; elsewhere see its top
