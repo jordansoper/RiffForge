@@ -56,6 +56,8 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         item("Rename") { renaming = true }
         item("Colour…") { colouring = true }
         if (t.instrument.isTrack) item("Duplicate") { vm.duplicateTrack(t.id) }
+        if (t.frozen != null) item("Unfreeze") { vm.unfreeze(listOf(t.id)) }
+        else if (t.instrument.isTrack && t.instrument.hasAudio) MenuItem("Freeze", t.toFreeze().isNotEmpty()) { onClose(); vm.freeze(listOf(t.id)) }
         item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
         if (t.instrument.isKit) item("Edit drum pads") { vm.openPads(t) }
         if (t.instrument.isPatched) item(if (t.instrument == Instrument.Sampler) "Samples" else "Edit synthesizer") { vm.selectTrack(t.id); vm.patchOpen = true; vm.openPlugins() }
@@ -96,6 +98,9 @@ fun StackMenu(vm: DawViewModel, s: Stack, open: Boolean, onClose: () -> Unit) {
         if (sum != null) item("Show plug-ins") { vm.selectTrack(sum.id); vm.openPlugins() }
         MenuItem("New track in it…", vm.project.tracks.size < MaxTracks) { onClose(); vm.addingInto = s.id; vm.addingTrack = true }
         item("Choose its tracks…") { choosing = true }
+        val inside = vm.project.tracks.filter { it.stack == s.id }
+        if (inside.any { it.frozen == null && it.toFreeze().isNotEmpty() }) item("Freeze its tracks") { vm.freeze(inside.map { it.id }) }
+        if (inside.any { it.frozen != null }) item("Unfreeze its tracks") { vm.unfreeze(inside.map { it.id }) }
         val other = if (sum == null) StackKind.Summing else StackKind.Folder
         item("Change to ${other.label}") { vm.convertStack(s, other) }
         item("Move up") { vm.edit { it.moveLine(s.id, -1) } }

@@ -399,4 +399,35 @@ class DesktopTest {
         assertTrue("$many", many < 100 && mixer < 150)
         app.onNodeWithContentDescription("Add track").assertIsNotEnabled()
     }
+
+    @Test fun `a frozen track sounds the same until it is changed`() {
+        show()
+        app.runOnUiThread { vm.addTracks(1, Instrument.Synth, null, listOf(EffectSlot(EffectType.Delay), EffectSlot(EffectType.Reverb)), Tuning("Standard", emptyList()), null) }
+        val id = app.runOnUiThread { vm.trackId!! }
+        app.runOnUiThread {
+            vm.newRegionAt(id, 4.0); val r = vm.region!!
+            vm.edit { p -> p.updateRegion(r.id) { it.copy(notes = listOf(Note(1, 0.0, 0.5, 60, 1f), Note(2, 1.5, 1.0, 67, 0.6f))) }.updateTrack(id) { it.copy(pan = 0.4f, gain = 0.6f).withAutomation(null to VolumeParam, listOf(AutomationPoint(4.0, 0.3f), AutomationPoint(8.0, 0.8f))) } }
+        }
+        fun mix(n: String) = File(home, "$n.wav").let { f -> assertNull(AudioController.Export().run(vm.project, f, 0.0, 12.0, false, 32)); samples(f, 2) }
+        val before = mix("before")
+        assertTrue(before[0].maxOf { kotlin.math.abs(it) } > 0.02f)
+        app.runOnUiThread { vm.freeze(listOf(id)) }; until(30) { vm.export == null && vm.project.track(id)!!.frozen != null }
+        val file = File(vm.audio.dir, vm.project.track(id)!!.frozen!!.file)
+        assertTrue(file.isFile); assertTrue(vm.audio.list().isEmpty()); settle(); picture("frozen")
+        val after = mix("after")
+        val off = before.indices.maxOf { c -> before[c].indices.maxOf { kotlin.math.abs(before[c][it] - after[c][it]) } }
+        println("frozen differs by at most $off"); assertTrue("$off", off < 0.002f)
+        // The engine has a recording to play, and nothing to work out.
+        val played = vm.project.withFrozen().track(id)!!
+        assertEquals(Instrument.Audio, played.instrument); assertTrue(played.effects.isEmpty())
+        // The fader is still there to move; a note is not.
+        app.runOnUiThread { vm.setControl(vm.project.track(id)!!, null to PanParam, -0.2f, "pan"); vm.setTrack(null, id) { it.copy(name = "Cold", muted = true) } }
+        assertNotNull(vm.project.track(id)!!.frozen)
+        app.runOnUiThread { vm.keyDown(60, 100) }; assertTrue(vm.message.orEmpty() + said().orEmpty(), "Cold is frozen" in vm.message.orEmpty() + said().orEmpty())
+        app.runOnUiThread { vm.toggleRecord() }; assertFalse(vm.recording)
+        app.runOnUiThread { vm.edit { p -> p.updateRegion(vm.project.track(id)!!.regions[0].id) { r -> r.copy(notes = r.notes.drop(1)) } } }
+        assertNull(vm.project.track(id)!!.frozen)
+        app.runOnUiThread { vm.undo() }; assertNotNull(vm.project.track(id)!!.frozen); assertTrue(file.isFile)
+        app.runOnUiThread { vm.edit { it.copy(bpm = 90) } }; assertNull(vm.project.track(id)!!.frozen)
+    }
 }

@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.withFrozen
 import com.riffforge.model.sources
 import com.riffforge.model.SynthParam
 import com.riffforge.model.Articulation
@@ -138,7 +139,7 @@ object AudioController {
 
     /** Sends the engine only what differs from the last version of the project. */
     fun sync(project: Project) {
-        val old = sent; val new = project.mixed()
+        val old = sent; val new = project.withFrozen().mixed()
         sent = new
         midi?.update(played(new))
         sendLoop(new)
@@ -148,11 +149,12 @@ object AudioController {
         }
         val played = new.tracks.flatMapTo(HashSet()) { it.sources }
         if (!requested.containsAll(played)) { requested += played; scope.launch(loader) { loadInstruments(played)?.let { packError.value = it } } }
+        // Those of frozen tracks too: they are still drawn.
+        val files = project.audioFiles(); val notes = new.sampleFiles()
+        if (files != wantedFiles || notes != wantedNotes) { wantedFiles = files; wantedNotes = notes; loadAudio() }
         if (old != null && live.sameArrangement(old, new)) return
         current = new
         send()
-        val files = new.audioFiles(); val notes = new.sampleFiles()
-        if (files != wantedFiles || notes != wantedNotes) { wantedFiles = files; wantedNotes = notes; loadAudio() }
     }
 
     /** An engine channel, and between which beats. */
@@ -348,7 +350,7 @@ object AudioController {
          * peaks go to [peaks]. Slow. Returns an error message or null.
          */
         fun run(song: Project, file: File?, from: Double, to: Double, tail: Boolean, bits: Int, slots: List<Int> = emptyList(), stems: List<File> = emptyList(), peaks: FloatArray = FloatArray(slots.size)): String? {
-            val project = song.mixed().let { p -> p.copy(tracks = p.tracks.map { it.copy(cells = emptyList()) }) }
+            val project = song.withFrozen().mixed().let { p -> p.copy(tracks = p.tracks.map { it.copy(cells = emptyList()) }) }
             val h = NativeEngine.createOffline()
             if (h == 0L) return "There is not enough memory."
             synchronized(this) { handle = h; if (cancelled) NativeEngine.cancelOffline(h) }

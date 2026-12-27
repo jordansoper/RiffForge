@@ -170,6 +170,8 @@ data class Track(
     val drums: Map<Int, DrumSound> = emptyMap(),
     /** One of the colours in Studio.colors, or null for the usual one of its [slot]. */
     val color: Int? = null,
+    /** Set while the track plays from a file instead of working out its sound; see Freeze.kt. */
+    val frozen: Frozen? = null,
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

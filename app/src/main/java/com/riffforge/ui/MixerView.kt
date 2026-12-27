@@ -94,7 +94,7 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
             Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Studio.track(t)).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(t.instrument.icon), null, Modifier.size(14.dp), tint = Color.Black)
+            Icon(painterResource(if (t.frozen != null) R.drawable.ic_freeze else t.instrument.icon), null, Modifier.size(14.dp), tint = Color.Black)
             Text(t.name, Modifier.padding(start = 4.dp), color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

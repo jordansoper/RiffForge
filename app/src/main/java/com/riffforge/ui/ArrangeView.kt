@@ -172,6 +172,7 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
                     t.name, Modifier.weight(1f).padding(start = if (short && compact) 0.dp else 2.dp), style = MaterialTheme.typography.labelLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (t.frozen != null) Icon(painterResource(R.drawable.ic_freeze), "${t.name} is frozen", Modifier.size(16.dp), tint = Studio.Cycle)
                 if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t) }
                 if (t.instrument.isTrack) Box {
                     // With no room for it, holding the track still opens the menu.

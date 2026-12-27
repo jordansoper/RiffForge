@@ -182,7 +182,7 @@ fun Project.only(ids: Collection<Long>): Project {
     val through = heard.flatMap { listOfNotNull(it.output) + it.sends.keys }.toSet()
     return copy(
         loopOn = false, stacks = stacks.map { it.copy(muted = false, soloed = false) }, buses = buses.map { it.copy(muted = it.muted && it.slot !in through, soloed = false) },
-        tracks = tracks.map { t -> t.copy(regions = t.regions.filter { it.id in ids }.map { it.copy(muted = false) }, cells = emptyList(), muted = t.muted && t !in heard, soloed = false) },
+        tracks = tracks.map { t -> t.copy(regions = t.regions.filter { it.id in ids }.map { it.copy(muted = false) }, cells = emptyList(), muted = t.muted && t !in heard, soloed = false, frozen = null) },
     )
 }
 
@@ -198,7 +198,7 @@ fun Project.excerpt(ids: Collection<Long>): Project {
 /** What becomes of regions that have been bounced. */
 enum class Bounced(val label: String) { Mute("Mute them"), Delete("Delete them"), Keep("Leave them") }
 
-private val Automation.isMix get() = effect == null && param in VolumeParam..PanParam
+internal val Automation.isMix get() = effect == null && param in VolumeParam..PanParam
 
 /**
  * What to render for [bounced]: these regions of one track, through its plug-ins if [plugins], but not its fader.
@@ -206,14 +206,14 @@ private val Automation.isMix get() = effect == null && param in VolumeParam..Pan
  */
 fun Project.toBounce(trackId: Long, ids: Collection<Long>, plugins: Boolean): Project {
     val whole = mixed(); val t = whole.track(trackId)!!
-    val listened = if (plugins) t.effects.mapNotNull { e -> e.values[SidechainParam]?.takeIf { e.type == EffectType.Compressor }?.let { it.toInt() - 1 } } else emptyList()
+    val listened = if (plugins) t.listened() else emptyList()
     fun Track.alone() = copy(cells = emptyList(), soloed = false, stack = null)
     return whole.copy(
         loopOn = false, masterGain = 1f, master = whole.master.copy(effects = emptyList(), automation = emptyList()), stacks = emptyList(), buses = emptyList(),
         tracks = whole.tracks.filter { it.id == trackId || it.slot in listened }.map { x ->
             if (x.id != trackId) x.alone().copy(output = null, sends = emptyMap())
             else x.alone().copy(
-                regions = x.regions.filter { it.id in ids }.map { it.copy(muted = false) }, gain = 1f, pan = 0f, muted = false, output = null, sends = emptyMap(),
+                regions = x.regions.filter { it.id in ids }.map { it.copy(muted = false) }, gain = 1f, pan = 0f, muted = false, frozen = null, output = null, sends = emptyMap(),
                 effects = if (plugins) x.effects else emptyList(), automation = x.automation.filter { !it.isMix && (plugins || it.effect == null) },
             )
         },
@@ -226,7 +226,7 @@ fun Project.bounced(trackId: Long, ids: Collection<Long>, file: String, start: D
     val added = addTrack(Instrument.Audio, "${t.name} bounce")
     if (added === this) return null
     val new = added.tracks.last().let { n -> t.copy(
-        id = n.id, slot = n.slot, name = n.name, instrument = Instrument.Audio, tuning = null, arp = null, regions = emptyList(), cells = emptyList(), samples = emptyMap(), zones = emptyList(), synth = emptyMap(),
+        id = n.id, slot = n.slot, name = n.name, instrument = Instrument.Audio, tuning = null, arp = null, regions = emptyList(), cells = emptyList(), samples = emptyMap(), zones = emptyList(), synth = emptyMap(), frozen = null,
         effects = if (plugins) emptyList() else t.effects, automation = t.automation.filter { it.isMix || !plugins && it.effect != null },
     ) }
     val p = added.copy(tracks = tracks.flatMap { if (it.id == trackId) listOf(it, new) else listOf(it) }).addClip(new.id, AudioClip(file), start, seconds)

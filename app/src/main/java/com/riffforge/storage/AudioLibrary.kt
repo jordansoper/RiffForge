@@ -2,6 +2,7 @@ package com.riffforge.storage
 
 import com.riffforge.platform.FileRef
 import com.riffforge.platform.Host
+import com.riffforge.model.FrozenEnding
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -34,11 +35,15 @@ class AudioLibrary(val dir: File) {
         dir.listFiles().orEmpty().filter { it.name.startsWith("arriving") && it.name.endsWith(".part") }.forEach { it.delete() }
     }
 
-    fun list(): List<String> = dir.list().orEmpty().filter { it.endsWith(".wav") }.sortedBy { it.lowercase() }
+    fun list(): List<String> = dir.list().orEmpty().filter { it.endsWith(".wav") && !it.endsWith(FrozenEnding) }.sortedBy { it.lowercase() }
 
     fun newRecording(): File = free("Recording ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}")
 
     fun newFile(name: String): File = free(safeName(name, "Audio"))
+
+    /** For a frozen track. These are not in the [list]. */
+    fun newFrozen(): File = generateSequence(System.currentTimeMillis()) { it + 1 }.map { File(dir, "$it$FrozenEnding") }.first { !it.exists() }
+    fun frozen(): Set<String> = dir.list().orEmpty().filter { it.endsWith(FrozenEnding) }.toSet()
 
     /** Writes a library file backwards, after [pad] seconds of silence. Slow. If there already is such a file, that is used. Returns its name. */
     fun reversed(name: String, pad: Double = 0.0): String {

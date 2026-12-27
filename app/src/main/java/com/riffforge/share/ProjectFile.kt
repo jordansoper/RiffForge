@@ -1,6 +1,7 @@
 package com.riffforge.share
 
 import com.riffforge.model.Project
+import com.riffforge.model.unfrozen
 import com.riffforge.storage.decodeProject
 import com.riffforge.storage.encodeProject
 import com.riffforge.storage.readUpTo
@@ -30,8 +31,8 @@ object ProjectFile {
     /** Closes [to]. */
     fun write(to: OutputStream, id: String, p: Project, modified: Long, app: String, shelves: Shelves) = ZipOutputStream(to.buffered(1 shl 16)).use { zip ->
         zip.setLevel(Deflater.BEST_SPEED)
-        val items = shelves.pack(p)
-        zip.putNextEntry(ZipEntry(Index)); zip.write(json.encodeToString(Offer.serializer(), Offer(id, modified, app, encodeProject(p), items)).encodeToByteArray()); zip.closeEntry()
+        val sent = p.unfrozen(); val items = shelves.pack(sent)
+        zip.putNextEntry(ZipEntry(Index)); zip.write(json.encodeToString(Offer.serializer(), Offer(id, modified, app, encodeProject(sent), items)).encodeToByteArray()); zip.closeEntry()
         items.forEachIndexed { i, item -> zip.putNextEntry(ZipEntry("files/$i")); shelves.file(item.shelf, item.name).inputStream().use { it.copyTo(zip, 1 shl 16) }; zip.closeEntry() }
     }
 

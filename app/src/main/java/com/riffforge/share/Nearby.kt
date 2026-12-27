@@ -1,6 +1,7 @@
 package com.riffforge.share
 
 import com.riffforge.model.Project
+import com.riffforge.model.unfrozen
 import com.riffforge.platform.logError
 import com.riffforge.storage.decodeProject
 import com.riffforge.storage.encodeProject
@@ -165,8 +166,8 @@ class Nearby(private val id: String, val name: String, private val system: Strin
         while (!accepted) { if (c.hasNews(250)) accepted = heardAnswer(c, peer) else if (System.nanoTime() > end) throw ShareException("$peer did not accept in time.") }
 
         state.value = ShareState.Moving(peer, true, null)
-        val items = shelves.pack(p)
-        c.output.say(Here, json.encodeToString(Offer.serializer(), Offer(projectId, modified, app, encodeProject(p), items)))
+        val sent = p.unfrozen(); val items = shelves.pack(sent)
+        c.output.say(Here, json.encodeToString(Offer.serializer(), Offer(projectId, modified, app, encodeProject(sent), items)))
         c.patience((Patience / 1_000_000).toInt() + 60_000)  // it may have to ask what to replace
         val wanted = c.input.hear(Need).split(',').filter { it.isNotEmpty() }.map { items[it.toInt()] }
         val meter = Meter(peer, true, wanted.sumOf { it.size })

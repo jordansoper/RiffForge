@@ -26,6 +26,7 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Notes** have the same menu in the piano roll and tab: hold one, or any of several that are selected, to cut, copy, repeat, transpose, mute, split, join, quantize, stretch or reverse them. Hold an empty place to paste there.
 - **Regions** can be cut, copied, repeated (so many times, or to the end of the song), transposed, muted, renamed, coloured, quantized, humanized, made louder or softer, played at half or double speed, and reversed. Audio keeps its pitch at another speed, and goes backwards in a new file. *Set cycle to region* loops it.
 - **Select several regions** with the pointer in the bar at the top: tap them, or drag a box around them, then drag them or use the menu on them all. Everything is one step to undo.
+- **Freeze**, in the menu of a track or stack, plays the track from a file with its instrument and plug-ins at rest, which saves processing and memory. Fader, pan, sends, name and Live Loops cells stay free to change; a change to anything else unfreezes the track, and undo freezes it again. To play or record on it, unfreeze it first.
 - **Bounce in place** turns regions into recordings on new tracks, with their plug-ins or without. *Export…* saves them as a WAV or MIDI file.
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.

@@ -184,4 +184,26 @@ class RegionsTest {
             assertEquals(3, library.list().size); assertEquals("nothing left behind", 3, dir.list()!!.size)
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun `what unfreezes a track`() {
+        var p = Project().addTrack(Instrument.Piano).addTrack(Instrument.Drums)
+        val (a, b) = p.tracks.takeLast(2).map { it.id }
+        p = p.updateTrack(a) { it.copy(regions = listOf(Region(900, 4.0, 4.0, listOf(Note(1, 0.0, 1.0, 60, 1f)))), effects = listOf(EffectSlot(EffectType.Compressor, values = mapOf(SidechainParam to p.track(b)!!.slot + 1f)))) }
+        val cold = p.freeze(a, Frozen("x$FrozenEnding", 4.0, 3.0))
+        fun stays(f: (Project) -> Project) = f(cold).let { assertNotEquals(cold, it); it.thawed(cold).track(a)!!.frozen != null }
+        assertTrue(stays { q -> q.updateTrack(a) { it.copy(gain = 0.1f, name = "N", soloed = true) } })
+        assertTrue(stays { q -> q.updateTrack(a) { it.withAutomation(null to VolumeParam, listOf(AutomationPoint(0.0, 0.5f))) } })
+        assertTrue(stays { q -> q.updateRegion(900) { it.copy(color = 2) } })
+        assertTrue(stays { q -> q.addTrack(Instrument.Bass) })
+        assertFalse(stays { q -> q.updateRegion(900) { it.copy(start = 5.0) } })
+        assertFalse(stays { q -> q.updateTrack(a) { it.copy(effects = emptyList()) } })
+        assertFalse(stays { q -> q.copy(bpm = q.bpm + 1) })
+        // Its compressor listens to the drums.
+        assertFalse(stays { q -> q.updateTrack(b) { it.copy(regions = listOf(Region(901, 0.0, 4.0))) } })
+        assertEquals(cold, decodeProject(encodeProject(cold))); assertEquals(p, cold.unfrozen())
+        assertTrue("x$FrozenEnding" in cold.audioFiles())
+        cold.withFrozen().track(a)!!.let { t -> assertEquals(1, t.regions.size); assertEquals(3.0, cold.tempo.seconds(t.regions[0].end) - cold.tempo.seconds(4.0), 1e-6) }
+        assertNull(cold.toBounce(a, listOf(900), true).track(a)!!.frozen)
+        assertTrue(cold.only(listOf(900)).tracks.all { it.frozen == null })
+    }
 }

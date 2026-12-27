@@ -4,7 +4,7 @@ package com.riffforge.model
 fun Project.sampleFiles(): Set<String> = tracks.flatMapTo(HashSet()) { t -> t.samples.values + t.zones.map { it.file } }
 
 /** Every audio library file the project plays, or could: takes that are not in use count. */
-fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.material.flatMap { r -> r.takes.mapNotNull { it.clip?.file } + listOfNotNull(r.clip?.file) } + t.samples.values + t.zones.map { it.file } }.toSet()
+fun Project.audioFiles(): Set<String> = tracks.flatMap { t -> t.material.flatMap { r -> r.takes.mapNotNull { it.clip?.file } + listOfNotNull(r.clip?.file) } + t.samples.values + t.zones.map { it.file } + listOfNotNull(t.frozen?.file) }.toSet()
 
 /**
  * Everything the engine plays except notes, as one flat list: tempos, time signatures, clips, samples and

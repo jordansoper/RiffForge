@@ -21,7 +21,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 | Insert, delete, copy and move whole sections of the song | Logic, Cubase, Fender Studio Pro | M |
 | Move or copy a plug-in to another track | All | S |
 | Versions of a project to go back to, and automatic backups | Logic, Cubase | M |
-| Freeze a track to save processing | [Logic](https://support.apple.com/guide/logicpro/freeze-tracks-lgcpf1cbfd51/mac), [Pro Tools](https://www.avid.com/pro-tools/pricing) | M |
 | Export as MP3, AAC or FLAC, with dither and normalising | All | M |
 | Click with its own level, sounds and subdivision | All | S |
 

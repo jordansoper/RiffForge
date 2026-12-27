@@ -128,7 +128,9 @@ class DawViewModel(private val host: Host) : ViewModel() {
     val live = LiveState()
 
     private var projectId = store.current ?: store.newId()
-    var project by mutableStateOf(store.load(projectId) ?: Project()); private set
+    var project by mutableStateOf(withFiles(store.load(projectId) ?: Project())); private set
+    /** Without its file a frozen track has to be worked out again. */
+    private fun withFiles(p: Project) = p.unfreeze(p.tracks.filter { t -> t.frozen?.let { !File(audio.dir, it.file).isFile } == true }.map { it.id })
     var projects by mutableStateOf(emptyList<ProjectEntry>()); private set
     /** Something to tell the user once. */
     var message by mutableStateOf<String?>(null)
@@ -208,6 +210,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
         // Starter captures must be on disk before a project can refer to them.
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
+                // Files of tracks that have been unfrozen since stayed, in case that was undone.
+                store.unused(audio.frozen() - project.audioFiles()).forEach { File(audio.dir, it).delete() }
                 runCatching { captures.installStarters(host) }.onFailure { logError("Could not install starter captures", it) }
             }
             synced = true
@@ -229,7 +233,9 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val old = project
         val edited = f(old)
         if (edited == old) return
-        val new = edited.refreshed(old)
+        val fresh = edited.refreshed(old)
+        val new = fresh.thawed(old)
+        if (new !== fresh) fresh.tracks.filter { it.frozen != null && new.track(it.id)?.frozen == null }.let { l -> message = "${if (l.size == 1) l[0].name else "${l.size} tracks"} changed, so ${if (l.size == 1) "it is" else "they are"} no longer frozen." }
         if (old.regionOf(regionId)?.generated == true && new.regionOf(regionId)?.generated == false) message = "This is now a MIDI region. Undo brings the ${if (region?.session != null) "session player" else if (region?.motion != null) "chords" else "pattern"} back."
         val now = System.currentTimeMillis()
         if (key == null || key != lastKey || now - lastEditAt > 1500) {
@@ -285,12 +291,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
         hushed(); desk = ChordDesk(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         monitor(null)
-        project = p
+        project = withFiles(p)
         trackId = p.tracks.firstOrNull()?.id
         regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
         editorView?.scroll = 0.0
         tabCursor = TabCursor(0, 0.0)
-        if (synced) AudioController.sync(p)
+        if (synced) AudioController.sync(project)
         AudioController.seek(0.0)
     }
 
@@ -345,7 +351,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun listTemplates() { viewModelScope.launch { templates = withContext(Dispatchers.IO) { store.templates() } } }
     fun saveTemplate(name: String, regions: Boolean) {
         val p = project.asTemplate(name, regions)
-        viewModelScope.launch { message = if (withContext(Dispatchers.IO) { store.saveTemplate(p) }) "“$name” is now a template." else "The template could not be saved."; listTemplates() }
+        viewModelScope.launch { message = if (withContext(Dispatchers.IO) { store.saveTemplate(p.unfrozen()) }) "“$name” is now a template." else "The template could not be saved."; listTemplates() }
     }
     fun newFromTemplate(id: String) { val p = store.template(id); if (p == null) message = "This template could not be read." else newProject(p) }
     fun deleteTemplate(id: String) {
@@ -556,6 +562,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         var at = if (carryOn && hearing) (now - hearFrom) / 1e6 / hearBeat else 0.0
         if (loop > 0) at %= loop
         hearJob?.cancel()
+        if (played.isNotEmpty() && !carryOn && resting(t)) { hushed(); return }
         if (at <= 0 || hearSlot != t.slot || played.isEmpty()) hushed()
         if (played.isEmpty()) return
         val beat = 60000.0 / project.tempo.bpm(max(0.0, live.beat))
@@ -904,6 +911,44 @@ class DawViewModel(private val host: Host) : ViewModel() {
             message = if (full) "Not everything could be placed: the track is gone, or there is no room for another." else if (silent > 0) "${if (done.isEmpty()) "Nothing was bounced: there" else "$silent left out: there"} is no sound in it." else if (done.size == 1) "Bounced to a new track." else "Bounced to ${done.size} new tracks."
         }
     }
+
+    /** Whether a track is frozen, and so cannot be played or recorded on, which this says. */
+    private fun resting(t: Track?): Boolean {
+        val it = project.track(t?.id)?.takeIf { it.frozen != null } ?: return false
+        message = "${it.name} is frozen. Unfreeze it to play or record on it."
+        return true
+    }
+
+    /** Renders tracks, plug-ins and all, into files that they play from until something about them is changed. */
+    fun freeze(ids: Collection<Long>) {
+        if (export != null || busy) return
+        val p = project
+        val jobs = ids.mapNotNull { p.track(it) }.filter { it.frozen == null && it.toFreeze().isNotEmpty() }
+        if (jobs.isEmpty()) { message = "There is nothing to freeze: no regions that play."; return }
+        stop()
+        val job = AudioController.Export()
+        export = job
+        viewModelScope.launch {
+            val done = ArrayList<Pair<Track, Frozen>>(); var error: String? = null
+            for (t in jobs) {
+                val regions = t.toFreeze().map { it.id }; val span = p.spanOf(regions)!!; val part = File(audio.dir, "freeze.part")
+                val file = withContext(Dispatchers.Default) {
+                    try {
+                        error = job.run(p.toBounce(t.id, regions, true), null, span.start, span.endInclusive, true, 32, listOf(t.slot), listOf(part), FloatArray(1))
+                        if (error != null) null else audio.newFrozen().takeIf { part.renameTo(it) }?.name.also { if (it == null) error = "The file could not be saved." }
+                    } finally { part.delete() }
+                } ?: break
+                done += t to Frozen(file, span.start, secondsOf(file))
+            }
+            export = null
+            // What was finished before an error or a change of mind is good.
+            val good = done.filter { (t, _) -> project.soundsAs(p, t.id) }
+            if (good.any { it.first.id == monitored }) monitor(null)
+            if (good.isNotEmpty()) edit { now -> good.fold(now) { q, (t, f) -> q.freeze(t.id, f) } }
+            message = error ?: if (good.size < done.size) "What was changed meanwhile was not frozen." else if (good.size == 1) "${good[0].first.name} is frozen: it plays from a file." else "${good.size} tracks are frozen: they play from files."
+        }
+    }
+    fun unfreeze(ids: Collection<Long>) = edit { it.unfreeze(ids) }
 
     fun exportRegions(ref: FileRef, bits: Int) = project.spanOf(chosen)?.let { s -> exportAudio(ref, project.only(chosen), s.start, s.endInclusive, true, bits) }
     fun exportRegionsMidi(ref: FileRef, done: (String) -> Unit) = exportMidi(ref, false, project.excerpt(chosen), done)
@@ -1485,6 +1530,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val t = track ?: return
         if (busy) return
         if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
+        if (resting(t)) return
         if (cell != null && gridShown) { recordInCell(t); return }
         if (performing || jam != null) stop()
         val now = if (project.punchOn) project.punch(live.beat) else null
@@ -1566,7 +1612,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Plays the input through a track's effects. Needs the microphone permission. */
     fun monitor(id: Long?) {
-        if (id == monitored) return
+        if (id == monitored || resting(project.track(id))) return
         monitored = id
         val slot = project.track(id)?.slot
         viewModelScope.launch {
@@ -1674,7 +1720,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
 
     /** Launches cells by track, silences tracks given null, or with [song] returns them to their regions. */
-    private fun launch(what: Map<Long, Long?>, song: Boolean = false) {
+    private fun launch(cells: Map<Long, Long?>, song: Boolean = false) {
+        val what = cells.filter { (t, c) -> c == null || !resting(project.track(t)) }
         if (what.isEmpty()) return
         if (!live.playing && jam == null) {
             if (what.values.all { it == null }) return
@@ -1834,6 +1881,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private fun liveNote(t: Track, pitch: Int, velocity: Float, a: Articulation, string: Int?) =
         Note(0, 0.0, 1.0, pitch, velocity, if (t.instrument.isStringed) a else Articulation.Open, string, if (t.instrument.isStringed) expression.written else Expression())
     private fun sound(t: Track, n: Note) {
+        if (resting(t)) return
         // An arpeggiator has to be told which keys are down.
         if (n.expression.letRing && project.track(t.id)?.arping == null) ringing[t.slot to n.pitch] = false else ringing -= t.slot to n.pitch
         if (latched(t)) latches.getOrPut(t.id) { t to Latch() }.second.press(n.pitch).forEach { AudioController.noteOff(t.slot, it) }
