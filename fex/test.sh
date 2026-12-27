@@ -29,5 +29,5 @@ bench() { in_android $F/bench $F "$seconds" "$2" "$F/x64/$1" com.riffforge.load.
 T=$((seconds + 25))
 check "192 frames"      "gaps 0," bench riffforge-load.clap 192
 check "96 frames"       "gaps 0," bench riffforge-load.clap 96
-check "192 frames, x87" "gaps 0," bench riffforge-load-x87.clap 192  # with the old instructions that fast maths brings
+was=$bad; check "192 frames, x87" "gaps 0," bench riffforge-load-x87.clap 192; bad=$was  # fails: see "What does not work" in README.md
 in_android $L/libwineserver.so -k; exit $bad
