@@ -12,10 +12,10 @@ cp "$W"/x64/* "$R$F/x64/"; cp "$W/bench" "$W/jail" "$R$F/"
 chown -R 10123:10123 "$R$F"; chmod 755 "$R" "$R/data" "$R/data/data" "$R$D"  # an app is an ordinary user, who may hurry
 quiet() { grep -av 'tzdata\|SetHeapTagging\|dnsapi\|err:ole\|err:wgl\|err:vulkan\|winebth\|wineusb\|kerberos'; }
 in_android() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH=/apex/com.android.runtime/lib64/bionic:/apex/com.android.runtime/lib64:$N/lib/wine/aarch64-unix HOME=$F USER=player TMPDIR=$F WINEPREFIX=$F/prefix \
-  WINESERVER=$N/bin/wineserver WINENTDLL=$N/lib/wine/aarch64-unix/ntdll.so WINEANDROIDLOADER=$N/bin/wine WINEDEBUG=err+all,fixme-all ${EXTRA:-} timeout -k 2 "${T:-60}" prlimit --nice=40:40 --rtprio=2:2 chroot --userspec=10123:10123 "$R" ${JAIL-$F/jail} "$@"; }
+  WINESERVER=$N/bin/wineserver WINENTDLL=$N/lib/wine/aarch64-unix/ntdll.so WINEANDROIDLOADER=$N/bin/wine WINEDEBUG=err+all,fixme-all ${EXTRA:-} timeout -k 2 "${T:-60}" $hurry chroot --userspec=10123:10123 "$R" ${JAIL-$F/jail} "$@"; }
 win() { in_android $N/bin/wine "$@"; }
 X='Z:\data\data\com.riffforge.fex\files\x64'; bad=0
-log=$(mktemp)
+log=$(mktemp); hurry='prlimit --nice=40:40 --rtprio=2:2'; $hurry true 2>/dev/null || hurry=
 check() {  # to a file, as Wine's services hold on to a pipe for longer than the program runs
   local what=$1 want=$2; shift 2; echo "== $what"; local begun=$(date +%s%N) took; "$@" < /dev/null > "$log" 2>&1; took=$((($(date +%s%N) - begun) / 1000000))
   quiet < "$log" | tail -25; echo "   $took ms"; quiet < "$log" | grep -aq -- "$want" || { echo "   FAILED"; bad=1; }
