@@ -90,6 +90,8 @@ class ClockFollower {
 
     /** Null until a few ticks have come, or when they no longer do. */
     @Synchronized fun bpm(now: Long): Double? = line?.takeIf { count > Short && now - it.at < Lost }?.let { 60e9 / (it.period * PerBeat) }
+    /** Whether the tempo is that of as many ticks as are ever looked at, two beats of them. */
+    val settled @Synchronized get() = count >= Window
     /** The beat it plays at a moment, if it plays. */
     @Synchronized fun beat(now: Long): Double? {
         if (!running || count == 0L) return null

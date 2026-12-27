@@ -80,7 +80,7 @@ class ClockIn(private val vm: DawViewModel, private val scope: CoroutineScope) {
     /** The tempo of the project becomes that of the clock, if it has only one. The rest is a matter of speed. */
     private fun keepTempo(bpm: Double) {
         val p = vm.project
-        val off = p.tempoChanges.isEmpty() && abs(bpm - p.bpm) > 0.6 && bpm.roundToInt() in 20..400
+        val off = clock.settled && p.tempoChanges.isEmpty() && abs(bpm - p.bpm) > 0.6 && bpm.roundToInt() in 20..400
         if (off) { steady++; sum += bpm } else { steady = 0; sum = 0.0 }
         // The average, as a single reading may be a little out.
         if (steady > 40) { val even = (sum / steady).roundToInt(); steady = 0; sum = 0.0; if (even != p.bpm) vm.edit("clock") { it.copy(bpm = even) } }
