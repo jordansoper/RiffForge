@@ -67,6 +67,7 @@ internal class Shortcuts(private val vm: DawViewModel, val map: Keymap) {
             Command.Play -> vm.togglePlay()
             Command.ToStart -> vm.toStart()
             Command.Record -> vm.toggleRecord()
+            Command.Keep -> vm.keepPlayed()
             Command.Cycle -> vm.edit { it.copy(loopOn = !it.loopOn) }
             Command.Metronome -> vm.toggleMetronome()
             Command.BarBack -> vm.seek(vm.project.bars.run { barStart((bar(vm.live.beat + 1e-6) - 1).coerceAtLeast(0)) })

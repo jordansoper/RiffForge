@@ -96,7 +96,7 @@ private fun LinkRow(vm: DawViewModel, l: MidiLink) {
 }
 
 @Composable
-private fun Check(title: String, about: String, on: Boolean, onChange: (Boolean) -> Unit) =
+internal fun Check(title: String, about: String, on: Boolean, onChange: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(on, role = Role.Switch, onValueChange = onChange), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title); Text(about, color = Studio.Dim, style = MaterialTheme.typography.bodySmall) }
         Switch(on, null)

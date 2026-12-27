@@ -76,6 +76,9 @@ public:
     // Whether playback goes round a cycle, and which.
     bool loop(double& start, double& end) const noexcept { start = mLoopStart.load(std::memory_order_relaxed); end = mLoopEnd.load(std::memory_order_relaxed); return mLoop.load(std::memory_order_relaxed); }
     void setMetronome(bool on) noexcept { mMetronome.store(on, std::memory_order_relaxed); }
+    // How the metronome and count-in sound: `division` clicks to a beat, and whether the first beat of a bar stands out.
+    enum class ClickSound : uint8_t { Beep, Wood, Tick, Bell, Count };
+    void setClick(float level, int sound, int division, bool accent) noexcept;
     void setLoop(bool on, double start, double end) noexcept;
     void setMasterGain(float g) noexcept;
 
@@ -141,12 +144,15 @@ private:
         std::array<FxValues, kNumFx> values{};
         std::array<NeuralUnit*, NeuralUnit::KindCount> neural{};
         float gainL = 0.f, gainR = 0.f;  // smoothed
-        std::array<float, kBuses> send{};
+        std::array<float, kBuses> send{}, early{};  // after the fader, and before it
+        float heard = 0.f;  // 1 unless muted, smoothed: for sends before the fader
+        std::atomic<Late*> dry{nullptr};  // as `late`, before the fader. Made with the first send that needs it.
+        ~Channel() { delete dry.load(); }
         int idleFrames = 1 << 30;
         bool asleep = true, live = true;
         // Tracks wait for each other at the buses, then all wait for the buses.
         Late late;
-        Late::Tap near, far;
+        Late::Tap near, far, first;
         int arrival = 0, toBus = 0, toMaster = 0;  // how late what comes in is; how long to hold what goes out
         int touched = 0;  // frames for which it still counts as being played by hand
         alignas(16) std::array<float, kMaxBlock> left{}, right{};
@@ -176,7 +182,7 @@ private:
         std::array<Drum, 128> drums{};
         std::atomic<uint8_t> instrument{0};
         std::atomic<int> bus{-1};
-        std::array<std::atomic<float>, kBuses> sends{};
+        std::array<std::atomic<float>, kBuses> sends{};  // below 0 it is taken before the fader
         std::atomic<float> gain{0.7f}, pan{0.f};
         std::atomic<bool> mute{false}, solo{false};
         std::atomic<uint64_t> chain{0};
@@ -235,6 +241,7 @@ private:
     void align(int frames, bool input) noexcept;
     const float* keyFor(int channel, int frames) noexcept;
     void processChannel(int c, int frames, float* mixL, float* mixR) noexcept;
+    void strikeClick(float level, int pitch) noexcept;
     void renderClick(int from, int to) noexcept;
 
     SpscQueue<Event, 1024> mEvents;
@@ -245,7 +252,9 @@ private:
     std::array<Params, kChannels> mParams;
     std::atomic<double> mBpm{120.0}, mRate{1.0}, mLoopStart{0.0}, mLoopEnd{0.0};
     std::atomic<uint32_t> mTimeSig{(4u << 8) | 4u};
-    std::atomic<bool> mMetronome{true}, mLoop{false};
+    std::atomic<bool> mMetronome{true}, mLoop{false}, mClickAccent{true};
+    std::atomic<float> mClickLevel{1.f};
+    std::atomic<int> mClickSound{0}, mClickDivision{1};
     std::atomic<float> mMasterGain{1.f};
 
     std::array<std::atomic<int>, kMaxTracks> mMonitors{};  // 0 for none, 1 and up for an input, -1 and down for a pair
@@ -276,7 +285,7 @@ private:
     std::array<float, kChannels> mGain{}, mPan{};  // after automation
     std::array<std::array<float, kMaxBlock>, kMaxTracks> mKeys{};  // what sidechains hear
     std::array<Late, kMaxTracks> mKeysLate;
-    alignas(16) std::array<float, kMaxBlock> mKey{}, mNear[2]{}, mFar[2]{}, mSpare{};
+    alignas(16) std::array<float, kMaxBlock> mKey{}, mDry[2]{}, mNear[2]{}, mFar[2]{}, mSpare{};
     Late mClickLate;
     Late::Tap mClickTap;
     bool mAnySolo = false;
@@ -310,13 +319,15 @@ private:
     double mClockStart = 0.0;
     uint32_t mJumps = 0, mLaps = 0;
     double mClickBeat = 1.0;       // quarter notes per click
-    int mClicksPerBar = 4;
+    int mClicksPerBar = 4, mClicksPerBeat = 1;
     double mMeterStart = 0.0;
     int64_t mNextClick = 0;
     double mCountInEnd = -1e18;
     FxTime mFxTime{};
     float mSampleRate = 48000.f, mGainSmooth = 0.f, mMaster = 0.f;
-    float mClickPhase = 0.f, mClickInc = 0.f, mClickEnv = 0.f, mClickDecay = 1.f;
+    ClickSound mClicking = ClickSound::Beep;
+    float mClickPhase = 0.f, mClickInc = 0.f, mClickPhase2 = 0.f, mClickInc2 = 0.f, mClickEnv = 0.f, mClickDecay = 1.f, mClickLast = 0.f;
+    uint32_t mClickNoise = 1;
     uint32_t mAge = 0;
     alignas(16) std::array<float, kMaxBlock> mClick{};
 

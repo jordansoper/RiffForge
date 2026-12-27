@@ -23,7 +23,7 @@ fun Project.withFrozen(): Project = if (tracks.none { it.frozen != null }) this 
     val f = t.frozen ?: return@map t
     val length = max(MinNoteLength, tempo.beat(tempo.seconds(f.start) + f.seconds) - f.start)
     Track(
-        t.id, t.slot, t.name, Instrument.Audio, t.gain, t.pan, t.muted, t.soloed, output = t.output, sends = t.sends, stack = t.stack, autoMode = t.autoMode,
+        t.id, t.slot, t.name, Instrument.Audio, t.gain, t.pan, t.muted, t.soloed, output = t.output, sends = t.sends, preSends = t.preSends, stack = t.stack, autoMode = t.autoMode,
         regions = listOf(Region(-t.id, f.start, length, clip = AudioClip(f.file))), automation = t.automation.filter { it.isMix },
     )
 })
@@ -33,7 +33,7 @@ internal fun Track.listened(): List<Int> = effects.mapNotNull { e -> e.values[Si
 
 /** Everything about a track that is in its file. */
 private fun Track.sounding() = copy(
-    frozen = null, name = "", color = null, gain = 1f, pan = 0f, muted = false, soloed = false, output = null, sends = emptyMap(), stack = null, cells = emptyList(), input = AudioInput(),
+    frozen = null, name = "", color = null, gain = 1f, pan = 0f, muted = false, soloed = false, output = null, sends = emptyMap(), preSends = emptySet(), stack = null, cells = emptyList(), input = AudioInput(),
     autoMode = AutoMode.Read, regionKind = RegionKind.Midi, automation = automation.filter { !it.isMix }, regions = regions.filter { !it.muted }.map { it.copy(name = null, color = null) },
 )
 private fun Project.behind(t: Track): List<Any?> = listOf(bpm, timeSignature, tempoChanges, meterChanges, t.sounding()) +

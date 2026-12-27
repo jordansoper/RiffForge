@@ -48,6 +48,14 @@ internal class Channel private constructor(private val socket: Socket, private v
     }
 
     fun patience(ms: Int) { socket.soTimeout = ms }
+    /**
+     * Closes once the other side has read everything. Closed with something of its own still unread, the connection would
+     * be reset, and what was said last lost.
+     */
+    fun leave() {
+        runCatching { output.flush(); socket.shutdownOutput(); socket.soTimeout = 1000; val rest = ByteArray(4096); val end = System.nanoTime() + 2_000_000_000; while (raw.read(rest) >= 0 && System.nanoTime() < end) Unit }
+        close()
+    }
     override fun close() { runCatching { socket.close() } }
 
     companion object {

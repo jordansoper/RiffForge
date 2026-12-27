@@ -134,6 +134,6 @@ fun Project.nameOf(t: MidiTarget): String {
         MidiDoes.Cell -> "$name, ${scenes.find { it.id == t.number.toLong() }?.name}"
         MidiDoes.Scene -> "Launch ${scenes.find { it.id == t.number.toLong() }?.name}"
         MidiDoes.StopCells -> "Stop all cells"; MidiDoes.Play -> "Play and stop"; MidiDoes.Stop -> "Stop"; MidiDoes.Record -> "Record"; MidiDoes.ToStart -> "Go to start"
-        MidiDoes.Cycle -> "Cycle"; MidiDoes.Click -> "Metronome"; MidiDoes.Perform -> "Record performance"
+        MidiDoes.Cycle -> "Cycle"; MidiDoes.Click -> "Metronome"; MidiDoes.Perform -> "Record performance"; MidiDoes.Keep -> "Keep what was just played"
     }
 }

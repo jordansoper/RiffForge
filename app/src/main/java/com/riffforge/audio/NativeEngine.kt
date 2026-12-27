@@ -48,10 +48,12 @@ internal object NativeEngine {
     external fun setBpm(target: Long, bpm: Double)
     external fun setTimeSignature(target: Long, numerator: Int, denominator: Int)
     external fun setMetronome(on: Boolean)
+    external fun setClick(level: Float, sound: Int, division: Int, accent: Boolean)
     external fun setLoop(on: Boolean, start: Double, end: Double)
     external fun setMasterGain(target: Long, gain: Float)
     external fun setInstrument(target: Long, track: Int, instrument: Int)
     external fun setTrackMix(target: Long, channel: Int, gain: Float, pan: Float, mute: Boolean, solo: Boolean)
+    /** Sends below 0 are taken before the fader. */
     external fun setRouting(target: Long, track: Int, bus: Int, sends: FloatArray)
     external fun setFxChain(target: Long, channel: Int, chain: Long)
     external fun setFxParam(target: Long, channel: Int, fx: Int, param: Int, value: Float)

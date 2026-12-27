@@ -39,7 +39,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
             ControlBar(vm, compact = narrow, roomy = window.first >= 720.dp)
             LearnBar(vm)  // not over anything, as everything can be touched
             HorizontalDivider(color = Studio.Line)
-            if (split) SplitWorkspace(vm) else SinglePane(vm)
+            CompositionLocalProvider(LocalRoomy provides (window.first >= 720.dp)) { if (split) SplitWorkspace(vm) else SinglePane(vm) }
         }
         Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.BottomCenter) { DeletedBar(vm, Modifier.padding(bottom = 56.dp)) }
         if (vm.fading != null) FadeDialog(vm)

@@ -42,7 +42,7 @@ fun Project.addBus(name: String? = null): Project {
 fun Project.deleteTrack(id: Long): Project {
     val gone = track(id) ?: return this
     val rest = tracks.filter { it.id != id }.map { t ->
-        if (gone.instrument == Instrument.Bus) t.copy(output = t.output.takeIf { it != gone.slot }, sends = t.sends - gone.slot) else t
+        if (gone.instrument == Instrument.Bus) t.copy(output = t.output.takeIf { it != gone.slot }, sends = t.sends - gone.slot, preSends = t.preSends - gone.slot) else t
     }
     // A sidechain listening to a deleted track must not start listening to the next one in its place.
     val quiet = { t: Track -> t.copy(effects = t.effects.map { e ->

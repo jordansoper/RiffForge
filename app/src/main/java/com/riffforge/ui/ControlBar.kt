@@ -35,6 +35,8 @@ fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
             StudioButton(R.drawable.ic_to_start, "Go to start", { vm.press(MidiTarget(MidiDoes.ToStart)) }, size = size)
             StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", { vm.press(MidiTarget(MidiDoes.Play)) }, on = vm.live.playing, active = Studio.Play, size = size)
             StudioButton(R.drawable.ic_record, "Record", { if (vm.recordsAudio.isNotEmpty() && !vm.recording && vm.cellTake == null && !vm.learn.on) microphone(vm::toggleRecord) else vm.press(MidiTarget(MidiDoes.Record)) }, on = vm.recording || vm.cellTake != null, active = Studio.Record, size = size)
+            // Folded, this is in the project menu, and above the keys.
+            if (roomy) StudioButton(R.drawable.ic_keep, "Keep what was just played", { vm.press(MidiTarget(MidiDoes.Keep)) }, enabled = (vm.canKeep || vm.learn.on) && !vm.recording, size = size)
             StudioButton(R.drawable.ic_cycle, "Cycle", { vm.press(MidiTarget(MidiDoes.Cycle)) }, on = vm.project.loopOn, active = Studio.Cycle, size = size)
             // Folded, there is no room for this: it is in the project menu.
             if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record, size = size)
@@ -45,7 +47,9 @@ fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
     }
     val tools = @Composable {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioButton(R.drawable.ic_metronome, "Metronome", { vm.press(MidiTarget(MidiDoes.Click)) }, on = vm.metronome, active = Studio.Click, size = size)
+            var settings by remember { mutableStateOf(false) }
+            StudioButton(R.drawable.ic_metronome, "Metronome", { vm.press(MidiTarget(MidiDoes.Click)) }, on = vm.metronome, active = Studio.Click, size = size, onHold = { settings = true })
+            if (settings) ClickDialog(vm) { settings = false }
             TextToggle("1234", "Count-in", vm.countIn, { vm.countIn = !vm.countIn }, active = Studio.Click, height = 40.dp)
             NamedButton(R.drawable.ic_undo, "Undo", vm.canUndo, vm::undo)
             NamedButton(R.drawable.ic_redo, "Redo", vm.canRedo, vm::redo)

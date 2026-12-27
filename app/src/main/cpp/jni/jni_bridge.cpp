@@ -213,6 +213,7 @@ void setArrangement(JNIEnv* env, jobject, jlong h, jdoubleArray times, jintArray
 void setBpm(JNIEnv*, jobject, jlong h, jdouble bpm) { target(h).setBpm(bpm); }
 void setTimeSignature(JNIEnv*, jobject, jlong h, jint n, jint d) { target(h).setTimeSignature(n, d); }
 void setMetronome(JNIEnv*, jobject, jboolean on) { core().setMetronome(on); }
+void setClick(JNIEnv*, jobject, jfloat level, jint sound, jint division, jboolean accent) { core().setClick(level, sound, division, accent); }
 void setLoop(JNIEnv*, jobject, jboolean on, jdouble start, jdouble end) { core().setLoop(on, start, end); }
 void setMasterGain(JNIEnv*, jobject, jlong h, jfloat g) { target(h).setMasterGain(g); }
 void setInstrument(JNIEnv*, jobject, jlong h, jint t, jint i) { target(h).setInstrument(t, i); }
@@ -443,7 +444,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(reading, "(III)F"), METHOD(watchSpectrum, "(I)V"), METHOD(spectrum, "([F)V"),
     METHOD(play, "(DDZDD)Z"), METHOD(record, "(DD)Z"), METHOD(setRate, "(D)V"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
-    METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),
+    METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"), METHOD(setClick, "(FIIZ)V"),
     METHOD(setLoop, "(ZDD)V"), METHOD(setMasterGain, "(JF)V"), METHOD(setInstrument, "(JII)V"),
     METHOD(setTrackMix, "(JIFFZZ)V"), METHOD(setRouting, "(JII[F)V"),
     METHOD(setFxChain, "(JIJ)V"), METHOD(setFxParam, "(JIIIF)V"),

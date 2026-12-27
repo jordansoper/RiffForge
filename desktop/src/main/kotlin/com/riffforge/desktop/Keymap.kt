@@ -35,6 +35,7 @@ internal enum class Command(val group: String, val label: String, val usual: Lis
     Play("Playing", "Play or stop", plain(Key.Spacebar)),
     ToStart("Playing", "Back to the start", plain(Key.Enter, Key.NumPadEnter, Key.MoveHome)),
     Record("Playing", "Record", plain(Key.R)),
+    Keep("Playing", "Keep what was just played", listOf(Chord(Key.R, shift = true))),
     Cycle("Playing", "Cycle on or off", plain(Key.C)),
     Metronome("Playing", "Metronome", plain(Key.K)),
     BarBack("Playing", "A bar back", plain(Key.Comma)),

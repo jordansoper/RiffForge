@@ -96,6 +96,15 @@ internal fun SurfaceBar(content: @Composable RowScope.() -> Unit) = Row(
     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = content,
 )
 
+/** Whether the control bar has room for everything. */
+internal val LocalRoomy = compositionLocalOf { true }
+
+/** Where the control bar has no room for it. Always there, so that nothing moves away under the fingers. */
+@Composable
+internal fun KeepButton(vm: DawViewModel) {
+    if (!LocalRoomy.current) TextToggle("Keep", "Keep what was just played", false, vm::keepPlayed, height = 36.dp, padding = 12.dp)
+}
+
 // --- Piano keyboard ----------------------------------------------------------------------------
 
 private val WhiteSteps = intArrayOf(0, 2, 4, 5, 7, 9, 11)
@@ -110,6 +119,7 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
     val sounding = remember(track.id) { mutableStateMapOf<PointerId, Touch>() }
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
+            KeepButton(vm)
             extra()
             TextToggle("Oct −", "Octave down", false, { octave = max(0, octave - 1) }, height = 36.dp)
             Text("C$octave", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge)
@@ -176,6 +186,7 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
     val sounding = remember(track.id) { mutableStateMapOf<Int, Fretted>() }
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
+            KeepButton(vm)
             extra()
             TuningMenu(vm, track)
             ArticulationButtons(vm, track)

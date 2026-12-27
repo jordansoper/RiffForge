@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.Click
 import com.riffforge.model.AudioInput
 import com.riffforge.model.withFrozen
 import com.riffforge.model.sources
@@ -119,6 +120,7 @@ object AudioController {
     fun stopTransport() { NativeEngine.stopTransport() }
     fun seek(to: Double) { NativeEngine.seek(to) }
     fun setMetronome(on: Boolean) = NativeEngine.setMetronome(on)
+    fun setClick(c: Click) = NativeEngine.setClick(c.level, c.sound.ordinal, c.division, c.accent)
 
     val isPlaying: Boolean get() = NativeEngine.isPlaying()
     val position: Double get() = NativeEngine.position()

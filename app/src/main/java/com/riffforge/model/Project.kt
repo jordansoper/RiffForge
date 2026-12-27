@@ -148,8 +148,10 @@ data class Track(
     val tuning: String? = null,
     /** The [slot] of the bus this plays into. Null is the stereo output. */
     val output: Int? = null,
-    /** Post-fader levels to buses, by [slot]. */
+    /** Levels to buses, by [slot]. */
     val sends: Map<Int, Float> = emptyMap(),
+    /** Those of [sends] that leave before the fader. */
+    val preSends: Set<Int> = emptySet(),
     val automation: List<Automation> = emptyList(),
     /** Files in the audio library that replace pieces of a kit, by key. See [sampleZones] for a sampler's. */
     val samples: Map<Int, String> = emptyMap(),
@@ -196,7 +198,7 @@ fun Project.renumbered(): Project {
     if (master.slot >= MaxTracks) return if (master.slot == MasterSlot) this else copy(master = master.copy(slot = MasterSlot))
     fun Int.moved() = if (this in 16 until MaxTracks) this + MaxTracks - 16 else this
     return copy(
-        tracks = tracks.map { t -> t.copy(output = t.output?.moved(), sends = t.sends.mapKeys { it.key.moved() }) },
+        tracks = tracks.map { t -> t.copy(output = t.output?.moved(), sends = t.sends.mapKeys { it.key.moved() }, preSends = t.preSends.mapTo(HashSet()) { it.moved() }) },
         buses = buses.map { it.copy(slot = it.slot.moved()) }, stacks = stacks.map { it.copy(bus = it.bus?.moved()) }, master = master.copy(slot = MasterSlot),
     )
 }

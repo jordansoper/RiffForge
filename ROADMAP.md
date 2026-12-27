@@ -21,21 +21,26 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 - A level curve inside each recording
 - Strip silence, and splitting at hits
 - Grooves taken from one region and given to others
+- Controls assigned to a MIDI controller by moving it
+- Channel groups, with a fader of their own (VCA)
+- What plays after a cell, and recording into cells
+- MIDI clock, sent and followed
+- Plug-ins copied or moved to other tracks
+- Sends before the fader
+- A click with its own level, sounds and subdivision
+- Keeping what was just played
+- Versions of a project
 
 ## 1. Gaps met in nearly every session
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Move or copy a plug-in to another track | All | S |
-| Versions of a project to go back to, and automatic backups | Logic, Cubase | M |
 | Export as MP3, AAC or FLAC, with dither and normalising | All | M |
-| Click with its own level, sounds and subdivision | All | S |
 
 ## 2. Recording and audio editing
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Keep what was just played although Record was off | [Live: "Live is always listening to MIDI input"](https://www.ableton.com/en/manual/recording-new-clips/), Logic | S |
 | Punch in by hand while playing | Pro Tools, Logic | M |
 | Find the tempo of a recording, and make the song follow it | [Logic: Smart Tempo](https://support.apple.com/guide/logicpro/lgcp022a8b80/mac), [Fender Studio Pro](https://www.fender.com/newsroom/270227-presonus-introduces-the-daw-for-all-studio-one-pro-7-with-all-new-innovative-production-tools/) | L |
 | Split a finished recording into vocals, drums, bass and the rest | [Logic](https://support.apple.com/guide/logicpro/extract-vocal-instrumental-stems-stem-lgcp61bae908/mac), [Cubase 15](https://www.steinberg.net/cubase/new-features/new-in-15/), Live, FL Studio | XL |
@@ -73,7 +78,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Sends before the fader | All | S |
 | Automation of a group's fader (VCA) | Cubase, Pro Tools | S |
 | Two of the same plug-in on a channel | All | M |
 | Mixer snapshots to compare | [Cubase](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mixconsole/mixconsole_snapshots_saving_t.html) | S |
@@ -119,5 +123,4 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 ## A suggested order
 
-1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
-2. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.
+**The large ones** are next, each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.

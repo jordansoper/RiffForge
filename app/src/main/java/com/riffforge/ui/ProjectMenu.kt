@@ -25,20 +25,25 @@ fun ProjectMenu(vm: DawViewModel) {
     var folder by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var clock by remember { mutableStateOf(false) }
+    var click by remember { mutableStateOf(false) }
+    var versions by remember { mutableStateOf(false) }
     val saveFile = rememberSave(FileKind.Project, vm::saveProjectFile)
     Box {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Projects") }, { open = false; projects = true })
+            DropdownMenuItem({ Text("Versions…") }, { open = false; versions = true })
             DropdownMenuItem({ Text("Share with a device…") }, { open = false; vm.sharing = true })
             DropdownMenuItem({ Text("New folder…") }, { open = false; folder = true }, enabled = vm.project.tracks.isNotEmpty())
             DropdownMenuItem({ Text(if (vm.showChords) "Hide chord track" else "Show chord track") }, { open = false; vm.showChords = !vm.showChords })
+            DropdownMenuItem({ Text("Keep what was just played") }, { open = false; vm.keepPlayed() }, enabled = vm.canKeep && !vm.recording)
             DropdownMenuItem({ Text("${if (vm.midiTakes) "✓ " else ""}Record MIDI as takes") }, { vm.toggleMidiTakes() })
             DropdownMenuItem({ Text("${if (vm.project.punchOn) "✓ " else ""}Punch recording") }, { open = false; vm.edit { it.copy(punchOn = !it.punchOn) } })
             DropdownMenuItem({ Text("Save as a file…") }, { open = false; saveFile(vm.projectFileName) })
             DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
             DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
             HorizontalDivider()
+            DropdownMenuItem({ Text("Metronome…") }, { open = false; click = true })
             DropdownMenuItem({ Text("MIDI learn") }, { open = false; vm.learn.listen(true) })
             DropdownMenuItem({ Text("MIDI clock…") }, { open = false; clock = true })
             DropdownMenuItem({ Text("Settings") }, { open = false; settings = true })
@@ -49,6 +54,8 @@ fun ProjectMenu(vm: DawViewModel) {
     ExportAudioDialog(vm, audio) { audio = false }
     if (projects) ProjectsDialog(vm) { projects = false }
     if (folder) StackDialog(vm, null, StackKind.Folder) { folder = false }
+    if (click) ClickDialog(vm) { click = false }
+    if (versions) VersionsDialog(vm) { versions = false }
     if (clock) ClockDialog(vm) { clock = false }
     if (settings) SettingsDialog { settings = false }
 }

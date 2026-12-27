@@ -37,7 +37,7 @@ internal class EngineLink(private val target: Long) {
         if (now.instrument.isPatched && (before?.synth != now.synth || before.instrument != now.instrument))
             NativeEngine.setSynth(target, slot, FloatArray(SynthParam.entries.size) { i -> SynthParam.entries[i].let { now.synth[it] ?: AudioController.range(it).default } })
         NativeEngine.setTrackMix(target, slot, now.gain, now.pan, now.muted, now.soloed)
-        NativeEngine.setRouting(target, slot, now.output?.minus(MaxTracks) ?: -1, FloatArray(MaxBuses) { now.sends[MaxTracks + it] ?: 0f })
+        NativeEngine.setRouting(target, slot, now.output?.minus(MaxTracks) ?: -1, FloatArray(MaxBuses) { (now.sends[MaxTracks + it] ?: 0f) * if (MaxTracks + it in now.preSends) -1 else 1 })
         if (before?.effects == now.effects) return
         // Values first, so a newly added effect never runs with another track's leftovers.
         neural(slot, now.effects.find { it.type == EffectType.Neural })

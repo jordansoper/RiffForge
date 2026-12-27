@@ -160,7 +160,7 @@ class Nearby(private val id: String, val name: String, private val system: Strin
         val peer = plain(c.input.hear(Hail).let { json.decodeFromString(Hello.serializer(), it).name })
         // Nothing of the project leaves before both have agreed.
         var accepted = false
-        ask<Boolean>(s, c, { a -> ShareState.Check(peer, c.code, true, false, a) }) { accepted = heardAnswer(c, peer) }.let { if (!it) { c.output.say(No, ""); return ShareState.Idle } }
+        ask<Boolean>(s, c, { a -> ShareState.Check(peer, c.code, true, false, a) }) { accepted = heardAnswer(c, peer) }.let { if (!it) { c.output.say(No, ""); c.leave(); return ShareState.Idle } }
         state.value = ShareState.Check(peer, c.code, true, true) {}
         val end = System.nanoTime() + Patience
         while (!accepted) { if (c.hasNews(250)) accepted = heardAnswer(c, peer) else if (System.nanoTime() > end) throw ShareException("$peer did not accept in time.") }
@@ -195,14 +195,14 @@ class Nearby(private val id: String, val name: String, private val system: Strin
         val peer = plain(c.input.hear(Hail).let { json.decodeFromString(Hello.serializer(), it).name })
         s.channel = c
         val gone = "$peer cancelled."
-        if (!ask<Boolean>(s, c, { a -> ShareState.Check(peer, c.code, false, false, a) }) { c.input.hear(0, declined = gone) }) { c.output.say(No, ""); return ShareState.Idle }
+        if (!ask<Boolean>(s, c, { a -> ShareState.Check(peer, c.code, false, false, a) }) { c.input.hear(0, declined = gone) }) { c.output.say(No, ""); c.leave(); return ShareState.Idle }
         c.output.say(Yes, "")
         state.value = ShareState.Check(peer, c.code, false, true) {}
         c.patience((Patience / 1_000_000).toInt() + 120_000)  // the other user has to agree, and its files to be read
         val offer = json.decodeFromString(Offer.serializer(), c.input.hear(Here, declined = gone))
         c.patience(30_000)
         state.value = ShareState.Moving(peer, false, null)
-        fun refuse(here: String, there: String): Nothing { c.output.say(No, there); throw ShareException(here) }
+        fun refuse(here: String, there: String): Nothing { c.output.say(No, there); c.leave(); throw ShareException(here) }
         if (later(offer.app, app)) refuse("$peer has RiffForge ${offer.app}, which is newer than $app here. Update this device first.", "$name has an older RiffForge ($app). Update it first.")
         val sent = try { decodeProject(offer.project) } catch (e: Exception) { logError("A shared project is unreadable", e); refuse("The project from $peer could not be read.", "$name could not read the project.") }
         if (offer.items.any { it.size < 0 || it.size > MaxFile } || offer.items.size > 10_000) refuse("The project from $peer is too large.", "The project is too large for $name.")
@@ -217,7 +217,7 @@ class Nearby(private val id: String, val name: String, private val system: Strin
             return ShareState.Ended(true, "“${sent.name}” is already here, just as it is on $peer.", offer.id)
         }
         val place = if (here == null) Place.Replace else ask<Place?>(s, c, { a -> ShareState.Clash(peer, sent.name, here.second, offer.modified, a) }) { c.input.hear(0, declined = gone) }
-        if (place == null) { c.output.say(No, ""); return ShareState.Idle }
+        if (place == null) { c.output.say(No, ""); c.leave(); return ShareState.Idle }
 
         c.output.say(Need, missing.joinToString(",") { "${it.index}" })
         val meter = Meter(peer, false, total); val buffer = ByteArray(1 shl 16)

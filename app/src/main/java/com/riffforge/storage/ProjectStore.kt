@@ -4,6 +4,7 @@ import com.riffforge.platform.AtomicFile
 import com.riffforge.platform.logError
 import com.riffforge.model.Project
 import com.riffforge.model.renumbered
+import com.riffforge.model.unfrozen
 import com.riffforge.model.audioFiles
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,12 +17,21 @@ fun decodeProject(s: String) = json.decodeFromString(Project.serializer(), s).re
 
 @Serializable private class Title(val name: String = "Untitled")
 
+/** A project as it once was. One without a [label] was kept by itself. */
+@Serializable private class Kept(val label: String? = null, val project: Project)
+@Serializable private class KeptAbout(val label: String? = null, val project: Contents) {
+    @Serializable class Contents(val tracks: List<Row> = emptyList()); @Serializable class Row(val regions: List<Nothingness> = emptyList()); @Serializable class Nothingness
+}
+/** [at] tells them apart, and is when it was like that. */
+data class Version(val at: Long, val label: String?, val tracks: Int, val regions: Int)
+
 data class ProjectEntry(val id: String, val name: String, val modified: Long)
 
 /** One autosaved file per project. AtomicFile keeps the previous version if a write is cut short. */
-class ProjectStore(private val home: File) {
+class ProjectStore(private val home: File, private val now: () -> Long = System::currentTimeMillis) {
     private val dir = File(home, "projects").apply { mkdirs() }
     private val templateDir = File(home, "templates")
+    private val versionDir = File(home, "versions")
     private val currentFile = File(home, "current-project")
 
     /** The project to open at launch. */
@@ -73,11 +83,14 @@ class ProjectStore(private val home: File) {
 
     /** Leaves the file alone if nothing has changed, so that its time says when something last did. False if it could not be written. [modified] is for a project that was changed elsewhere. */
     @Synchronized
-    fun save(id: String, p: Project, modified: Long? = null) = write(file(id), p, modified)
+    fun save(id: String, p: Project, modified: Long? = null) = write(file(id), p, modified) { runCatching { keepBefore(id) }.onFailure { logError("A version could not be kept", it) } }
 
-    private fun write(to: File, p: Project, modified: Long?): Boolean {
-        val target = AtomicFile(to); val bytes = encodeProject(p).encodeToByteArray()
+    /** Calls [before] unless there is nothing to change. */
+    private fun write(to: File, p: Project, modified: Long?, before: () -> Unit = {}) = write(to, encodeProject(p).encodeToByteArray(), modified, before)
+    private fun write(to: File, bytes: ByteArray, modified: Long?, before: () -> Unit = {}): Boolean {
+        val target = AtomicFile(to)
         if (to.let { it.length() == bytes.size.toLong() && runCatching { it.readBytes() }.getOrNull().contentEquals(bytes) }) return true
+        before()
         return try {
             val out = target.startWrite()
             try {
@@ -92,19 +105,62 @@ class ProjectStore(private val home: File) {
     /** Deletes a project. Returns the audio files that only it used. */
     @Synchronized
     fun delete(id: String): Set<String> {
-        val used = load(id)?.audioFiles().orEmpty()
+        val used = load(id)?.audioFiles().orEmpty() + versionFiles(id).flatMap { f -> runCatching { read(f).project.audioFiles() }.getOrDefault(emptySet()) }
         AtomicFile(file(id)).delete()
+        File(versionDir, id).deleteRecursively()
         return unused(used)
     }
 
-    /** Those of these audio files that no project or template uses. */
+    /** Those of these audio files that no project, version or template uses. */
     @Synchronized
     fun unused(used: Set<String>): Set<String> {
         if (used.isEmpty()) return used
-        val others = listOf(dir, templateDir).flatMap { it.listFiles().orEmpty().toList() }.filter { it.extension == "json" }.map { f -> runCatching { decodeProject(f.readText()) }.getOrNull() }
+        val others = listOf(dir, templateDir).flatMap { it.listFiles().orEmpty().toList() }.filter { it.extension == "json" }.map { f -> runCatching { decodeProject(f.readText()) }.getOrNull() } +
+            versionDir.listFiles().orEmpty().flatMap { versionFiles(it.name) }.map { f -> runCatching { read(f).project }.getOrNull() }
         if (others.any { it == null }) return emptySet()  // no telling what an unreadable one needs
         return used - others.flatMap { it!!.audioFiles() }.toSet()
     }
+
+    // --- Versions: what a project was like before -----------------------------------------------------
+
+    private fun versionFiles(id: String) = File(versionDir, id).listFiles().orEmpty().filter { it.extension == "json" && it.nameWithoutExtension.toLongOrNull() != null }.sortedByDescending { it.nameWithoutExtension.toLong() }
+    private fun read(f: File) = json.decodeFromString(Kept.serializer(), f.readText()).let { Kept(it.label, it.project.renumbered()) }
+
+    /** Newest first. */
+    fun versions(id: String): List<Version> = versionFiles(id).mapNotNull { f -> runCatching { json.decodeFromString(KeptAbout.serializer(), f.readText()) }.getOrNull()?.let { v -> Version(f.nameWithoutExtension.toLong(), v.label, v.project.tracks.size, v.project.tracks.sumOf { it.regions.size }) } }
+    fun version(id: String, at: Long): Project? = runCatching { read(File(File(versionDir, id), "$at.json")).project }.getOrNull()
+
+    /** Frozen tracks are worked out again, rather than keep the files they played from. */
+    @Synchronized
+    fun saveVersion(id: String, p: Project, label: String?, at: Long = now()): Boolean {
+        val dir = File(versionDir, id).apply { mkdirs() }
+        val f = generateSequence(at) { it + 1 }.map { File(dir, "$it.json") }.first { !it.exists() }
+        return write(f, json.encodeToString(Kept.serializer(), Kept(label, p.unfrozen())).encodeToByteArray(), null)
+    }
+
+    /** Its recordings stay in the audio library, as Undo may still need them. */
+    @Synchronized
+    fun deleteVersion(id: String, at: Long) { File(File(versionDir, id), "$at.json").delete() }
+
+    /** Keeps what is about to be replaced, if the last version is some time ago. So there always is what a project was like before today. */
+    private fun keepBefore(id: String) {
+        val f = file(id).takeIf { it.exists() } ?: return
+        val last = versionFiles(id).firstOrNull()?.nameWithoutExtension?.toLong() ?: id.drop(1).toLongOrNull() ?: 0
+        if (now() - last < Between) return
+        val old = runCatching { decodeProject(f.readText()) }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } ?: return
+        // As of when it was like that, unless a version was saved since.
+        if (!saveVersion(id, old, null, maxOf(f.lastModified(), last + 1).coerceAtMost(now()))) return
+        thin(id)
+    }
+    /** Of those kept by themselves the newest stay, and of older ones the last of each day. */
+    private fun thin(id: String) {
+        val own = versionFiles(id).filter { f -> runCatching { json.decodeFromString(KeptAbout.serializer(), f.readText()).label }.getOrDefault("") == null }
+        val zone = java.util.TimeZone.getDefault()
+        val older = own.drop(Newest); val days = older.distinctBy { it.nameWithoutExtension.toLong().let { t -> Math.floorDiv(t + zone.getOffset(t), 86_400_000L) } }.take(Days)
+        (older - days.toSet()).forEach { it.delete() }
+    }
+
+    private companion object { const val Between = 600_000L; const val Newest = 20; const val Days = 30 }
 
     // --- Templates: projects that others are started from ----------------------------------------------
 

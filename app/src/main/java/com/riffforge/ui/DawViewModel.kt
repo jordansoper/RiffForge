@@ -39,6 +39,8 @@ import com.riffforge.storage.SavedProgression
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.storage.ProjectStore
 import com.riffforge.storage.SavedChain
+import com.riffforge.storage.SettingsFile
+import com.riffforge.storage.Version
 import com.riffforge.storage.SavedSettings
 import com.riffforge.storage.SavedSound
 import com.riffforge.storage.SavedTuning
@@ -164,12 +166,16 @@ class DawViewModel(private val host: Host) : ViewModel() {
     var showTechniques by mutableStateOf(false)
     var metronome by mutableStateOf(true); private set
     var countIn by mutableStateOf(true)
+    private val clickFile = SettingsFile(File(host.files, "click.json"), Click.serializer(), Click())
+    /** How the metronome sounds, in every project. */
+    var click by mutableStateOf(clickFile.load()); private set
     /** Shared by the piano roll and tab, so switching between them keeps your place. */
     var editorView: TimeViewport? = null
     /** Where the next typed fret goes. */
     var tabCursor by mutableStateOf(TabCursor(0, 0.0))
     var powerChord by mutableStateOf(false)
-    var recording by mutableStateOf(false); private set
+    private var recordingNow by mutableStateOf(false)
+    var recording: Boolean get() = recordingNow; private set(on) { recordingNow = on; clickNow() }
     /** True between asking for an audio take and it starting or being saved. */
     var busy by mutableStateOf(false); private set
     /** The audio track whose input is heard, if any. */
@@ -216,7 +222,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         viewModelScope.launch { AudioController.instrumentError.collect { if (it != null) message = it } }
         store.current = projectId
         if (store.restored > 0) message = if (store.restored == 1) "A project that version 0.6 could not open is back in Projects." else "${store.restored} projects that version 0.6 could not open are back in Projects."
-        AudioController.setMetronome(metronome)
+        AudioController.setClick(click); AudioController.setMetronome(metronome && !click.onlyRecording)
         // Starter captures must be on disk before a project can refer to them.
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -301,6 +307,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         undo.clear(); redo.clear(); lastKey = null
         canUndo = false; canRedo = false
         notes = emptySet(); effect = null; clipboard = emptyList()
+        forgetPlayed()
         automationTargets.clear(); rides.clear(); riding.clear(); wheels.clear(); moved.clear()
         showChords = p.chords.isNotEmpty()
         hushed(); drums = BeatDesk()
@@ -359,6 +366,29 @@ class DawViewModel(private val host: Host) : ViewModel() {
             projects = withContext(Dispatchers.IO) { store.list() }
         }
     }
+
+    // --- Versions ------------------------------------------------------------------------------
+
+    /** Versions of the project that is open, newest first. */
+    var versions by mutableStateOf(emptyList<Version>()); private set
+    fun listVersions() { val id = projectId; viewModelScope.launch { versions = withContext(Dispatchers.IO) { store.versions(id) } } }
+    fun saveVersion(name: String) {
+        saveNow(); val id = projectId; val p = project
+        viewModelScope.launch { if (!withContext(Dispatchers.IO) { store.saveVersion(id, p, name) }) message = "The version could not be saved."; listVersions() }
+    }
+    fun deleteVersion(v: Version) { val id = projectId; viewModelScope.launch { withContext(Dispatchers.IO) { store.deleteVersion(id, v.at) }; listVersions() } }
+    /** Makes the project what it was. What it is now becomes a version itself. */
+    fun goBackTo(v: Version) {
+        if (busy) return
+        stop()
+        if (busy) { message = "The recording is being saved. Try again in a moment."; return }
+        val old = store.version(projectId, v.at) ?: run { message = "This version could not be read."; return }
+        saveNow()
+        if (!store.saveVersion(projectId, project, "Before going back")) { message = "What there is now could not be kept, so nothing was changed."; return }
+        show(projectId, old.copy(name = project.name)); saveNow()
+        message = "The project is as it was. What you had is in Versions."
+    }
+    fun openVersion(v: Version, name: String) { val p = store.version(projectId, v.at); if (p == null) message = "This version could not be read." else newProject(p.copy(name = name)) }
 
     // --- Templates, and projects as files --------------------------------------------------
 
@@ -425,6 +455,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
             if (open) { if (!free) throw ShareException("The project is in use here. Stop recording and send it again."); stop(); saveJob?.cancel() }
             val gone = withContext(Dispatchers.IO) {
                 val old = if (store.modified(at) == 0L) emptySet() else store.load(at)?.audioFiles().orEmpty()
+                // Whatever comes from elsewhere, what was here is still to be had.
+                if (store.modified(at) != 0L) store.load(at)?.takeIf { it != p && it.tracks.isNotEmpty() }?.let { store.saveVersion(at, it, "Before it came from another device") }
                 if (!store.save(at, p, modified)) throw ShareException("The project could not be saved here.")
                 store.unused(old)
             }
@@ -702,6 +734,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (b != null) setControl(b, null to VolumeParam, g, "gain${b.id}") else if (!learn.on) edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
     }
 
+    /** Moves a plug-in to another channel, or copies it there. */
+    fun putEffect(from: Track, type: EffectType, to: Track, move: Boolean) {
+        val before = project
+        edit { it.putEffect(from.id, type, to.id, move) }
+        if (project !== before && message == null) message = "${type.label} is ${if (move) "now" else "also"} on ${to.name}."
+    }
+
     fun setGroupGain(g: ChannelGroup, to: Float) { if (!learn.on) edit("group${g.id}") { p -> p.updateGroup(g.id) { it.copy(gain = to) } } }
     /** Buttons that a controller can press as well. While learning, a touch only says which. */
     fun press(t: MidiTarget) {
@@ -726,6 +765,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
             MidiDoes.Cycle -> edit { it.copy(loopOn = !it.loopOn) }
             MidiDoes.Click -> toggleMetronome()
             MidiDoes.Perform -> togglePerforming()
+            MidiDoes.Keep -> keepPlayed()
             MidiDoes.Control, MidiDoes.StackGain, MidiDoes.GroupGain -> {}
         }
     }
@@ -1599,18 +1639,24 @@ class DawViewModel(private val host: Host) : ViewModel() {
     var takeFrom by mutableStateOf<Pair<Set<Long>, Double>?>(null); private set
     val takeTo get() = punch?.end ?: Double.MAX_VALUE
 
-    fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
+    fun toggleMetronome() { metronome = !metronome; clickNow() }
+    fun setClick(f: (Click) -> Click) { click = f(click); if (!clickFile.save(click)) message = "This could not be saved."; AudioController.setClick(click); clickNow() }
+    /** Whether the metronome is heard. [soon] if a recording is about to begin. */
+    private fun clickNow(soon: Boolean = false) = AudioController.setMetronome(metronome && (!click.onlyRecording || soon || recording || performing || cellTake != null))
+    /** How long is counted in before a beat. */
+    private fun countIn(from: Double) = if (!countIn) 0.0 else click.countBars * project.bars.barLength(from)
 
     fun togglePlay() { if (live.playing) stop() else playFrom(live.beat) }
     /** Also when it is playing already. */
     fun playFrom(beat: Double) {
         val to = max(0.0, beat)
         if (live.playing && jam != null) { seek(to); return }
-        hushed()
+        hushed(); run++
         AudioController.play(to)
     }
 
     fun stop() {
+        run++
         unlatch { true }
         endRinging()
         finishRides()
@@ -1627,6 +1673,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
 
     fun toStart() {
+        run++
         finishRides()
         val to = if (project.loopOn && live.beat > project.loopStart + 0.01) project.loopStart else 0.0
         if (live.playing && !recording && !performing) { jam?.let { sendJam(it.restart(to, live.beat), to) }; AudioController.play(to) }
@@ -1643,7 +1690,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun seekSheet(beat: Double, grid: Double) { if (cell == null) seekNear(beat, grid) else cellAt = min(near(beat, grid), region!!.length) }
     fun seek(beat: Double) {
         if (recording || performing || cellTake != null) return
-        finishRides()
+        finishRides(); run++
         jam?.let { if (live.playing) sendJam(it.restart(project.bars.down(max(0.0, beat)), live.beat), max(0.0, beat)) }
         AudioController.seek(max(0.0, beat))
     }
@@ -1663,13 +1710,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val from = now?.from ?: if (project.loopOn) project.loopStart else project.bars.down(max(0.0, live.beat))
         recordFrom = now?.start ?: from
         // What comes before a punch is as good as a count-in.
-        val countIn = if (countIn && recordFrom - from < 0.01) project.bars.barLength(from) else 0.0
+        val countIn = if (recordFrom - from < 0.01) countIn(from) else 0.0
         // Audio goes to every track that is armed, or else to the selected one. A selected instrument is recorded beside it.
         val audio = recordsAudio
         noting = t.instrument != Instrument.Audio
         val hush = HashMap<Int, Pair<Double, Double>>()
         audio.forEach { hush[it.slot] = if (now == null) Double.NEGATIVE_INFINITY to Double.POSITIVE_INFINITY else now.start to now.end }
-        recordKey = "record${System.nanoTime()}"
+        recordKey = "record${System.nanoTime()}"; forgetPlayed()
         recordRegion = null
         moved.clear()
         if (noting) {
@@ -1779,10 +1826,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val new = AudioTake(tracks.associate { t -> t.id to ((if (tracks.size == 1) dir else audio.newFile("${dir.name.removeSuffix(".wav")} ${t.name} ${t.slot + 1}")) to t.input) }, if (p == null) from else max(from, tempo.beat(max(0.0, tempo.seconds(p.start) - 0.5))), p)
         val until = if (p == null || project.loopOn) Double.MAX_VALUE else tempo.beat(tempo.seconds(p.end) + 1)
         busy = true
+        clickNow(soon = true)
         viewModelScope.launch {
             val error = AudioController.startRecording(new.files.values.toMap(), toOpen(new.files.values.map { it.second } + monitors().values), from, countIn, new.from, until)
             busy = false
             if (error != null) {
+                clickNow()
                 AudioController.hush(emptyMap()); message = error; new.files.values.forEach { it.first.delete() }
                 noting = false; passes = null; passesOn = null; moved.clear()
                 closeInput(); return@launch
@@ -1848,7 +1897,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** What has been launched, until playback stops. */
     var jam by mutableStateOf<Jam?>(null); private set
     /** Whether what is launched will be kept in the song. */
-    var performing by mutableStateOf(false); private set
+    private var performingNow by mutableStateOf(false)
+    var performing: Boolean get() = performingNow; private set(on) { performingNow = on; clickNow() }
     private var performFrom = 0.0
     /** The cell that notes are being recorded into. */
     private var recordCell: Long? = null
@@ -1898,7 +1948,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (what.isEmpty()) return
         if (!live.playing && jam == null) {
             if (what.values.all { it == null }) return
-            val at = project.bars.down(max(0.0, live.beat))
+            val at = project.bars.down(max(0.0, live.beat)); run++
             sendJam(what.entries.fold(newJam()) { j, (t, c) -> j.queue(t, at, c) }, at)
             AudioController.play(at)
             return
@@ -1931,7 +1981,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         performFrom = project.bars.down(max(0.0, live.beat))
         performing = true
         sendJam(newJam(), performFrom)
-        AudioController.play(performFrom, if (countIn) project.bars.barLength(performFrom) else 0.0)
+        AudioController.play(performFrom, countIn(performFrom))
     }
 
     private fun endJam(at: Double) {
@@ -1953,7 +2003,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (!t.instrument.hasNotes) { recordHere(t.id, c.scene, (c.region.length / project.bars.barLength(0.0)).roundToInt().coerceAtLeast(1)); return }
         if (performing) { message = "Finish recording the performance first."; return }
         punch = null
-        recordKey = "record${System.nanoTime()}"
+        recordKey = "record${System.nanoTime()}"; forgetPlayed()
         val now = jam?.now(t.id, live.beat)
         if (live.playing && now?.cell == c.region.id) { recordCell = c.region.id; recordFrom = now.at; noting = true; recording = true; return }
         if (live.playing) stop()
@@ -1962,14 +2012,15 @@ class DawViewModel(private val host: Host) : ViewModel() {
         noting = true
         recording = true
         sendJam(newJam().queue(t.id, recordFrom, c.region.id), recordFrom)
-        AudioController.play(recordFrom, if (countIn) project.bars.barLength(recordFrom) else 0.0)
+        AudioController.play(recordFrom, countIn(recordFrom))
     }
 
     /** An audio cell being recorded, over whole bars from beat [from], [to] when it has been said how many. */
     data class CellTake(val track: Long, val scene: Long, val file: File, val input: AudioInput, val from: Double, val to: Double?, val loop: Boolean, val follow: Follow?) {
         fun at(t: Long, s: Long) = t == track && s == scene
     }
-    var cellTake by mutableStateOf<CellTake?>(null); private set
+    private var cellTakeNow by mutableStateOf<CellTake?>(null)
+    var cellTake: CellTake? get() = cellTakeNow; private set(c) { cellTakeNow = c; clickNow() }
 
     /**
      * Records into the cell of a scene for so many [bars], or null for until it is tapped again. When it is full, the cell goes
@@ -1989,17 +2040,18 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (t.instrument != Instrument.Audio) return
         val was = t.cell(scene); val file = audio.newRecording(); val p = project
         busy = true
+        clickNow(soon = true)
         viewModelScope.launch {
             val playing = AudioController.isPlaying
             var from = p.bars.down(max(0.0, live.beat))
             fun end(from: Double) = bars?.let { from + it * p.bars.barLength(from) }
             if (!playing) sendJam(newJam().queue(t.id, from, null), from)
-            val error = AudioController.recordAlong(mapOf(file to t.input), toOpen(listOf(t.input) + monitors().values), if (countIn && !playing) p.bars.barLength(from) else 0.0) {
+            val error = AudioController.recordAlong(mapOf(file to t.input), toOpen(listOf(t.input) + monitors().values), if (playing) 0.0 else countIn(from)) {
                 if (playing) from = p.launchBeat(soon(0.1))
                 from to (end(from)?.let(::heardBy) ?: Double.MAX_VALUE)
             }
             busy = false
-            if (error != null) { message = error; file.delete(); if (!playing) sendJam(null); closeInput(); return@launch }
+            if (error != null) { clickNow(); message = error; file.delete(); if (!playing) sendJam(null); closeInput(); return@launch }
             val new = CellTake(t.id, scene, file, t.input, from, end(from), was?.loop ?: true, was?.follow)
             cellTake = new
             if (playing) sendJam((jam ?: newJam()).queue(t.id, from, null))
@@ -2106,6 +2158,42 @@ class DawViewModel(private val host: Host) : ViewModel() {
         message = "Copied to bar ${project.bars.bar(at) + 1} of the song."
     }
 
+    // --- What was just played ---------------------------------------------------------------------
+
+    private val played = JustPlayed()
+    /** Tells one time of playing from another. */
+    private var run = 0
+    /** Whether something was played that is in no recording. */
+    var canKeep by mutableStateOf(false); private set
+    private fun forgetPlayed() { played.clear(); canKeep = false }
+
+    /** Puts what was played last, without recording, on its track, or with the grid open into a new cell. */
+    fun keepPlayed() {
+        if (recording || busy || cellTake != null) { message = "This is being recorded already."; return }
+        val kept = played.last(project, live.beat, heardBeat(), System.nanoTime() / 1e9)
+        forgetPlayed()
+        val t = kept?.let { project.track(it.track) }
+        if (kept == null || t == null) { message = "Nothing has been played since the last recording."; return }
+        if (resting(t)) return
+        if (gridShown) {
+            val free = project.scenes.find { t.cell(it.id) == null }
+            if (free == null && project.scenes.size >= MaxScenes) { message = "All $MaxScenes scenes have a cell on this track."; return }
+            val one = kept.takes.last()
+            // From the bar that it begins in.
+            val skip = one.notes.minOf { it.start }.let { project.bars.down(one.start + it) - one.start }
+            edit { p ->
+                val q = if (free == null) p.addScene() else p; val scene = (free ?: q.scenes.last()).id
+                q.putCell(t.id, scene, Region(0, 0.0, one.length - skip, one.notes.map { it.copy(start = it.start - skip) }, wheels = one.wheels.map { w -> w.copy(points = w.points.cut(skip, one.length)) }))
+            }
+            selectTrack(t.id)
+            project.track(t.id)?.cells?.maxByOrNull { it.region.id }?.let { c -> regionId = c.region.id; message = "Kept in ${project.scenes.find { it.id == c.scene }?.name}." }
+            return
+        }
+        edit { it.addPerformances(t.id, kept.takes) }
+        selectTrack(t.id); showNewest(t.id)
+        message = "Kept from bar ${project.bars.bar(kept.takes[0].start) + 1}" + if (kept.takes.size > 1) ", with a take for each of ${kept.takes.size} passes." else "."
+    }
+
     // --- MIDI keyboards --------------------------------------------------------------------------
 
     @Volatile private var bent: Track? = null
@@ -2117,14 +2205,15 @@ class DawViewModel(private val host: Host) : ViewModel() {
             val n = liveNote(t, pitch, velocity / 127f, articulation, null)
             val at = heardBeat()
             sound(t, n)
-            viewModelScope.launch { remember(t, n, at, false) }
+            val now = System.nanoTime()
+            viewModelScope.launch { remember(t, n, at, false, now) }
         }
     }
     fun keyUp(pitch: Int) {
         midiDown.remove(pitch)?.let { t ->
             lift(t, pitch)
-            val at = heardBeat()
-            viewModelScope.launch { release(t, pitch, at) }
+            val at = heardBeat(); val now = System.nanoTime()
+            viewModelScope.launch { release(t, pitch, at, now) }
         }
     }
     private val midi = MidiInputs(host, on = ::keyDown, off = ::keyUp, wheel = { number, value ->
@@ -2133,8 +2222,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
         t?.takeIf { it.instrument.hasNotes && (it.instrument == Instrument.ExternalMidi || number in PlayedWheels) }?.let {
             if (number == BendWheel) bent = if (value == 0f) null else t
             AudioController.wheel(t.slot, number, value, t.bendRange)
-            val at = heardBeat()
-            viewModelScope.launch { rememberWheel(t, number, value, at) }
+            val at = heardBeat(); val now = System.nanoTime()
+            viewModelScope.launch { rememberWheel(t, number, value, at, now) }
         }
     }, take = learn::take, clock = clockIn::feed)
     val midiDevices get() = midi.devices
@@ -2147,8 +2236,9 @@ class DawViewModel(private val host: Host) : ViewModel() {
         AudioController.wheel(t.slot, number, value, t.bendRange)
         rememberWheel(t, number, value, heardBeat())
     }
-    private fun rememberWheel(t: Track, number: Int, value: Float, at: Double) {
+    private fun rememberWheel(t: Track, number: Int, value: Float, at: Double, now: Long = System.nanoTime()) {
         wheels[t.id to number] = value
+        if (!recording) played.turn(JustPlayed.Turn(t.id, number, value, run.takeIf { AudioController.isPlaying }, max(0, lapAt(at)), at, now / 1e9))
         if (!recording || !noting || at > takeTo || (passesOn != null && passesOn != t.id)) return
         // What is done during the count-in is where it starts.
         moved.getOrPut(t.id to number) { java.util.TreeMap() }.getOrPut(max(0, lapAt(at))) { mutableListOf() }.let { l ->
@@ -2179,7 +2269,11 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (latched(t)) latches.getOrPut(t.id) { t to Latch() }.second.press(n.pitch).forEach { AudioController.noteOff(t.slot, it) }
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
     }
-    private fun remember(t: Track, n: Note, at: Double, withString: Boolean) {
+    private fun remember(t: Track, n: Note, at: Double, withString: Boolean, now: Long = System.nanoTime()) {
+        if (!recording && project.track(t.id)?.let { it.frozen == null && it.instrument.hasNotes } == true) {
+            played.down(JustPlayed.Key(t.id, if (withString) n else n.copy(string = null), run.takeIf { AudioController.isPlaying }, max(0, lapAt(at)), at, now / 1e9))
+            canKeep = true
+        }
         if (recording && noting) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression, lapAt(at))
     }
 
@@ -2230,7 +2324,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         lift(t, pitch)
         release(t, pitch, heardBeat())
     }
-    private fun release(t: Track, pitch: Int, at: Double) { held.remove(t.id to pitch)?.let { if (recording) commit(t.id, pitch, it, at) } }
+    private fun release(t: Track, pitch: Int, at: Double, now: Long = System.nanoTime()) { played.up(t.id, pitch, at, now / 1e9); held.remove(t.id to pitch)?.let { if (recording) commit(t.id, pitch, it, at) } }
 
     private fun finishHeldNotes() {
         if (recording) held.forEach { (k, n) -> commit(k.first, k.second, n) }

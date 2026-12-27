@@ -1828,6 +1828,71 @@ static void timeCanFollowAnotherDevice() {
     CHECK(std::fabs(e->position() - 2) < 0.02);
 }
 
+static std::vector<float> oneSide(const std::vector<float>& x) { std::vector<float> y; for (size_t i = 0; i < x.size(); i += 2) y.push_back(x[i]); return y; }
+static void sendsCanLeaveBeforeTheFader() {
+    auto e = engine(Instrument::Audio);
+    e->setInstrument(1, int(Instrument::Audio));
+    e->setMasterGain(1);
+    e->setTrackMix(kFirstBus, 1, 0, false, false);
+    Arrangement a; a.clips = {{0, 60, 1, 0, 0, 1.f, sine(400, 31, 0.1f)}}; e->setArrangement(std::move(a));
+    // How loud the bus is, and how much it jumps, once the track is set like this.
+    std::array<float, kBuses> send{};
+    double jump = 0;
+    const auto bus = [&](float fader, float level, bool mute = false, bool other = false, float pan = 0.f) {
+        send[0] = level; e->setRouting(0, -1, send); e->setTrackMix(0, fader, pan, mute, false); e->setTrackMix(1, 1, 0, false, other);
+        float most = 0, last = 0; std::vector<float> out(480);
+        for (int i = 0; i < 100; ++i) {
+            e->render(out.data(), 240, 2);
+            for (int k = 0; k < 240; ++k) { const float x = e->left(kFirstBus)[k]; if (i > 0 || k > 0) jump = std::max<double>(jump, std::fabs(x - last)); last = x; if (i >= 60) most = std::max(most, std::fabs(x)); }
+        }
+        return most;
+    };
+    e->post({Event::Type::Play});
+    bus(1, 0);
+    jump = 0;
+    CHECK(std::fabs(bus(0.5f, 1) - 0.05f) < 1e-3f);   // after the fader
+    CHECK(std::fabs(bus(0.5f, -1) - 0.1f) < 1e-3f);   // before it
+    CHECK(std::fabs(bus(0, -0.5f) - 0.05f) < 1e-3f);  // though it is all the way down
+    CHECK(std::fabs(bus(0.5f, -1, false, false, 1) - 0.1f) < 1e-3f);  // nor panned
+    CHECK(bus(1, -1, true) < 1e-3f);           // but muted is muted
+    CHECK(bus(1, -1, false, true) < 1e-3f);    // and another track soloed
+    CHECK(std::fabs(bus(1, -1) - 0.1f) < 1e-3f);
+    CHECK(bus(1, 0) < 1e-4f);
+    CHECK(jump < 0.012);  // the tone itself moves by 0.0052
+    // Playing on it costs no memory.
+    gAllocs = 0; std::vector<float> out(480); e->setRouting(0, -1, send); for (int i = 0; i < 50; ++i) e->render(out.data(), 240, 2);
+    CHECK(gAllocs == 0);
+}
+
+static void clicksAreChosen() {
+    // Where clicks begin in two bars of 3/4 at 120, and how loud each is.
+    const auto clicks = [](float level, int sound, int division, bool accent, int64_t change = -1) {
+        auto e = engine(); e->setMetronome(true); e->setTimeSignature(3, 4); e->setBpm(120); e->setMasterGain(1);
+        if (change < 0) e->setClick(level, sound, division, accent);
+        e->post({Event::Type::Play});
+        std::vector<float> x;
+        for (int i = 0; i < 600; ++i) { if (i * 240 == change) e->setClick(level, sound, division, accent); const auto y = oneSide(run(*e, 240)); x.insert(x.end(), y.begin(), y.end()); }
+        std::vector<std::pair<int, float>> found;
+        for (size_t i = 0; i + 960 < x.size(); i += 960) { float m = 0; size_t at = i; for (size_t k = i; k < i + 960; ++k) if (std::fabs(x[k]) > m) { m = std::fabs(x[k]); at = k; } if (m > 0.02f && (found.empty() || int(i) - found.back().first > 4000)) found.push_back({int(at), m}); }
+        CHECK(sane(x));
+        return found;
+    };
+    const auto usual = clicks(1, 0, 1, true);
+    CHECK(usual.size() == 6); CHECK(usual[0].second > 1.5f * usual[1].second); CHECK(std::fabs(usual[3].second - usual[0].second) < 0.02f);
+    for (int sound = 0; sound < int(EngineCore::ClickSound::Count); ++sound) {
+        const auto x = clicks(1, sound, 2, true);
+        CHECK(x.size() == 12);
+        for (size_t i = 0; i < x.size(); ++i) CHECK(std::abs(x[i].first - int(i) * 12000) < 200);
+        CHECK(x[0].second > x[2].second && x[2].second > x[1].second);
+    }
+    const auto even = clicks(0.5f, 0, 1, false);
+    CHECK(even.size() == 6); CHECK(std::fabs(even[0].second - 0.5f * usual[1].second) < 0.01f); CHECK(std::fabs(even[0].second - even[1].second) < 0.01f);
+    CHECK(clicks(0, 0, 4, true).empty());
+    // Changed while it plays: from there on, and still on the beat.
+    const auto later = clicks(1, 0, 3, true, 60000);
+    CHECK(later.size() == 3 + 10); for (const auto& c : later) CHECK(c.first % 8000 < 200);
+}
+
 static void stemsAddUpToTheMix() {
     const auto dir = std::filesystem::temp_directory_path();
     const auto file = [&](const char* n) { return dir / (std::to_string(getpid()) + "riff-stem-" + n + ".wav"); };
@@ -1865,7 +1930,6 @@ static std::shared_ptr<const Sample> tick(double seconds, double at) {
     for (int i = -48; i <= 48; ++i) s->left[size_t(at * 48000) + 48 + size_t(i)] = 0.25f * (0.5f + 0.5f * std::cos(3.14159265f * float(i) / 48));
     return s;
 }
-static std::vector<float> oneSide(const std::vector<float>& x) { std::vector<float> y; for (size_t i = 0; i < x.size(); i += 2) y.push_back(x[i]); return y; }
 static double centre(const std::vector<float>& x) {  // of the energy
     double a = 0, b = 1e-30;
     for (size_t i = 0; i < x.size(); ++i) { a += double(i) * x[i] * x[i]; b += double(x[i]) * x[i]; }
@@ -1881,6 +1945,7 @@ static void tracksWaitForSlowPlugIns() {
         e->setMetronome(false);
         std::array<float, kBuses> send{};
         if (way == 2) send[0] = 1;
+        if (way == 3) send[0] = -1;  // before the fader
         if (way) e->setRouting(0, way == 1 ? 0 : -1, send);
         e->setFxChain(0, own); e->setFxChain(1, other); e->setFxChain(kFirstBus, busFx); e->setFxChain(kMasterChannel, masterFx);
         if (own == shift) { e->setFxParam(0, int(FxType::PitchShift), 0, 0.f); e->setFxParam(0, int(FxType::PitchShift), 2, 0.f); }  // only its dry sound
@@ -1896,7 +1961,7 @@ static void tracksWaitForSlowPlugIns() {
     const double at = where(0, 0, 0, 0, 0, late);
     CHECK(late == 0 && std::fabs(at - 24048) < 1);
     for (const auto& c : std::vector<std::array<uint64_t, 4>>{{0, limiter, 0, 0}, {limiter, 0, 0, 0}, {0, shift, 0, 0}, {shift, limiter, 0, 0}, {0, correct, limiter, 0}, {limiter, shift, limiter, limiter}, {0, 0, 0, limiter}})
-        for (int way = 0; way < 3; ++way) {
+        for (int way = 0; way < 4; ++way) {
             const double x = where(c[0], c[1], c[2], c[3], way, late);
             if (std::fabs(x - at) > 1.5) std::printf("  way %d: %.1f frames off, of %d\n", way, x - at, late);
             CHECK(late > 0 && std::fabs(x - at) < 1.5);
@@ -2177,7 +2242,7 @@ int main(int argc, char**) {
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); sendsCanLeaveBeforeTheFader(); clicksAreChosen(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

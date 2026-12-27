@@ -72,10 +72,11 @@ fun Modifier.wideDialog() = padding(horizontal = 24.dp, vertical = 24.dp)
 fun StudioButton(
     @DrawableRes icon: Int, description: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     on: Boolean = false, active: Color = Studio.Accent, enabled: Boolean = true, size: Dp = 40.dp,
+    onHold: (() -> Unit)? = null,
 ) {
     Box(
         modifier.size(size).clip(RoundedCornerShape(8.dp)).background(if (on) active else Studio.Raised)
-            .clickable(enabled, role = Role.Button, onClick = onClick)
+            .then(if (onHold == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier.holdable("$description settings", Role.Button, onHold, onClick))
             .semantics { contentDescription = description; if (on) stateDescription = "On" }
             .alpha(if (enabled) 1f else 0.35f),
         contentAlignment = Alignment.Center,

@@ -65,7 +65,7 @@ Everything is encrypted between the two devices and goes through no server. The 
 ## Arpeggiator and plug-ins
 
 - **Arpeggiator:** add it with *+* on the plug-ins page, or turn on *Arp* beside the keys. It has seven rates, six orders, one to four octaves, note length and swing. *Latch* keeps a chord going when you let go. Regions keep the chords, and *Write notes into regions* turns what you hear into ordinary notes. MIDI export has it as heard.
-- **Settings:** every plug-in's page has a *Settings* menu to start from. *+* lists plug-ins by what they are for. Knobs glide and bypassing fades, so neither clicks. There can be one of each kind per channel.
+- **Settings:** every plug-in's page has a *Settings* menu to start from. *+* lists plug-ins by what they are for. Knobs glide and bypassing fades, so neither clicks. There can be one of each kind per channel. Hold one, there or in the mixer, to copy or move it to another track, bus or the master; moved, it takes its automation and MIDI assignments along.
 - **Dynamics:** noise gate (hold, floor, key filter), compressor (clean, opto and FET styles, knee, peak or RMS, sidechain, automatic make-up), multiband compressor, limiter, de-esser and transient shaper. They show how far they turn the level down.
 - **Amps and drive:** amp (five channels, four cabinets, sag, microphone position), Neural Amp, overdrive (five pedals), saturator (tape, tube, transformer, clipper) and bitcrusher.
 - **EQ and filters:** Channel EQ shows the sound of the channel behind its curve; drag the points to move the bands. Its cuts fall at 12, 24 or 48 dB an octave. Also a ten-band graphic EQ, an auto filter and an exciter.
@@ -93,6 +93,7 @@ Everything is encrypted between the two devices and goes through no server. The 
 - **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.
 - **Automation modes,** per channel, in the mixer, the plug-ins page and *Auto* in the track list: *Off* ignores automation, *Read* follows it, *Touch* records while you hold a control and then goes back, *Latch* goes on recording until playback stops. One move is one step to undo. A control that follows automation moves by itself, and can't be moved by hand in *Read*.
 - **Channel groups:** *Channel groups…* in the menu of a track or mixer strip links the volume, pan, mute and solo of several tracks and buses. Move one and the others go along by as much. With *Fader for the group (VCA)* the group gets a strip in the mixer that turns them all up or down while their own faders stay put.
+- **Sends before the fader:** *Pre* beside a send, under *Sends* in the mixer. The track's volume and pan then make no difference to the bus, as for a headphone mix. Mute and solo still do.
 
 ## Fades, punch recording and stems
 
@@ -100,6 +101,15 @@ Everything is encrypted between the two devices and goes through no server. The 
 - **Crossfades:** in the same dialog, for a region with another right after it or over its end. Both are drawn out over each other, as far as their files go.
 - **Punch recording:** turn it on beside Cycle, or in the project menu when folded, and drag across the Punch lane. Playback starts ahead of the range, and only the range is recorded, as a new take over what was there. With Cycle on, every pass is a take.
 - **Stems:** *Export audio* can write every track to a file of its own, or the tracks and buses that make up the mix. All files start together and are equally long.
+
+## Metronome, and keeping what you played
+
+- **Metronome:** hold its button, or choose *Metronome…* in the project menu, for its level, one of four sounds, up to four clicks to a beat, whether the first beat stands out, silence unless you record, and a count-in of 1, 2 or 4 bars. This is the same in every project.
+- **Keep what was just played:** the button beside Record (above the keys when folded, Shift+R on a computer) puts what you last played on an instrument on its track, though you were not recording. Played along with the song, it is where you heard it, and each of the last eight passes of the cycle becomes a take. With the song stopped, it starts at the playhead's bar and goes back to the last rest of five seconds; it is taken at the song's tempo, which is not worked out from your playing. In Live Loops it goes into a new cell. Audio inputs are not kept.
+
+## Versions
+
+*Versions…* in the project menu lists what the project was like before. *Save this version…* keeps it under a name. One is also kept every ten minutes while you work: the last 20 of those stay, and before that one a day for 30 days. Going back keeps what you have now as a version first; an old one can also be opened as a project of its own. When a project from another device replaces yours, yours becomes a version. Versions stay on the device, and are deleted with the project. They are no backup against losing the device.
 
 ## Build
 
@@ -118,7 +128,7 @@ cmake -S app/src/main/cpp/tests -B build-host && cmake --build build-host && cte
 
 ## Windows, macOS and Linux
 
-The desktop app is the same app: same screens, sounds and project format, and the same engine playing through WASAPI, Core Audio, or PulseAudio, JACK or ALSA. Its projects are in `%APPDATA%\RiffForge`, `~/Library/Application Support/RiffForge` or `~/.local/share/riffforge`. Projects are not yet passed between a phone and a computer.
+The desktop app is the same app: same screens, sounds and project format, and the same engine playing through WASAPI, Core Audio, or PulseAudio, JACK or ALSA. Its projects are in `%APPDATA%\RiffForge`, `~/Library/Application Support/RiffForge` or `~/.local/share/riffforge`.
 
 What a computer adds: a right click for whatever holding a finger does, the wheel to scroll (sideways with Shift, zoom with Ctrl or ⌘, track height with Alt), boxes drawn with the mouse to select regions, Logic's keys for the common commands, a piano along the bottom of the window that the letters play (Ctrl+K or ⌘K), and a choice of audio devices and buffer size. Help > Keyboard Shortcuts lists every command and lets you change its keys.
 

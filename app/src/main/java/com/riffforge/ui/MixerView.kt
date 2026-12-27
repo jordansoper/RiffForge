@@ -112,7 +112,13 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
 private fun Inserts(vm: DawViewModel, t: Track, onOpenPlugins: () -> Unit, height: androidx.compose.ui.unit.Dp) =
     Column(Modifier.fillMaxWidth().height(height).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         t.arp?.let { InsertSlot("Arpeggiator", it.on) { vm.selectTrack(t.id); vm.arpOpen = true; vm.patchOpen = false; onOpenPlugins() } }
-        t.effects.forEach { e -> InsertSlot(e.type.label, !e.bypassed) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false; onOpenPlugins() } }
+        t.effects.forEach { e -> key(e.type) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                InsertSlot(e.type.label, !e.bypassed, onHold = { menu = true }) { vm.selectTrack(t.id); vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false; onOpenPlugins() }
+                EffectMenu(vm, t, e, menu) { menu = false }
+            }
+        } }
         if (t.effects.size < MaxInserts) InsertSlot("+ Insert", false) { vm.selectTrack(t.id); onOpenPlugins() }
     }
 
@@ -173,11 +179,14 @@ private fun Routing(vm: DawViewModel, t: Track) {
                 Text("Send ${t.name} to", style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
                 buses.forEach { b ->
                     val level = t.sends[b.slot] ?: 0f
+                    val before = b.slot in t.preSends
                     Text("${b.name}: ${if (level > 0) "${gainText(level)} dB" else "off"}", style = MaterialTheme.typography.labelMedium)
-                    MiniFader(level, Studio.track(b), "Send ${t.name} to ${b.name}", { g ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { MiniFader(level, Studio.track(b), "Send ${t.name} to ${b.name}", { g ->
                         vm.setTrack("send${b.slot}.", t.id) { it.copy(sends = if (g < 0.001f) it.sends - b.slot else it.sends + (b.slot to g)) }
-                    }, Modifier.fillMaxWidth())
+                    }, Modifier.weight(1f))
+                    TextToggle("Pre", "Send ${t.name} to ${b.name} before the fader", before, { vm.setTrack(null, t.id) { it.sendBefore(b.slot, !before) } }, height = 28.dp) }
                 }
+                if (t.preSends.isNotEmpty()) Hint("Pre: before the fader, so the track's volume and pan make no difference there. Mute still does.")
                 Text("Main output", style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
                 (listOf<Track?>(null) + buses).forEach { b ->
                     TextToggle(b?.name ?: "Stereo Out", "Output ${b?.name ?: "Stereo Out"}", t.output == b?.slot, { vm.setTrack(null, t.id) { it.copy(output = b?.slot) } }, Modifier.fillMaxWidth())
@@ -188,8 +197,8 @@ private fun Routing(vm: DawViewModel, t: Track) {
 }
 
 @Composable
-private fun InsertSlot(text: String, lit: Boolean, color: Color = Color(0xFF2F6FB5), description: String? = null, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) color else Color(0xFF48484D)).clickable(onClick = onClick).semantics { if (description != null) contentDescription = description },
+private fun InsertSlot(text: String, lit: Boolean, color: Color = Color(0xFF2F6FB5), description: String? = null, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Box(
+    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) color else Color(0xFF48484D)).then(if (onHold == null) Modifier.clickable(onClick = onClick) else Modifier.holdable("Plug-in options", onHold = onHold, onClick = onClick)).semantics { if (description != null) contentDescription = description },
     contentAlignment = Alignment.Center,
 ) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
 

@@ -45,6 +45,7 @@ internal fun DrumPads(vm: DawViewModel, track: Track, modifier: Modifier) {
     val chosen = vm.pad.coerceIn(pads.indices)
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
+            KeepButton(vm)
             TextToggle(if (vm.padEditing) "Done" else "Edit pads", if (vm.padEditing) "Stop editing pads" else "Edit pads", vm.padEditing, { vm.padEditing = !vm.padEditing }, height = 36.dp, padding = 12.dp)
             PadCounts.forEach { n -> TextToggle("$n pads", "$n pads", pads.size == n, { if (pads.size != n) vm.setTrack(null, track.id) { it.withPadCount(n) } }, height = 36.dp) }
             TextToggle("Beats…", "Open beats and fills", false, { vm.pane = Pane.Chords }, height = 36.dp, padding = 12.dp)

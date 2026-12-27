@@ -60,7 +60,6 @@ void EngineCore::prepare(double sampleRate) {
     mSampleRate = static_cast<float>(sampleRate);
     mTransport.setSampleRate(sampleRate);
     mGainSmooth = 1.f - std::exp(-1.f / (0.005f * mSampleRate));
-    mClickDecay = dsp::decayCoef(0.05f, mSampleRate);
     mClickEnv = 0.f;
     mNumHeld = 0;
     for (auto& t : mVoices) for (auto& v : t) v.kill();
@@ -71,7 +70,8 @@ void EngineCore::prepare(double sampleRate) {
         if (auto* r = t.fx.get()) r->prepare(mSampleRate);
         t.idleFrames = 1 << 30;
         t.late.prepare(mSampleRate);
-        t.near = t.far = {};
+        if (auto* d = t.dry.load()) d->prepare(mSampleRate);
+        t.near = t.far = t.first = {};
     }
     for (auto& k : mKeysLate) k.prepare(mSampleRate);
     mClickLate.prepare(mSampleRate);
@@ -185,13 +185,27 @@ void EngineCore::setWheel(int t, int wheel, float v) noexcept {
 }
 
 void EngineCore::setArp(int t, uint32_t packed) noexcept { if (validTrack(t)) mParams[t].arp.store(packed, kRelaxed); }
+void EngineCore::setClick(float level, int sound, int division, bool accent) noexcept {
+    if (std::isfinite(level)) mClickLevel.store(std::clamp(level, 0.f, 4.f), kRelaxed);
+    if (sound >= 0 && sound < static_cast<int>(ClickSound::Count)) mClickSound.store(sound, kRelaxed);
+    mClickDivision.store(std::clamp(division, 1, 8), kRelaxed);
+    mClickAccent.store(accent, kRelaxed);
+}
 float EngineCore::reduction(int c, int fx) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx && mChannels[c].fx.get() ? mChannels[c].fx.get()->reduction(static_cast<FxType>(fx)) : 0.f; }
 float EngineCore::reading(int c, int fx, int i) const noexcept { return validChannel(c) && fx >= 0 && fx < kNumFx && mChannels[c].fx.get() ? mChannels[c].fx.get()->reading(static_cast<FxType>(fx), i) : 0.f; }
 
 void EngineCore::setRouting(int t, int bus, const std::array<float, kBuses>& sends) noexcept {
     if (!validTrack(t)) return;
     mParams[t].bus.store(bus >= 0 && bus < kBuses ? bus : -1, kRelaxed);
-    for (int b = 0; b < kBuses; ++b) mParams[t].sends[b].store(std::isfinite(sends[b]) ? std::clamp(sends[b], 0.f, 2.f) : 0.f, kRelaxed);
+    if (!mChannels[t].dry.load(kRelaxed) && std::any_of(sends.begin(), sends.end(), [](float s) { return s < 0.f; })) {
+        std::lock_guard lock(mRackLock);
+        if (!mChannels[t].dry.load(kRelaxed)) {
+            auto l = std::make_unique<Late>();
+            l->prepare(mSampleRate);
+            mChannels[t].dry.store(l.release(), std::memory_order_release);
+        }
+    }
+    for (int b = 0; b < kBuses; ++b) mParams[t].sends[b].store(std::isfinite(sends[b]) ? std::clamp(sends[b], -2.f, 2.f) : 0.f, kRelaxed);
 }
 
 // --- Notes --------------------------------------------------------------------
@@ -428,10 +442,12 @@ double EngineCore::tempo() const noexcept { return (mTempoCursor ? mSong->tempos
 void EngineCore::refreshMeter(bool exactly) noexcept {
     const uint32_t sig = mTimeSig.load(kRelaxed);
     const MeterChange now = mMeterCursor ? mSong->meters[mMeterCursor - 1] : MeterChange{0.0, static_cast<int>(sig >> 8), static_cast<int>(sig & 0xFF)};
-    const double beat = 4.0 / now.den;
-    if (beat == mClickBeat && now.num == mClicksPerBar && now.at == mMeterStart) return;
+    const int division = mClickDivision.load(kRelaxed);
+    const double beat = 4.0 / now.den / division;
+    if (beat == mClickBeat && now.num * division == mClicksPerBar && now.at == mMeterStart) return;
     mClickBeat = beat;
-    mClicksPerBar = now.num;
+    mClicksPerBar = now.num * division;
+    mClicksPerBeat = division;
     mMeterStart = now.at;
     mNextClick = exactly ? 0 : static_cast<int64_t>(std::ceil((mTransport.position() - now.at) / beat - 1e-6));
 }
@@ -702,10 +718,8 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
     while (due(mMeterStart + static_cast<double>(mNextClick) * mClickBeat)) {
         const bool counting = mMeterStart + static_cast<double>(mNextClick) * mClickBeat < mCountInEnd - 1e-6;
         if (counting || mMetronome.load(kRelaxed)) {
-            const bool down = mNextClick % mClicksPerBar == 0;
-            mClickPhase = 0.25f;  // start at the crest for a crisp onset
-            mClickInc = (down ? 1760.f : 1175.f) / mSampleRate;
-            mClickEnv = down ? 0.5f : 0.3f;
+            const bool down = mNextClick % mClicksPerBar == 0 && mClickAccent.load(kRelaxed), beat = mNextClick % mClicksPerBeat == 0;
+            strikeClick(down ? 0.5f : beat ? 0.3f : 0.12f, down ? 2 : beat ? 1 : 0);
         }
         ++mNextClick;
     }
@@ -775,11 +789,38 @@ void EngineCore::turnWheels(double position, int frames) noexcept {
     }
 }
 
+// `pitch`: 2 for the first beat of a bar, 1 for the others, 0 for what is between them.
+void EngineCore::strikeClick(float level, int pitch) noexcept {
+    struct Tone { float hz[3], ratio, decay; };
+    static constexpr Tone kTones[] = {{{988.f, 1175.f, 1760.f}, 1.f, 0.05f}, {{850.f, 1000.f, 1400.f}, 2.76f, 0.018f}, {{0.f, 0.f, 0.f}, 1.f, 0.004f}, {{480.f, 562.f, 760.f}, 1.504f, 0.07f}};
+    mClicking = static_cast<ClickSound>(mClickSound.load(kRelaxed));
+    const auto& t = kTones[static_cast<size_t>(mClicking)];
+    mClickPhase = mClickPhase2 = 0.25f;  // start at the crest for a crisp onset
+    mClickInc = t.hz[pitch] / mSampleRate;
+    mClickInc2 = mClickInc * t.ratio;
+    mClickDecay = dsp::decayCoef(t.decay, mSampleRate);
+    mClickEnv = level * mClickLevel.load(kRelaxed);
+    mClickLast = 0.f;
+}
+
 void EngineCore::renderClick(int from, int to) noexcept {
     for (int i = from; i < to; ++i) {
-        mClick[i] = std::sin(dsp::kTwoPi * mClickPhase) * mClickEnv;
-        mClickPhase += mClickInc;
-        if (mClickPhase >= 1.f) mClickPhase -= 1.f;
+        float x = 0.f;
+        switch (mClicking) {
+            case ClickSound::Tick: {  // noise without its lows
+                mClickNoise = mClickNoise * 1664525u + 1013904223u;
+                const float n = static_cast<float>(static_cast<int32_t>(mClickNoise)) * 4.6566e-10f;
+                x = 1.2f * (n - mClickLast);
+                mClickLast = n;
+                break;
+            }
+            case ClickSound::Wood: x = 0.7f * std::sin(dsp::kTwoPi * mClickPhase) + 0.5f * std::sin(dsp::kTwoPi * mClickPhase2); break;
+            case ClickSound::Bell: x = 0.8f * (std::tanh(2.f * std::sin(dsp::kTwoPi * mClickPhase)) + std::tanh(2.f * std::sin(dsp::kTwoPi * mClickPhase2))) * 0.6f; break;
+            default: x = std::sin(dsp::kTwoPi * mClickPhase);
+        }
+        mClick[i] = x * mClickEnv;
+        mClickPhase += mClickInc; mClickPhase2 += mClickInc2;
+        mClickPhase -= std::floor(mClickPhase); mClickPhase2 -= std::floor(mClickPhase2);
         mClickEnv *= mClickDecay;
     }
 }
@@ -877,7 +918,8 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     if (ch.asleep) {
         ch.asleep = false;
         ch.gainL = goalL; ch.gainR = goalR;
-        if (track) for (int b = 0; b < kBuses; ++b) ch.send[b] = p.sends[b].load(kRelaxed);
+        if (track) for (int b = 0; b < kBuses; ++b) { const float s = p.sends[b].load(kRelaxed); ch.send[b] = std::max(s, 0.f); ch.early[b] = std::max(-s, 0.f); }
+        ch.heard = audible ? 1.f : 0.f;
     }
 
     FxTime time = mFxTime;
@@ -885,6 +927,17 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     time.live = ch.live;
     if (auto* r = ch.fx.get()) r->process(ch.chain, ch.values, time, keyFor(c, frames), ch.left.data(), ch.right.data(), frames);
     if (mSpectrum.watched() == c) mSpectrum.push(ch.left.data(), ch.right.data(), frames);
+
+    // What goes out before the fader. A track that is muted, or not the one soloed, is silent there too.
+    auto* dry = track ? ch.dry.load(std::memory_order_acquire) : nullptr;
+    if (dry) {
+        for (int i = 0; i < frames; ++i) {
+            ch.heard += ((audible ? 1.f : 0.f) - ch.heard) * mGainSmooth;
+            mDry[0][i] = ch.left[i] * ch.heard; mDry[1][i] = ch.right[i] * ch.heard;
+        }
+        dry->push(mDry[0].data(), mDry[1].data(), frames);
+        if (ch.toBus != 0 || ch.first.now != 0 || ch.first.in > 0.f) dry->read(ch.first, ch.toBus, mDry[0].data(), mDry[1].data(), frames);
+    }
 
     float peak = 0.f, raw = 0.f;
     for (int i = 0; i < frames; ++i) {
@@ -919,14 +972,16 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     }
     for (int i = 0; i < frames; ++i) { mixL[i] += (bus >= 0 ? busL : outL)[i]; mixR[i] += (bus >= 0 ? busR : outR)[i]; }
     for (int b = 0; track && b < kBuses; ++b) {
-        const float from = ch.send[b], to = p.sends[b].load(kRelaxed);
-        ch.send[b] = to;
-        if (from == 0.f && to == 0.f) continue;
+        const float now = p.sends[b].load(kRelaxed), from = ch.send[b], to = std::max(now, 0.f), fromEarly = ch.early[b], toEarly = dry ? std::max(-now, 0.f) : 0.f;
+        ch.send[b] = to; ch.early[b] = toEarly;
+        const bool early = fromEarly != 0.f || toEarly != 0.f;
+        if (from == 0.f && to == 0.f && !early) continue;
         auto& dest = mChannels[kFirstBus + b];
         if (sounding) dest.idleFrames = 0;
         for (int i = 0; i < frames; ++i) {  // ramp across the block, so moving a send cannot click
-            const float g = from + (to - from) * static_cast<float>(i + 1) / static_cast<float>(frames);
+            const float way = static_cast<float>(i + 1) / static_cast<float>(frames), g = from + (to - from) * way;
             dest.left[i] += g * busL[i]; dest.right[i] += g * busR[i];
+            if (early) { const float e = fromEarly + (toEarly - fromEarly) * way; dest.left[i] += e * mDry[0][i]; dest.right[i] += e * mDry[1][i]; }
         }
     }
     if (far) { std::copy_n(outL, frames, ch.left.data()); std::copy_n(outR, frames, ch.right.data()); }

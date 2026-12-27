@@ -64,7 +64,7 @@ fun PluginView(vm: DawViewModel, modifier: Modifier = Modifier) {
             if (track.instrument.isPatched) TextToggle(track.instrument.label, "Open the ${track.instrument.label.lowercase()}", patch, { vm.patchOpen = true }, height = 40.dp, padding = 12.dp, active = SynthColor)
             track.effects.forEach { e ->
                 key(e.type) {
-                    ChainChip(e, !arp && !patch && e.type == slot?.type, { vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false }) {
+                    ChainChip(e, !arp && !patch && e.type == slot?.type, { vm.effect = e.type; vm.arpOpen = false; vm.patchOpen = false }, { open, close -> EffectMenu(vm, track, e, open, close) }) {
                         vm.setEffects(track.id) { l -> l.map { if (it.type == e.type) it.copy(bypassed = !it.bypassed) else it } }
                     }
                 }
@@ -113,14 +113,16 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
 }
 
 @Composable
-private fun ChainChip(e: EffectSlot, selected: Boolean, onSelect: () -> Unit, onToggle: () -> Unit) {
+private fun ChainChip(e: EffectSlot, selected: Boolean, onSelect: () -> Unit, options: @Composable (Boolean, () -> Unit) -> Unit, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.height(40.dp).clip(shape).background(if (e.bypassed) Color(0xFF333337) else Studio.Raised)
             .border(if (selected) 2.dp else 0.dp, if (selected) e.type.color else Color.Transparent, shape)
-            .clickable(onClick = onSelect).semantics { this.selected = selected },
+            .holdable("Plug-in options", onHold = { menu = true }, onClick = onSelect).semantics { this.selected = selected },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        options(menu) { menu = false }
         Box(
             Modifier.size(40.dp).clickable(onClick = onToggle).semantics { contentDescription = "${e.type.label} ${if (e.bypassed) "off" else "on"}" },
             contentAlignment = Alignment.Center,
@@ -151,7 +153,7 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // Where there is little room, the chain above says which it is.
             BoxWithConstraints(Modifier.weight(1f)) { if (maxWidth > 150.dp) Text(type.label, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1) }
-            SettingsMenu(vm, slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
+            SettingsMenu(vm, track, slot) { next -> vm.setEffects(track.id) { l -> l.map { if (it.type == type) next else it } } }
             AutoModeMenu(vm, track, 36.dp)
             StudioButton(R.drawable.ic_back, "Move earlier in the chain", { move(-1) }, enabled = index > 0, size = 36.dp)
             StudioButton(R.drawable.ic_forward, "Move later in the chain", { move(1) }, enabled = index < track.effects.lastIndex, size = 36.dp)
@@ -202,9 +204,10 @@ private fun PluginPanel(vm: DawViewModel, track: Track, slot: EffectSlot) {
 
 /** Settings to start from, for this plug-in alone. */
 @Composable
-private fun SettingsMenu(vm: DawViewModel, slot: EffectSlot, onChoose: (EffectSlot) -> Unit) {
+private fun SettingsMenu(vm: DawViewModel, track: Track, slot: EffectSlot, onChoose: (EffectSlot) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<Boolean?>(null) }
     val mine = vm.kept.settings.filter { it.slot.type == slot.type }
     // What it is connected to stays as it is.
     fun mine(s: EffectSlot) = s.copy(bypassed = slot.bypassed, values = s.values + slot.values.filterKeys { slot.type == EffectType.Compressor && it == SidechainParam })
@@ -214,6 +217,8 @@ private fun SettingsMenu(vm: DawViewModel, slot: EffectSlot, onChoose: (EffectSl
         TextToggle((mine.find { mine(it.slot) == slot }?.name ?: current?.name ?: "Settings") + " ▾", "${slot.type.label} settings", false, { open = true }, height = 36.dp, padding = 10.dp)
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Save these settings…") }, { open = false; naming = true })
+            DropdownMenuItem({ Text("Copy to another track…") }, { open = false; moving = false })
+            DropdownMenuItem({ Text("Move to another track…") }, { open = false; moving = true })
             HorizontalDivider()
             mine.forEach { s -> OwnItem(s.name, { vm.forgetSettings(s) }) { open = false; onChoose(mine(s.slot)) } }
             if (mine.isNotEmpty()) HorizontalDivider()
@@ -221,6 +226,7 @@ private fun SettingsMenu(vm: DawViewModel, slot: EffectSlot, onChoose: (EffectSl
             presets.forEach { p -> DropdownMenuItem({ Text(p.name) }, { open = false; onChoose(slot.with(p)) }) }
         }
     }
+    moving?.let { m -> PutEffectDialog(vm, track, slot.type, m) { moving = null } }
     if (naming) NameDialog("Save ${slot.type.label} settings", "", { naming = false }, "Save") { vm.saveSettings(it, slot) }
 }
 

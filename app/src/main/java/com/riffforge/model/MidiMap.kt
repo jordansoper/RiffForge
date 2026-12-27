@@ -20,7 +20,7 @@ enum class MidiDoes(val turns: Boolean = false, val everywhere: Boolean = false)
     Control(true), StackGain(true), GroupGain(true),
     Mute, Solo, Arm, StackMute, StackSolo, GroupMute, GroupSolo,
     Cell, Scene, StopTrack,
-    StopCells(everywhere = true), Play(everywhere = true), Stop(everywhere = true), Record(everywhere = true), ToStart(everywhere = true), Cycle(everywhere = true), Click(everywhere = true), Perform(everywhere = true),
+    StopCells(everywhere = true), Play(everywhere = true), Stop(everywhere = true), Record(everywhere = true), ToStart(everywhere = true), Cycle(everywhere = true), Click(everywhere = true), Perform(everywhere = true), Keep(everywhere = true),
 }
 
 /** [id] is a channel, stack or group. [number] is a parameter of [effect] or of the channel, or a scene. */
