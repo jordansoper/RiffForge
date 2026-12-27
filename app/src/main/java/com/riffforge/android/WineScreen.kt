@@ -78,6 +78,7 @@ internal object WineScreen {
         val more = max(1f, 720 / b)
         width = (a * more).roundToInt() and 1.inv(); height = (b * more).roundToInt() and 1.inv()
         val f = File(c.noBackupFilesDir, "screen").apply { deleteRecursively(); mkdirs() }
+        loadEngine()  // this comes before anything else that needs it
         handle = NativeScreen.open(f.path, width, height)
         if (handle != 0L) folder = f
     }

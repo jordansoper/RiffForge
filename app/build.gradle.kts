@@ -26,7 +26,7 @@ android {
             // Oboe's prefab package links the shared C++ runtime.
             cmake { arguments += "-DANDROID_STL=c++_shared"; if (fex != null) arguments += "-DRIFF_FEX=ON" }
         }
-        ndk { abiFilters += if (fex == null) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") } // device + emulator
+        ndk { abiFilters += if (fex == null) listOf("arm64-v8a", "x86_64") else listOf(providers.gradleProperty("riffforge.abi").getOrElse("arm64-v8a")) } // device + emulator
     }
     if (fex != null) {
         sourceSets["main"].jniLibs.srcDir("$fex/jniLibs")
@@ -49,7 +49,7 @@ android {
         }
     }
 
-    androidResources { noCompress += "pack" } // already FLAC, and mapped straight from the APK
+    androidResources { noCompress += listOf("pack", "wine.zip") } // already FLAC, and mapped straight from the APK
 
     buildFeatures {
         compose = true
