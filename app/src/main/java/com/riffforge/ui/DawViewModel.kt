@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riffforge.audio.AudioController
 import com.riffforge.audio.AudioController.NeuralFile
+import com.riffforge.audio.Inputs
 import com.riffforge.audio.MidiInputs
 import com.riffforge.audio.StreamStats
 import com.riffforge.model.*
@@ -169,7 +170,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** True between asking for an audio take and it starting or being saved. */
     var busy by mutableStateOf(false); private set
     /** The audio track whose input is heard, if any. */
-    var monitored by mutableStateOf<Long?>(null); private set
+    var monitored by mutableStateOf(emptySet<Long>()); private set
     /** Shows each track's automation over its lane, and the mixer channels too. */
     var automating by mutableStateOf(false)
     /** Shows the chord track. */
@@ -262,7 +263,10 @@ class DawViewModel(private val host: Host) : ViewModel() {
         picked?.let { p -> val left = p.filterTo(HashSet()) { new.regionOf(it) != null }; if (left.size < p.size) picked = left }
         val alive = region?.notes?.map { it.id }?.toSet().orEmpty()
         if (!alive.containsAll(notes)) notes = notes intersect alive
-        if (monitored != null && new.track(monitored)?.instrument != Instrument.Audio) monitor(null)
+        fun listens(id: Long) = new.track(id)?.let { it.instrument == Instrument.Audio && it.frozen == null } == true
+        if (!monitored.all(::listens)) monitored = monitored.filterTo(HashSet(), ::listens)
+        if (!armed.all(::listens)) armed = armed.filterTo(HashSet(), ::listens)
+        refreshInput()
         saveJob?.cancel()
         val id = projectId
         saveJob = viewModelScope.launch(Dispatchers.IO) { delay(800); store.save(id, new) }
@@ -290,7 +294,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         showChords = p.chords.isNotEmpty()
         hushed(); desk = ChordDesk(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
-        monitor(null)
+        armed = emptySet(); monitor(null)
         project = withFiles(p)
         trackId = p.tracks.firstOrNull()?.id
         regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
@@ -943,7 +947,6 @@ class DawViewModel(private val host: Host) : ViewModel() {
             export = null
             // What was finished before an error or a change of mind is good.
             val good = done.filter { (t, _) -> project.soundsAs(p, t.id) }
-            if (good.any { it.first.id == monitored }) monitor(null)
             if (good.isNotEmpty()) edit { now -> good.fold(now) { q, (t, f) -> q.freeze(t.id, f) } }
             message = error ?: if (good.size < done.size) "What was changed meanwhile was not frozen." else if (good.size == 1) "${good[0].first.name} is frozen: it plays from a file." else "${good.size} tracks are frozen: they play from files."
         }
@@ -1475,8 +1478,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun toggleMidiTakes() { midiTakes = !midiTakes; settings.put("midiTakes", midiTakes) }
     /** Notes recorded as takes, in song time, by pass of the cycle. Null while they go straight into a region. */
     private var passes: java.util.TreeMap<Int, MutableList<Note>>? = null
-    /** Where recording into takes began, and on which track, for showing it as it goes on. */
-    var takeFrom by mutableStateOf<Pair<Long, Double>?>(null); private set
+    /** The track they are played on. */
+    private var passesOn: Long? = null
+    /** Whether what is recorded includes what is played on the selected instrument. */
+    private var noting = false
+    /** Where recording into takes began, and on which tracks, for showing it as it goes on. */
+    var takeFrom by mutableStateOf<Pair<Set<Long>, Double>?>(null); private set
     val takeTo get() = punch?.end ?: Double.MAX_VALUE
 
     fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
@@ -1489,16 +1496,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
         unlatch { true }
         endRinging()
         finishRides()
-        val take = take
-        if (take != null) { val at = heardBeat(); finishTake(take); endJam(at); return }
         finishHeldNotes()
-        val recorded = passes; val on = takeFrom?.first; val at = heardBeat()
-        val turns = if (recording) moved.toMap() else emptyMap()
+        val recorded = passes; val on = passesOn; val at = heardBeat(); val take = take
+        val turns = if (recording && noting) moved.toMap() else emptyMap()
         moved.clear()
         if (recorded == null) keepWheels(turns, at)
-        recording = false; passes = null; takeFrom = null; recordCell = null
-        AudioController.stopTransport()
-        AudioController.hush(null)
+        recording = false; noting = false; passes = null; passesOn = null; takeFrom = null; recordCell = null
+        if (take != null) finishTake(take) else { AudioController.stopTransport(); AudioController.hush(emptyMap()) }
         if (recorded != null && on != null) keepPasses(on, recorded, at, turns)
         endJam(at)
     }
@@ -1540,18 +1544,27 @@ class DawViewModel(private val host: Host) : ViewModel() {
         recordFrom = now?.start ?: from
         // What comes before a punch is as good as a count-in.
         val countIn = if (countIn && recordFrom - from < 0.01) project.bars.barLength(from) else 0.0
-        if (t.instrument == Instrument.Audio) { startTake(t, from, countIn); return }
+        // Audio goes to every track that is armed, or else to the selected one. A selected instrument is recorded beside it.
+        val audio = recordsAudio
+        noting = t.instrument != Instrument.Audio
+        val hush = HashMap<Int, Pair<Double, Double>>()
+        audio.forEach { hush[it.slot] = if (now == null) Double.NEGATIVE_INFINITY to Double.POSITIVE_INFINITY else now.start to now.end }
         recordKey = "record${System.nanoTime()}"
         recordRegion = null
-        if (midiTakes && (project.loopOn || t.regions.any { it.end > recordFrom + 0.01 && it.start < takeTo })) {
-            passes = java.util.TreeMap()
-            takeFrom = t.id to recordFrom
-            // What was played before would only be in the way of playing it better.
-            AudioController.hush(t.slot, if (now == null) Double.NEGATIVE_INFINITY else recordFrom, takeTo)
-        }
         moved.clear()
-        // A wheel that is already up is heard from the start, unless the song has it.
-        wheels.forEach { (k, v) -> if (k.first == t.id && v != wheelRest(k.second) && t.regions.all { it.wheels.of(k.second).isEmpty() }) moved[k] = java.util.TreeMap(mapOf(live.laps to mutableListOf(AutomationPoint(recordFrom, v)))) }
+        if (noting) {
+            if (midiTakes && (project.loopOn || t.regions.any { it.end > recordFrom + 0.01 && it.start < takeTo })) {
+                passes = java.util.TreeMap(); passesOn = t.id
+                // What was played before would only be in the way of playing it better.
+                hush[t.slot] = (if (now == null) Double.NEGATIVE_INFINITY else recordFrom) to takeTo
+            }
+            // A wheel that is already up is heard from the start, unless the song has it.
+            wheels.forEach { (k, v) -> if (k.first == t.id && v != wheelRest(k.second) && t.regions.all { it.wheels.of(k.second).isEmpty() }) moved[k] = java.util.TreeMap(mapOf(live.laps to mutableListOf(AutomationPoint(recordFrom, v)))) }
+        }
+        AudioController.hush(hush)
+        val into = audio.map { it.id } + listOfNotNull(passesOn)
+        if (audio.isNotEmpty()) { startTake(audio, into.toSet(), from, countIn); return }
+        if (into.isNotEmpty()) takeFrom = into.toSet() to recordFrom
         recording = true
         AudioController.play(from, countIn)
     }
@@ -1606,61 +1619,83 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     // --- Audio input ----------------------------------------------------------------------------
 
-    /** The file starts on beat [from]. */
-    private class AudioTake(val track: Long, val file: File, val from: Double, val punch: Punch?)
+    /** The files, by track, start on beat [from]. */
+    private class AudioTake(val files: Map<Long, Pair<File, AudioInput>>, val from: Double, val punch: Punch?)
     private var take: AudioTake? = null
 
-    /** Plays the input through a track's effects. Needs the microphone permission. */
-    fun monitor(id: Long?) {
-        if (id == monitored || resting(project.track(id))) return
-        monitored = id
-        val slot = project.track(id)?.slot
+    /** Audio tracks that are recorded whichever is selected. */
+    var armed by mutableStateOf(emptySet<Long>()); private set
+    fun arm(id: Long, on: Boolean = id !in armed) { if (!on) armed -= id else if (!resting(project.track(id))) armed += id }
+    /** What Record would record audio on. */
+    val recordsAudio: List<Track> get() = project.tracks.filter { it.id in armed && it.instrument == Instrument.Audio && it.frozen == null }.ifEmpty { listOfNotNull(track?.takeIf { it.instrument == Instrument.Audio }) }
+
+    /** Plays a track's input through its effects, or with null no input at all. Needs the microphone permission. */
+    fun monitor(id: Long?, on: Boolean = true) {
+        if (id != null && on && resting(project.track(id))) return
+        monitored = if (id == null) emptySet() else if (on) monitored + id else monitored - id
+        refreshInput()
+    }
+    private fun monitors() = project.tracks.filter { it.id in monitored }.associate { it.slot to it.input }
+    private var openFor = emptyMap<Int, AudioInput>()
+    private fun refreshInput() {
+        val wanted = monitors()
+        if (wanted == openFor) return
+        openFor = wanted
         viewModelScope.launch {
-            val open = AudioController.setInput(slot != null || take != null, slot)
-            if (slot != null && !open) { monitored = null; message = "No audio input is available." }
+            val on = wanted.isNotEmpty() || take != null
+            val open = AudioController.setInput(on, wanted, if (on) toOpen(wanted.values + take?.files?.values.orEmpty().map { it.second }) else 1)
+            if (wanted.isNotEmpty() && !open) { monitored = emptySet(); openFor = emptyMap(); message = "No audio input is available." }
         }
     }
+    private suspend fun toOpen(inputs: Collection<AudioInput>) = inputs().toOpen(inputs)
+    /** What there is to record from now. */
+    suspend fun inputs(): Inputs = withContext(Dispatchers.IO) { host.inputs() }
+    private suspend fun closeInput() { if (monitored.isEmpty()) AudioController.setInput(false, emptyMap(), 1) }
 
-    private fun startTake(t: Track, from: Double, countIn: Double) {
+    private fun startTake(tracks: List<Track>, showing: Set<Long>, from: Double, countIn: Double) {
         val p = punch; val tempo = project.tempo
+        val dir = audio.newRecording()
         // A little is kept from before the punch, for a crossfade, and after it, because the sound arrives late.
-        val new = AudioTake(t.id, audio.newRecording(), if (p == null) from else max(from, tempo.beat(max(0.0, tempo.seconds(p.start) - 0.5))), p)
+        val new = AudioTake(tracks.associate { t -> t.id to ((if (tracks.size == 1) dir else audio.newFile("${dir.name.removeSuffix(".wav")} ${t.name} ${t.slot + 1}")) to t.input) }, if (p == null) from else max(from, tempo.beat(max(0.0, tempo.seconds(p.start) - 0.5))), p)
         val until = if (p == null || project.loopOn) Double.MAX_VALUE else tempo.beat(tempo.seconds(p.end) + 1)
         busy = true
-        if (p == null) AudioController.hush(t.slot) else AudioController.hush(t.slot, p.start, p.end)
         viewModelScope.launch {
-            val error = AudioController.startRecording(new.file, from, countIn, new.from, until)
+            val error = AudioController.startRecording(new.files.values.toMap(), toOpen(new.files.values.map { it.second } + monitors().values), from, countIn, new.from, until)
             busy = false
-            if (error != null) { AudioController.hush(null); message = error; new.file.delete(); if (monitored == null) AudioController.setInput(false, null); return@launch }
+            if (error != null) {
+                AudioController.hush(emptyMap()); message = error; new.files.values.forEach { it.first.delete() }
+                noting = false; passes = null; passesOn = null; moved.clear()
+                closeInput(); return@launch
+            }
             take = new
-            takeFrom = t.id to recordFrom
+            takeFrom = showing to recordFrom
             recording = true
         }
     }
 
     private fun finishTake(done: AudioTake) {
         take = null
-        takeFrom = null
-        recording = false
         busy = true
         // What is played arrives late by the way out and the way in; the clip skips that much.
         val late = (latencyMs + AudioController.lateness + (stats?.inputLatencyMs ?: latencyMs)) / 1000
         viewModelScope.launch {
             val error = AudioController.finishRecording()
-            AudioController.hush(null)
-            if (monitored == null) AudioController.setInput(false, null)
+            AudioController.hush(emptyMap())
+            closeInput()
             busy = false
             if (error != null) message = error
-            val seconds = (done.file.length() - 44) / 4.0 / (stats?.sampleRate ?: com.riffforge.storage.LibraryRate) - late
-            val takes = if (seconds < 0.1 || project.track(done.track) == null) emptyList()
-                else if (done.punch != null) project.punchesOf(done.file.name, late, seconds, done.from, done.punch) else project.passesOf(done.file.name, late, seconds, done.from)
+            val takes = done.files.mapValues { (id, f) ->
+                val (file, input) = f
+                val seconds = (file.length() - 44) / 4.0 / (if (input.stereo) 2 else 1) / (stats?.sampleRate ?: com.riffforge.storage.LibraryRate) - late
+                if (seconds < 0.1 || project.track(id) == null) emptyList()
+                else if (done.punch != null) project.punchesOf(file.name, late, seconds, done.from, done.punch) else project.passesOf(file.name, late, seconds, done.from)
+            }.filter { (id, l) -> l.isNotEmpty().also { if (!it) done.files.getValue(id).first.delete() } }
             if (takes.isEmpty()) {
-                done.file.delete()
                 if (done.punch != null && error == null) message = "Nothing was recorded: playback stopped before the punch range."
                 return@launch
             }
-            edit { it.addPerformances(done.track, takes) }
-            showNewest(done.track)
+            edit { p -> takes.entries.fold(p) { q, (id, l) -> q.addPerformances(id, l) } }
+            if (track?.instrument == Instrument.Audio) (trackId?.takeIf { it in takes } ?: takes.keys.first()).let { selectTrack(it); showNewest(it) }
             saveNow()
         }
     }
@@ -1784,10 +1819,11 @@ class DawViewModel(private val host: Host) : ViewModel() {
         punch = null
         recordKey = "record${System.nanoTime()}"
         val now = jam?.now(t.id, live.beat)
-        if (live.playing && now?.cell == c.region.id) { recordCell = c.region.id; recordFrom = now.at; recording = true; return }
+        if (live.playing && now?.cell == c.region.id) { recordCell = c.region.id; recordFrom = now.at; noting = true; recording = true; return }
         if (live.playing) stop()
         recordCell = c.region.id
         recordFrom = project.bars.down(max(0.0, live.beat))
+        noting = true
         recording = true
         sendJam(Jam().queue(t.id, recordFrom, c.region.id), recordFrom)
         AudioController.play(recordFrom, if (countIn) project.bars.barLength(recordFrom) else 0.0)
@@ -1857,7 +1893,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
     private fun rememberWheel(t: Track, number: Int, value: Float, at: Double) {
         wheels[t.id to number] = value
-        if (!recording || at > takeTo || (takeFrom != null && takeFrom?.first != t.id)) return
+        if (!recording || !noting || at > takeTo || (passesOn != null && passesOn != t.id)) return
         // What is done during the count-in is where it starts.
         moved.getOrPut(t.id to number) { java.util.TreeMap() }.getOrPut(max(0, lapAt(at))) { mutableListOf() }.let { l ->
             l.move(max(recordFrom, at), value)
@@ -1888,7 +1924,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         AudioController.noteOn(t.slot, n.pitch, n.velocity, n.articulation, if (t.instrument.isStringed) n.liveTechnique() else Technique())
     }
     private fun remember(t: Track, n: Note, at: Double, withString: Boolean) {
-        if (recording) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression, lapAt(at))
+        if (recording && noting) held[t.id to n.pitch] = LiveNote(at, n.velocity, n.articulation, n.string.takeIf { withString }, n.expression, lapAt(at))
     }
 
     /** Which pass of the cycle a moment just gone belongs to: the count changes once a frame, and notes come at any time. */
@@ -1960,7 +1996,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (start > takeTo - MinNoteLength) return
         val end = min(takeTo, if (now < start) project.loopEnd else now)  // the cycle wrapped while the note was held
         passes?.let { all ->
-            if (track != takeFrom?.first) return@let
+            if (track != passesOn) return@let
             all.getOrPut(n.lap) { mutableListOf() } += Note(0, start, max(MinNoteLength, end - start), pitch, n.velocity, n.articulation, n.string, n.expression)
             return
         }

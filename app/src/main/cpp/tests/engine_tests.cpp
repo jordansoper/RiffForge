@@ -1529,10 +1529,10 @@ static void inputIsMonitoredAndRecorded() {
     CHECK(play(960) == 0);  // not monitored: silent
     e->setMonitor(0);
     CHECK(play(960) > 0);
-    e->setMonitor(-1);
+    e->setMonitor(0, -1);
     play(48000 * 4);
     Recorder r(*e);
-    r.start(path, 48000);
+    r.start({{path}}, 48000);
     e->setBpm(120);
     e->setLoop(true, 0, 1);  // a take goes round with the cycle, and is written in one piece
     Event go{Event::Type::Play}; go.position = 0.3; go.countIn = 2; go.record = true;
@@ -1554,6 +1554,46 @@ static void inputIsMonitoredAndRecorded() {
     CHECK(exact);
     std::filesystem::remove(path);
     CHECK(r.finish() == 0);
+}
+
+static void severalInputsAtOnce() {
+    auto e = audioEngine();
+    constexpr int kInputs = 6;
+    const auto dir = std::filesystem::temp_directory_path();
+    std::vector<std::filesystem::path> files;
+    for (int i = 0; i < 3; ++i) files.push_back(dir / (std::to_string(getpid()) + "riff-input" + std::to_string(i) + ".wav"));
+    for (int t = 0; t < 3; ++t) { e->setInstrument(t, int(Instrument::Audio)); e->setTrackMix(t, 1, 0, false, false); }
+    // Input k holds k + 1, and a frame number in its small digits.
+    int64_t clock = 0;
+    std::vector<float> out(192);
+    const auto value = [](int64_t frame, int k) { return float(k + 1) * 0.01f + float(frame) * 1e-8f; };
+    const auto play = [&](int frames) {
+        std::vector<float> in(96 * kInputs);
+        for (int i = 0; i < frames; i += 96) {
+            for (int f = 0; f < 96; ++f, ++clock) for (int k = 0; k < kInputs; ++k) in[size_t(f * kInputs + k)] = value(clock, k);
+            gForbidAlloc = true; e->render(out.data(), 96, 2, in.data(), kInputs); gForbidAlloc = false;
+        }
+    };
+    const auto heard = [&] { play(9600); return std::pair{out[190], out[191]}; };
+    e->setMonitor(0, 1); const auto one = heard();
+    CHECK(one.first > 0.01f && std::fabs(one.first - one.second) < 1e-6f);
+    e->setMonitor(1, 4, true); const auto two = heard();
+    CHECK(std::fabs((two.first - one.first) / one.first - 2.5f) < 0.02f); CHECK(std::fabs((two.second - one.second) / one.second - 3.f) < 0.02f);  // 5 and 6 against 2
+    e->setMonitor(0, -1); e->setMonitor(1, 20); heard(); CHECK(heard().first == 0.f);  // there is no such input
+    e->setMonitor(1, -1);
+    Recorder r(*e);
+    r.start({{files[0], 3}, {files[1], 2, true}, {files[2], 3}}, 48000);  // two of them share an input
+    Event go{Event::Type::Play}; go.record = true;
+    e->post(go);
+    const int64_t begun = clock;
+    play(48000); e->post({Event::Type::Stop}); play(96);
+    CHECK(r.finish() == 48000);
+    const auto a = Sample::load(files[0]), b = Sample::load(files[1]), c = Sample::load(files[2]);
+    CHECK(a->right.empty() && !b->right.empty() && b->frames() == 48000 && a->left == c->left);
+    bool exact = a->frames() == 48000;
+    for (int64_t i = 0; exact && i < 48000; ++i) exact = a->left[size_t(i)] == value(begun + i, 3) && b->left[size_t(i)] == value(begun + i, 2) && b->right[size_t(i)] == value(begun + i, 3);
+    CHECK(exact);
+    for (const auto& f : files) std::filesystem::remove(f);
 }
 
 static void wavFilesRoundTrip() {
@@ -1698,7 +1738,7 @@ static void punchRecordsOnlyItsRange() {
     };
     const auto path = std::filesystem::temp_directory_path() / (std::to_string(getpid()) + "riff-punch.wav");
     Recorder r(*e);
-    r.start(path, 48000);
+    r.start({{path}}, 48000);
     Event go{Event::Type::Play}; go.record = true; go.recordFrom = 1; go.recordTo = 3;  // 0.5 s to 1.5 s
     e->post(go);
     const int64_t begun = clock;
@@ -2053,7 +2093,7 @@ static void clockFollowsPlayback() {
 
 int main(int argc, char**) {
     if (argc > 1) {  // only what has threads, for the thread sanitizer
-        clockFollowsPlayback(); inputIsMonitoredAndRecorded(); longFilesPlayFromStorage(); punchRecordsOnlyItsRange(); queueIsOrderedAcrossThreads();
+        clockFollowsPlayback(); inputIsMonitoredAndRecorded(); severalInputsAtOnce(); longFilesPlayFromStorage(); punchRecordsOnlyItsRange(); queueIsOrderedAcrossThreads();
         controlThreadRacesRender(); loadPacks(); controlThreadRacesRender();
         return gFailures != 0;
     }
@@ -2061,7 +2101,7 @@ int main(int argc, char**) {
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

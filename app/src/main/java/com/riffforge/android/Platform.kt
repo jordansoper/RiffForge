@@ -1,5 +1,6 @@
 package com.riffforge.platform
 
+import com.riffforge.audio.Inputs
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -67,6 +68,13 @@ class Host(internal val context: Context) {
     /** The recordings of an instrument, mapped rather than read. */
     fun pack(name: String): ByteBuffer = context.assets.openFd("instruments/$name.pack").use { f ->
         f.createInputStream().channel.use { it.map(FileChannel.MapMode.READ_ONLY, f.startOffset, f.length) }
+    }
+
+    /** What there is to record from: an interface that is plugged in, or else the microphones. */
+    fun inputs(): Inputs {
+        val plugged = context.getSystemService(android.media.AudioManager::class.java).getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+            .filter { it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE || it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
+        return if (plugged.isEmpty()) Inputs(2, false) else Inputs(plugged.maxOf { d -> d.channelCounts.maxOrNull() ?: 1 }.coerceIn(1, 32), true)
     }
 
     // Files the user chose. All of these may throw.

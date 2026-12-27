@@ -124,6 +124,13 @@ data class Automation(val effect: EffectType?, val param: Int, val points: List<
 const val VolumeParam = 0
 const val PanParam = 1
 
+/** An input of the audio device, counted from 0, or with [stereo] the pair from it on. */
+@Serializable
+data class AudioInput(val first: Int = 0, val stereo: Boolean = false) {
+    val last get() = if (stereo) first + 1 else first
+    val label get() = if (stereo) "Inputs ${first + 1}–${first + 2}" else "Input ${first + 1}"
+}
+
 @Serializable
 data class Track(
     val id: Long,
@@ -172,6 +179,8 @@ data class Track(
     val color: Int? = null,
     /** Set while the track plays from a file instead of working out its sound; see Freeze.kt. */
     val frozen: Frozen? = null,
+    /** For an audio track: what it is recorded from. */
+    val input: AudioInput = AudioInput(),
 ) {
     val tunings get() = instrument.tunings
     val currentTuning get() = customTuning ?: tunings.find { it.name == tuning } ?: tunings.first()

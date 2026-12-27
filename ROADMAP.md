@@ -12,12 +12,15 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 - Your own plug-in settings and chains of plug-ins
 - Project templates, five of them included
 - A project saved as one file
+- Audio played from storage, so that recordings may be longer than memory
+- 64 tracks and 16 buses, up from 16 and 8
+- Freezing tracks
+- Recording several inputs at once, with an arm button on each audio track
 
 ## 1. Gaps met in nearly every session
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Record several inputs or tracks at once, with an arm button on each | All | L |
 | Insert, delete, copy and move whole sections of the song | Logic, Cubase, Fender Studio Pro | M |
 | Move or copy a plug-in to another track | All | S |
 | Versions of a project to go back to, and automatic backups | Logic, Cubase | M |
@@ -123,7 +126,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 ## A suggested order
 
 1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
-2. **Room to grow:** audio played from storage, then more tracks, freeze, and recording several inputs. The first makes the others possible on a phone.
-3. **Song and notes:** song key and scale, ghost notes, inserting and moving sections, clip gain, strip silence, groove from a region.
-4. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.
-5. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.
+2. **Song and notes:** song key and scale, ghost notes, inserting and moving sections, clip gain, strip silence, groove from a region.
+3. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.
+4. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.

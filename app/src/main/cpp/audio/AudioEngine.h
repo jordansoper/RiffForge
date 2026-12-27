@@ -21,6 +21,7 @@ struct StreamStats {
     double latencyMs = -1.0, inputLatencyMs = -1.0;
     double load = 0.0;  // share of each callback spent rendering
     int starved = 0;    // see EngineCore
+    int inputs = 0;
 };
 
 // Owns the Oboe stream. The mutexes below are only ever taken by control threads;
@@ -36,8 +37,9 @@ public:
     bool post(const Event& e);
     void setArrangement(Arrangement next);
     // Opens or closes the microphone or interface. Restarts the stream, so there is a short gap.
+    // `channels` is how many inputs to open; if that fails there is one. Not changed while recording.
     // Needs the RECORD_AUDIO permission. Returns whether input is available.
-    bool setInput(bool on);
+    bool setInput(bool on, int channels);
     Recorder& recorder() { return mRecorder; }
     // Loads a capture or impulse response; an empty path unloads. Slow: call from a worker.
     // Throws std::exception if the file cannot be used.
@@ -68,7 +70,7 @@ private:
     std::unique_ptr<oboe::LatencyTuner> mTuner;
     std::shared_ptr<oboe::AudioStream> mInput;  // changes only while the output is closed
     std::vector<float> mInputBlock;
-    int mInputSettle = 0;
+    int mInputSettle = 0, mWantChannels = 1, mInputs = 1;
     std::atomic<bool> mInputFailed{false};
     bool mWantInput = false;
     bool mWantRunning = false;

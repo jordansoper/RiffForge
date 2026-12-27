@@ -46,6 +46,20 @@ bool AudioEngine::find(const std::string& name, bool input, ma_device_id& id) {
     return false;  // unplugged: the usual one is used until it is back
 }
 
+int AudioEngine::inputs() {
+    std::lock_guard lock(mStreamLock);
+    if (mInput) return mInputs;
+    ma_device_id id{};
+    ma_device_info info{};
+    if (!contextLocked()) return 1;
+    const bool chosen = find(mInputName, true, id);
+    if (ma_context_get_device_info(&mContext, ma_device_type_capture, chosen ? &id : nullptr, &info) != MA_SUCCESS) return 1;
+    ma_uint32 most = 0;
+    for (ma_uint32 i = 0; i < info.nativeDataFormatCount; ++i) most = std::max(most, info.nativeDataFormats[i].channels);
+    // Some systems say "any", which means that they will mix.
+    return most == 0 || most > EngineCore::kMaxInputs ? 2 : static_cast<int>(most);
+}
+
 const char* AudioEngine::system() {
     std::lock_guard lock(mStreamLock);
     return contextLocked() ? ma_get_backend_name(mContext.backend) : "None";
@@ -65,7 +79,7 @@ bool AudioEngine::openLocked() {
     if (!contextLocked()) return false;
     ma_device_id out{}, in{};
     const bool chosenOut = find(mOutputName, false, out), chosenIn = find(mInputName, true, in);
-    const auto attempt = [&](bool input) {
+    const auto attempt = [&](bool input, ma_uint32 inputs) {
         auto config = ma_device_config_init(input ? ma_device_type_duplex : ma_device_type_playback);
         config.sampleRate = static_cast<ma_uint32>(kSampleRate);
         config.periodSizeInFrames = static_cast<ma_uint32>(mFrames);
@@ -75,7 +89,7 @@ bool AudioEngine::openLocked() {
         config.playback.channels = 2;
         config.capture.pDeviceID = chosenIn ? &in : nullptr;
         config.capture.format = ma_format_f32;
-        config.capture.channels = 1;
+        config.capture.channels = inputs;  // 0 is as many as there are
         config.noClip = MA_TRUE;  // the master has a limiter of its own
         config.dataCallback = onData;
         config.notificationCallback = onNotice;
@@ -85,12 +99,14 @@ bool AudioEngine::openLocked() {
         config.pulse.pStreamNameCapture = "RiffForge input";
         auto device = std::make_unique<ma_device>();
         if (ma_device_init(&mContext, &config, device.get()) != MA_SUCCESS) return false;
+        if (input && device->capture.channels > EngineCore::kMaxInputs) { ma_device_uninit(device.get()); return false; }
         mDevice = std::move(device);
         mInput = input;
+        mInputs = input ? static_cast<int>(mDevice->capture.channels) : 1;
         return true;
     };
     // Without a microphone, or permission to use it, there is still something to hear.
-    if (!(mWantInput && attempt(true)) && !attempt(false)) {
+    if (!(mWantInput && (attempt(true, 0) || attempt(true, 2) || attempt(true, 1))) && !attempt(false, 1)) {
         // There may be another audio system by the next time this is tried.
         ma_context_uninit(&mContext);
         mHasContext = false;
@@ -116,7 +132,7 @@ void AudioEngine::closeLocked() {
     mInput = false;
 }
 
-bool AudioEngine::setInput(bool on) {
+bool AudioEngine::setInput(bool on, int) {
     std::lock_guard lock(mStreamLock);
     if (on != mWantInput || (on && !mInput)) {
         mWantInput = on;
@@ -167,7 +183,7 @@ void AudioEngine::onData(ma_device* device, void* out, const void* in, ma_uint32
     const bool lost = me.mRendered == 0 || std::fabs(began - known) > 50e6;
     if (lost && me.mRendered > 0) me.mLate.fetch_add(1, std::memory_order_relaxed);
     me.mBegan.store(lost ? began : known + 0.02 * (began - known), std::memory_order_relaxed);
-    me.mCore.render(static_cast<float*>(out), static_cast<int32_t>(frames), 2, static_cast<const float*>(in));
+    me.mCore.render(static_cast<float*>(out), static_cast<int32_t>(frames), 2, static_cast<const float*>(in), me.mInputs);
     me.mRendered += frames;
     const float load = static_cast<float>((nanoseconds() - now) / (frame * std::max(frames, 1u)));
     if (load > 1.f) me.mLate.fetch_add(1, std::memory_order_relaxed);
@@ -210,6 +226,7 @@ StreamStats AudioEngine::stats() {
     s.load = mLoad.load(std::memory_order_relaxed);
     s.starved = mCore.starved();
     s.input = mInput;
+    s.inputs = mInput ? mInputs : 0;
     s.latencyMs = milliseconds(p.internalPeriodSizeInFrames, p.internalPeriods, p.internalSampleRate);
     if (mInput) {
         const auto& c = mDevice->capture;

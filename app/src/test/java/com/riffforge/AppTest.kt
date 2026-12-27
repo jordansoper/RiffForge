@@ -33,14 +33,14 @@ class SilentEngine {
     @Implementation fun noteOff(track: Int, note: Int): Boolean { lifted += note; return true }
     @Implementation fun isPlaying() = playing
     @Implementation fun position() = position
-    @Implementation fun loadSample(path: String): String? = null
+    @Implementation fun loadSample(path: String, notes: Boolean): String? = null
     @Implementation fun waveform(path: String) = wave
     @Implementation fun transients(path: String) = hits
     @Implementation fun pitches(path: String) = pitch
     @Implementation fun renderFlex(path: String, name: String, plan: DoubleArray): String? { flexed += name; return null }
-    @Implementation fun setInput(on: Boolean) = true
+    @Implementation fun setInput(on: Boolean, channels: Int): Boolean { opened = channels; return true }
     @Implementation fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean { played = listOf(position, countIn, recordFrom, recordTo); return true }
-    @Implementation fun startRecording(path: String): String? { File(path).writeBytes(ByteArray(44 + 4 * 48000 * recorded)); return null }
+    @Implementation fun startRecording(paths: Array<String>, inputs: IntArray): String? { paths.forEachIndexed { i, p -> File(p).writeBytes(ByteArray(44 + 4 * 48000 * recorded * if (inputs[i] and 256 != 0) 2 else 1)) }; taken = inputs.toList(); return null }
     @Implementation fun createOffline() = 1L
     /** Only channel 0 makes a sound. */
     @Implementation fun renderOffline(handle: Long, path: String, start: Double, seconds: Double, tail: Boolean, bits: Int, channels: IntArray, files: Array<String>, peaks: FloatArray): String? {
@@ -54,6 +54,9 @@ class SilentEngine {
         /** What the last start of playback asked for, and how many seconds a recording lasts. */
         @Volatile var played = emptyList<Double>()
         @Volatile var recorded = 0
+        /** The inputs that were recorded last, and how many were opened. */
+        @Volatile var taken = emptyList<Int>()
+        @Volatile var opened = 0
         /** What there is to hear in every audio file. */
         @Volatile var wave: FloatArray? = null
         @Volatile var hits: DoubleArray? = null

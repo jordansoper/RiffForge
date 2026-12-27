@@ -34,6 +34,7 @@ DESKTOP(jobjectArray, devices)(JNIEnv* env, jobject, jboolean input) {
     for (size_t i = 0; i < names.size(); ++i) env->SetObjectArrayElement(out, static_cast<jsize>(i), string(env, names[i]));
     return out;
 }
+DESKTOP(jint, inputs)(JNIEnv*, jobject) { return riff::AudioEngine::instance().inputs(); }
 DESKTOP(void, choose)(JNIEnv* env, jobject, jstring output, jstring input, jint frames) {
     riff::AudioEngine::instance().choose(text(env, output), text(env, input), frames);
 }

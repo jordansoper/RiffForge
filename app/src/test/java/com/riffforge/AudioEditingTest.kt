@@ -11,6 +11,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import com.riffforge.storage.decodeProject
+import com.riffforge.storage.encodeProject
 import com.riffforge.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -75,6 +77,37 @@ class AudioEditingTest : AppTest() {
     }
     @Test fun `unfolded, a passage is recorded over`() = punch("unfolded")
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, a passage is recorded over`() = punch("folded")
+
+    private fun several(size: String) {
+        tap("Family Keys"); press("Create"); val keys = vm.track!!.id
+        vm.edit { p -> p.addTrack(Instrument.Audio, "Voice").addTrack(Instrument.Audio, "Guitar").addTrack(Instrument.Audio, "Other") }; settle()
+        val (voice, guitar, other) = vm.project.tracks.filter { it.instrument == Instrument.Audio }.map { it.id }
+        vm.setTrack(null, guitar) { it.copy(input = AudioInput(2, true)) }
+        tap("Arm Voice for recording"); vm.arm(guitar); settle()
+        assertEquals(setOf(voice, guitar), vm.armed)
+        vm.monitor(voice); vm.monitor(guitar); assertEquals(setOf(voice, guitar), vm.monitored)
+        // A selected instrument is recorded beside what is armed.
+        vm.selectTrack(keys); settle(); picture("$size-armed")
+        vm.countIn = false; SilentEngine.recorded = 4; SilentEngine.position = 0.0
+        vm.toggleRecord(); ShadowLooper.idleMainLooper(); wait { vm.recording }
+        assertEquals(listOf(0, 2 or 256), SilentEngine.taken)
+        SilentEngine.playing = true; SilentEngine.position = 1.0; settle(); vm.noteOn(vm.track!!, 60, 0.8f, Articulation.Open); SilentEngine.position = 2.0; settle(); vm.noteOff(vm.track!!, 60)
+        picture("$size-recording-several")
+        SilentEngine.playing = false; vm.stop(); wait { vm.project.track(guitar)!!.regions.isNotEmpty() }
+        val p = vm.project
+        assertEquals(1, p.track(keys)!!.regions.flatMap { it.notes }.size); assertTrue(p.track(other)!!.regions.isEmpty())
+        val v = p.track(voice)!!.regions.single(); val g = p.track(guitar)!!.regions.single()
+        assertNotEquals(v.clip!!.file, g.clip!!.file); assertEquals("a pair of inputs is as long as one", v.length, g.length, 1e-6)
+        vm.undo(); assertTrue("both are one step", vm.project.track(voice)!!.regions.isEmpty() && vm.project.track(guitar)!!.regions.isEmpty())
+        // With nothing armed, the selected track.
+        vm.arm(voice); vm.arm(guitar); vm.selectTrack(other); settle(); assertEquals(listOf(other), vm.recordsAudio.map { it.id })
+        vm.selectTrack(keys); settle(); assertTrue(vm.recordsAudio.isEmpty())
+        vm.monitor(voice, false); assertEquals(setOf(guitar), vm.monitored); vm.monitor(null); assertTrue(vm.monitored.isEmpty())
+        vm.selectTrack(guitar); settle(); picture("$size-input")
+        assertEquals(guitar, decodeProject(encodeProject(vm.project)).tracks.single { it.input == AudioInput(2, true) }.id)
+    }
+    @Test fun `unfolded, several tracks are recorded at once`() = several("unfolded")
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, several tracks are recorded at once`() = several("folded")
 
     @Test fun `notes outside the punch range are not kept`() {
         tap("Family Keys"); press("Create"); val t = vm.track!!

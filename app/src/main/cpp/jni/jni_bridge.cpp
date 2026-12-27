@@ -347,13 +347,24 @@ jfloatArray waveform(JNIEnv* env, jobject, jstring path) {
 
 // --- Audio input ------------------------------------------------------------------------
 
-jboolean setInput(JNIEnv*, jobject, jboolean on) { return engine().setInput(on); }
-void setMonitor(JNIEnv*, jobject, jint track) { core().setMonitor(track); }
-jstring startRecording(JNIEnv* env, jobject, jstring path) {
+jboolean setInput(JNIEnv*, jobject, jboolean on, jint channels) { return engine().setInput(on, channels); }
+void setMonitor(JNIEnv*, jobject, jint track, jint input, jboolean pair) { core().setMonitor(track, input, pair); }
+// Each input is its number, and 256 more for the pair from it on.
+jstring startRecording(JNIEnv* env, jobject, jobjectArray paths, jintArray inputs) {
     return attempt(env, [&] {
         const auto s = engine().stats();
         if (!s.input) throw std::runtime_error("No audio input is available.");
-        engine().recorder().start(filePath(text(env, path)), s.sampleRate);
+        std::vector<riff::Recorder::Take> takes(static_cast<size_t>(env->GetArrayLength(paths)));
+        for (size_t i = 0; i < takes.size(); ++i) {
+            jint input = 0;
+            env->GetIntArrayRegion(inputs, static_cast<jsize>(i), 1, &input);
+            const auto path = static_cast<jstring>(env->GetObjectArrayElement(paths, static_cast<jsize>(i)));
+            takes[i] = {filePath(text(env, path)), input & 255, (input & 256) != 0};
+            env->DeleteLocalRef(path);
+            if (const int last = takes[i].input + takes[i].pair; last >= s.inputs)
+                throw std::runtime_error("Input " + std::to_string(last + 1) + " is not there: the device has " + std::to_string(s.inputs) + ".");
+        }
+        engine().recorder().start(takes, s.sampleRate);
     });
 }
 jstring finishRecording(JNIEnv* env, jobject) { return attempt(env, [&] { engine().recorder().finish(); }); }
@@ -408,12 +419,12 @@ jboolean readClock(JNIEnv* env, jobject, jdoubleArray out) {
     return JNI_TRUE;
 }
 
-// [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs, starved]
+// [sampleRate, burst, buffer, xruns, exclusive, lowLatency, mmap, latencyMs, load, input, inputLatencyMs, starved, inputs]
 void readStats(JNIEnv* env, jobject, jdoubleArray out) {
     const auto s = engine().stats();
     const jdouble v[] = {double(s.sampleRate), double(s.framesPerBurst), double(s.bufferFrames), double(s.xRuns),
                          double(s.exclusive), double(s.lowLatency), double(s.mmap), s.latencyMs, s.load,
-                         double(s.input), s.inputLatencyMs, double(s.starved)};
+                         double(s.input), s.inputLatencyMs, double(s.starved), double(s.inputs)};
     env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(std::size(v)), v);
 }
 
@@ -432,11 +443,11 @@ const JNINativeMethod kMethods[] = {
     METHOD(fxRanges, "([F)V"), METHOD(loadNeural, "(JIILjava/lang/String;)Ljava/lang/String;"),
     METHOD(loadInstrument, "(ILjava/nio/ByteBuffer;)Ljava/lang/String;"),
     METHOD(loadSample, "(Ljava/lang/String;Z)Ljava/lang/String;"), METHOD(endStudy, "()V"), METHOD(dropSample, "(Ljava/lang/String;)V"),
-    METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(Z)Z"),
+    METHOD(waveform, "(Ljava/lang/String;)[F"), METHOD(setInput, "(ZI)Z"),
     METHOD(renderFlex, "(Ljava/lang/String;Ljava/lang/String;[D)Ljava/lang/String;"), METHOD(cancelFlex, "()V"),
     METHOD(transients, "(Ljava/lang/String;)[D"), METHOD(pitches, "(Ljava/lang/String;)[F"),
-    METHOD(setMonitor, "(I)V"),
-    METHOD(startRecording, "(Ljava/lang/String;)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
+    METHOD(setMonitor, "(IIZ)V"),
+    METHOD(startRecording, "([Ljava/lang/String;[I)Ljava/lang/String;"), METHOD(finishRecording, "()Ljava/lang/String;"),
     METHOD(createOffline, "()J"), METHOD(destroyOffline, "(J)V"), METHOD(renderOffline, "(JLjava/lang/String;DDZI[I[Ljava/lang/String;[F)Ljava/lang/String;"),
     METHOD(offlineProgress, "(J)F"), METHOD(cancelOffline, "(J)V"),
     METHOD(isPlaying, "()Z"), METHOD(position, "()D"), METHOD(lateness, "()D"), METHOD(takePeaks, "([F)V"), METHOD(readStats, "([D)V"), METHOD(readClock, "([D)Z"),

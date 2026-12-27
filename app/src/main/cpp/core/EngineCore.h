@@ -35,9 +35,9 @@ public:
     // Call only while no stream is running. Silences voices, drops stale notes.
     void prepare(double sampleRate);
 
-    // Audio thread. Interleaved float output; no locks, allocation or I/O. `input` is mono live
-    // audio of the same length, or null.
-    void render(float* out, int frames, int channels, const float* input = nullptr) noexcept;
+    // Audio thread. Interleaved float output; no locks, allocation or I/O. `input` is live
+    // audio of the same length, or null, with a sample for each of `inputs` in every frame.
+    void render(float* out, int frames, int channels, const float* input = nullptr, int inputs = 1) noexcept;
 
     bool post(const Event& e) noexcept { return mEvents.push(e); }
 
@@ -56,9 +56,14 @@ public:
     // Frees whatever the audio thread has finished with. Producer thread.
     void reclaim();
 
-    // The track that live input plays through, or -1.
-    void setMonitor(int track) noexcept { mMonitor.store(track, std::memory_order_relaxed); }
-    // Input captured since a Play event that asked for it. One reader at a time.
+    static constexpr int kMaxInputs = 32;
+    // Plays an input through a track, or the pair from it on. A negative one ends that. Inputs that are not there are silent.
+    void setMonitor(int track, int input = 0, bool pair = false) noexcept {
+        if (track >= 0 && track < kMaxTracks) mMonitors[static_cast<size_t>(track)].store(input < 0 || input >= kMaxInputs ? 0 : pair ? -1 - input : 1 + input, std::memory_order_relaxed);
+    }
+    // Which inputs are captured, up to kMaxInputs of them. Call while nothing is recorded.
+    void capture(const std::vector<int>& inputs) noexcept;
+    // Input captured since a Play event that asked for it, a sample for each of those in every frame. One reader at a time.
     SampleRing& recorded() noexcept { return mRecorded; }
     bool recording() const noexcept { return mRecordingOut.load(std::memory_order_acquire); }
 
@@ -222,7 +227,7 @@ private:
     void adoptArrangement() noexcept;
     void adoptNeural() noexcept;
     int runDueEvents(int maxFrames) noexcept;
-    void renderBlock(float* out, int frames, int channels, const float* input) noexcept;
+    void renderBlock(float* out, int frames, int channels, const float* input, int inputs) noexcept;
     void loadControls(double position) noexcept;
     void align(int frames, bool input) noexcept;
     const float* keyFor(int channel, int frames) noexcept;
@@ -232,7 +237,7 @@ private:
     SpscQueue<Event, 1024> mEvents;
     std::atomic<Arrangement*> mIncoming{nullptr};
     SpscQueue<Arrangement*, 16> mRetired;
-    SampleRing mRecorded{1 << 17};  // 2.7 s, far longer than the reader sleeps
+    SampleRing mRecorded{1 << 20};  // 22 s of one input or 0.7 s of 32, far longer than the reader sleeps
     SpscQueue<NeuralUnit*, 128> mRetiredNeural;
     std::array<Params, kChannels> mParams;
     std::atomic<double> mBpm{120.0}, mLoopStart{0.0}, mLoopEnd{0.0};
@@ -240,7 +245,10 @@ private:
     std::atomic<bool> mMetronome{true}, mLoop{false};
     std::atomic<float> mMasterGain{1.f};
 
-    std::atomic<int> mMonitor{-1};
+    std::array<std::atomic<int>, kMaxTracks> mMonitors{};  // 0 for none, 1 and up for an input, -1 and down for a pair
+    std::array<std::atomic<int>, kMaxInputs> mCapture{};
+    std::atomic<int> mCaptures{1};
+    std::array<float, kMaxBlock * kMaxInputs> mCaptured{};
 
     std::atomic<uint32_t> mRenders{0};  // odd while one is under way
     std::atomic<int> mStarved{0};

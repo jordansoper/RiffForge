@@ -7,6 +7,8 @@ internal object NativeDesktop {
     init { NativeEngine.isPlaying() }  // it loads the library, which has these too
 
     external fun devices(input: Boolean): Array<String>
+    /** How many inputs the chosen device has. */
+    external fun inputs(): Int
     /** Devices by name, or "" for what the system uses. [frames] is the size of a buffer, 0 for the usual. */
     external fun choose(output: String, input: String, frames: Int)
     /** The audio system in use. */

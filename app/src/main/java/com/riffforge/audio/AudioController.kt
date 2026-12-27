@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.AudioInput
 import com.riffforge.model.withFrozen
 import com.riffforge.model.sources
 import com.riffforge.model.SynthParam
@@ -157,9 +158,9 @@ object AudioController {
         send()
     }
 
-    /** An engine channel, and between which beats. */
-    @Volatile private var hushed: Triple<Int, Double, Double>? = null
-    private fun played(p: Project) = (performance?.invoke(p) ?: p).let { q -> hushed?.let { (slot, from, to) -> q.silenced(slot, from, to) } ?: q }
+    /** Engine channels, and between which beats. */
+    @Volatile private var hushed = emptyMap<Int, Pair<Double, Double>>()
+    private fun played(p: Project) = (performance?.invoke(p) ?: p).let { q -> hushed.entries.fold(q) { r, (slot, span) -> r.silenced(slot, span.first, span.second) } }
 
     /** Writes cells that were launched into the song on its way to the engine. */
     @Volatile private var performance: ((Project) -> Project)? = null
@@ -179,9 +180,8 @@ object AudioController {
         if (now != loop) { loop = now; NativeEngine.setLoop(now.first, now.second, now.third) }
     }
 
-    /** Leaves out what one channel has between two beats. It can still be played live: it is being recorded over. */
-    fun hush(slot: Int?, from: Double = Double.NEGATIVE_INFINITY, to: Double = Double.POSITIVE_INFINITY) {
-        val new = slot?.let { Triple(it, from, to) }
+    /** Leaves out what channels have between two beats. It can still be played live: it is being recorded over. */
+    fun hush(new: Map<Int, Pair<Double, Double>>) {
         if (new == hushed) return
         hushed = new
         send()
@@ -321,16 +321,19 @@ object AudioController {
 
     // --- Input and recording --------------------------------------------------------------
 
-    /** Opens the microphone or interface, playing it through [monitor] if that is not null. Needs the permission. */
-    suspend fun setInput(on: Boolean, monitor: Int?): Boolean = withContext(streamDispatcher) {
-        NativeEngine.setMonitor(monitor ?: -1)
-        NativeEngine.setInput(on)
+    private var listening = emptySet<Int>()  // touched only on [streamDispatcher]
+    /** Opens so many [channels] of the microphone or interface, playing them through the engine channels in [monitors]. Needs the permission. */
+    suspend fun setInput(on: Boolean, monitors: Map<Int, AudioInput>, channels: Int): Boolean = withContext(streamDispatcher) {
+        (listening - monitors.keys).forEach { NativeEngine.setMonitor(it, -1, false) }
+        monitors.forEach { (slot, i) -> NativeEngine.setMonitor(slot, i.first, i.stereo) }
+        listening = monitors.keys.toSet()
+        NativeEngine.setInput(on, channels)
     }
 
-    /** Plays from [from], and writes the input to a file from [begin] until [end] or until playback stops. Returns an error message, or null once it is running. */
-    suspend fun startRecording(file: File, from: Double, countIn: Double, begin: Double = from, end: Double = Double.MAX_VALUE): String? = withContext(streamDispatcher) {
-        if (!NativeEngine.setInput(true)) return@withContext "No audio input is available."
-        NativeEngine.startRecording(file.path) ?: null.also { NativeEngine.play(from, countIn, true, begin, end); midi?.follow() }
+    /** Plays from [from], and writes inputs to [files] from [begin] until [end] or until playback stops. Returns an error message, or null once it is running. */
+    suspend fun startRecording(files: Map<File, AudioInput>, channels: Int, from: Double, countIn: Double, begin: Double = from, end: Double = Double.MAX_VALUE): String? = withContext(streamDispatcher) {
+        if (!NativeEngine.setInput(true, channels)) return@withContext "No audio input is available."
+        NativeEngine.startRecording(files.keys.map { it.path }.toTypedArray(), files.values.map { it.first or if (it.stereo) 256 else 0 }.toIntArray()) ?: null.also { NativeEngine.play(from, countIn, true, begin, end); midi?.follow() }
     }
 
     suspend fun finishRecording(): String? = withContext(streamDispatcher) { NativeEngine.stopTransport(); NativeEngine.finishRecording() }
@@ -416,7 +419,7 @@ object AudioController {
 
     /** Null while no stream is open. */
     suspend fun stats(): StreamStats? = withContext(streamDispatcher) {
-        val v = DoubleArray(12)
+        val v = DoubleArray(13)
         NativeEngine.readStats(v)
         if (v[0] == 0.0) null else StreamStats(
             sampleRate = v[0].toInt(),

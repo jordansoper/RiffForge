@@ -29,12 +29,17 @@ fun NoNotes(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
 @Composable
 fun AudioInput(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
     val microphone = rememberMicrophone(vm)
-    val on = vm.monitored == track.id
+    val on = track.id in vm.monitored
     var choosing by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize().background(Studio.Window).padding(20.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Text("Plug in a guitar interface or use the microphone, then press Record.", textAlign = TextAlign.Center)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextToggle(if (on) "Listening to input" else "Listen to input", "Hear the input through ${track.name}'s plug-ins", on, { if (on) vm.monitor(null) else microphone { vm.monitor(track.id) } }, active = Studio.Cycle, height = 44.dp, padding = 14.dp)
+            InputChoice(vm, track)
+            val armed = track.id in vm.armed
+            TextToggle(if (armed) "Armed" else "Arm", "Record on ${track.name} whichever track is selected", armed, { vm.arm(track.id) }, active = Studio.Record, height = 44.dp, padding = 14.dp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextToggle(if (on) "Listening to input" else "Listen to input", "Hear the input through ${track.name}'s plug-ins", on, { if (on) vm.monitor(track.id, false) else microphone { vm.monitor(track.id) } }, active = Studio.Cycle, height = 44.dp, padding = 14.dp)
             if (vm.region?.clip != null) TextToggle("‹ Region", "Show the region", false, { vm.showInput = false }, height = 44.dp, padding = 14.dp)
             TextToggle("Add audio file", "Add an audio file to ${track.name}", false, { choosing = true }, height = 44.dp, padding = 14.dp)
         }
@@ -48,6 +53,23 @@ fun AudioInput(vm: DawViewModel, track: Track, modifier: Modifier = Modifier) {
         }
     }
     if (choosing) AudioPicker(vm, "Add audio", null, { choosing = false }) { vm.placeAudio(it!!) }
+}
+
+/** What a track is recorded from. */
+@Composable
+private fun InputChoice(vm: DawViewModel, track: Track) {
+    var open by remember { mutableStateOf(false) }
+    var choices by remember { mutableStateOf(emptyList<AudioInput>()) }
+    LaunchedEffect(open) { if (open) choices = vm.inputs().choices }
+    Box {
+        TextToggle("${track.input.label} ▾", "Input of ${track.name}: ${track.input.label}", false, { open = true }, height = 44.dp, padding = 14.dp)
+        DropdownMenu(open, { open = false }) {
+            // One that is not plugged in now may be the right one later.
+            (choices + track.input).distinct().forEach { i ->
+                MenuItem((if (i == track.input) "✓ " else "") + i.label + if (choices.isNotEmpty() && i !in choices) " (not there)" else "") { open = false; vm.setTrack(null, track.id) { it.copy(input = i) } }
+            }
+        }
+    }
 }
 
 /** Chooses a file from the library, or imports one. [current] can be cleared, which gives null. */

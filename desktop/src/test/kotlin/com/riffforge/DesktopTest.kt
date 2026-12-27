@@ -56,6 +56,7 @@ class DesktopTest {
     private fun until(seconds: Int, f: () -> Boolean) {
         val end = System.nanoTime() + seconds * 1_000_000_000L
         while (!f()) { assertTrue("in time", System.nanoTime() < end); app.mainClock.advanceTimeByFrame(); Thread.sleep(5) }
+        app.runOnUiThread {}  // whatever made it so has finished
     }
 
     private fun show() {

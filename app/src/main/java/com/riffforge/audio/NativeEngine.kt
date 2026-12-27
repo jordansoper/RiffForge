@@ -79,9 +79,10 @@ internal object NativeEngine {
     external fun transients(path: String): DoubleArray?
     external fun pitches(path: String): FloatArray?
 
-    external fun setInput(on: Boolean): Boolean
-    external fun setMonitor(track: Int)
-    external fun startRecording(path: String): String?
+    external fun setInput(on: Boolean, channels: Int): Boolean
+    /** A negative [input] ends it; with [pair] the next one is its right side. */
+    external fun setMonitor(track: Int, input: Int, pair: Boolean)
+    external fun startRecording(paths: Array<String>, inputs: IntArray): String?
     external fun finishRecording(): String?
 
     external fun createOffline(): Long

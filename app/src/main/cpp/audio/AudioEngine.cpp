@@ -14,7 +14,7 @@
 
 namespace riff {
 namespace {
-std::shared_ptr<oboe::AudioStream> openInput(int rate) {
+std::shared_ptr<oboe::AudioStream> openInput(int rate, int channels) {
     oboe::AudioStreamBuilder builder;
     std::shared_ptr<oboe::AudioStream> stream;
     const auto result = builder.setDirection(oboe::Direction::Input)
@@ -23,13 +23,13 @@ std::shared_ptr<oboe::AudioStream> openInput(int rate) {
         ->setSharingMode(oboe::SharingMode::Exclusive)  // falls back to Shared by itself
         ->setInputPreset(oboe::InputPreset::VoicePerformance)  // the preset meant for live monitoring
         ->setFormat(oboe::AudioFormat::Float)->setFormatConversionAllowed(true)
-        ->setChannelCount(oboe::ChannelCount::Mono)->setChannelConversionAllowed(true)
+        ->setChannelCount(channels)->setChannelConversionAllowed(channels == 1)  // several have to be the real ones
         ->setSampleRate(rate)
         ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
         ->openStream(stream);
     if (result == oboe::Result::OK) return stream;
-    LOGE("Input open failed: %s", oboe::convertToText(result));
-    return nullptr;
+    LOGE("Input open failed with %d channels: %s", channels, oboe::convertToText(result));
+    return channels > 1 ? openInput(rate, 1) : nullptr;
 }
 }  // namespace
 
@@ -76,10 +76,11 @@ bool AudioEngine::openLocked() {
         mCore.prepare(mRate);
     }
 
-    if (mWantInput && (mInput = openInput(mStream->getSampleRate()))) {
+    if (mWantInput && (mInput = openInput(mStream->getSampleRate(), mWantChannels))) {
         if (mInput->requestStart() != oboe::Result::OK) { mInput->close(); mInput.reset(); }
     }
-    mInputBlock.assign(static_cast<size_t>(std::max(8192, mStream->getBufferCapacityInFrames())), 0.f);
+    mInputs = mInput ? std::max(1, mInput->getChannelCount()) : 1;
+    mInputBlock.assign(static_cast<size_t>(std::max(8192, mStream->getBufferCapacityInFrames()) * mInputs), 0.f);
     mInputSettle = 20;
     mInputFailed = false;
 
@@ -112,10 +113,12 @@ void AudioEngine::closeInputLocked() {
     mInput.reset();
 }
 
-bool AudioEngine::setInput(bool on) {
+bool AudioEngine::setInput(bool on, int channels) {
     std::lock_guard lock(mStreamLock);
-    if (on != mWantInput || (on && !mInput)) {
+    channels = mCore.recording() ? mWantChannels : std::clamp(channels, 1, EngineCore::kMaxInputs);
+    if (on != mWantInput || (on && (!mInput || channels != mWantChannels))) {
         mWantInput = on;
+        mWantChannels = channels;
         closeLocked();
         if (mWantRunning) openLocked();
     }
@@ -157,7 +160,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
     flushDenormals();
     mTuner->tune();
     const auto begin = std::chrono::steady_clock::now();
-    mCore.render(static_cast<float*>(data), frames, stream->getChannelCount(), readInput(frames));
+    mCore.render(static_cast<float*>(data), frames, stream->getChannelCount(), readInput(frames), mInputs);
     const std::chrono::duration<float> spent = std::chrono::steady_clock::now() - begin;
     const float load = spent.count() * static_cast<float>(stream->getSampleRate()) / static_cast<float>(std::max(frames, 1));
     const float before = mLoad.load(std::memory_order_relaxed);
@@ -167,17 +170,17 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
 
 // Audio thread. Never waits: what has not arrived yet becomes silence.
 const float* AudioEngine::readInput(int32_t frames) noexcept {
-    if (!mInput || mInputFailed.load(std::memory_order_relaxed) || frames > static_cast<int32_t>(mInputBlock.size())) return nullptr;
+    if (!mInput || mInputFailed.load(std::memory_order_relaxed) || frames * mInputs > static_cast<int32_t>(mInputBlock.size())) return nullptr;
     float* in = mInputBlock.data();
     if (mInputSettle > 0) {  // empty the queue that built up while starting, or it stays as latency
         --mInputSettle;
         for (int i = 0; i < 64; ++i) { const auto r = mInput->read(in, frames, 0); if (!r || r.value() < frames) break; }
-        std::fill_n(in, frames, 0.f);
+        std::fill_n(in, frames * mInputs, 0.f);
         return in;
     }
     const auto got = mInput->read(in, frames, 0);
     if (!got) { mInputFailed.store(true, std::memory_order_relaxed); return nullptr; }
-    std::fill(in + got.value(), in + frames, 0.f);
+    std::fill(in + got.value() * mInputs, in + frames * mInputs, 0.f);
     return in;
 }
 
@@ -230,6 +233,7 @@ StreamStats AudioEngine::stats() {
     s.load = mLoad.load(std::memory_order_relaxed);
     s.starved = mCore.starved();
     s.input = mInput != nullptr;
+    s.inputs = mInput ? mInputs : 0;
     if (mInput) if (auto l = mInput->calculateLatencyMillis()) s.inputLatencyMs = l.value();
     if (auto l = mStream->calculateLatencyMillis()) s.latencyMs = l.value();
     return s;

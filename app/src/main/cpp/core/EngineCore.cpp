@@ -694,7 +694,13 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
 
 // --- Audio ------------------------------------------------------------------------
 
-void EngineCore::render(float* out, int frames, int channels, const float* input) noexcept {
+void EngineCore::capture(const std::vector<int>& inputs) noexcept {
+    const int n = std::min(static_cast<int>(inputs.size()), kMaxInputs);
+    for (int i = 0; i < n; ++i) mCapture[static_cast<size_t>(i)].store(inputs[static_cast<size_t>(i)], kRelaxed);
+    mCaptures.store(n, kRelaxed);  // the Play event that follows makes these known to the audio thread
+}
+
+void EngineCore::render(float* out, int frames, int channels, const float* input, int inputs) noexcept {
     mRenders.fetch_add(1);
     adoptArrangement();
     adoptNeural();
@@ -705,9 +711,9 @@ void EngineCore::render(float* out, int frames, int channels, const float* input
 
     while (frames > 0) {
         const int n = std::min(frames, kMaxBlock);
-        renderBlock(out, n, channels, input);
+        renderBlock(out, n, channels, input, inputs);
         out += n * channels;
-        if (input) input += n;
+        if (input) input += n * inputs;
         frames -= n;
         mRendered += n;
     }
@@ -774,12 +780,11 @@ void EngineCore::align(int frames, bool input) noexcept {
         own[c] = mChannels[c].fx.latency(mChannels[c].chain);
         if (c < kMaxTracks) tracks = std::max(tracks, own[c]); else if (c < kMasterChannel) buses = std::max(buses, own[c]);
     }
-    const int monitor = input ? mMonitor.load(kRelaxed) : -1;
     for (int c = 0; c < kChannels; ++c) {
         auto& ch = mChannels[c];
         const bool track = c < kMaxTracks;
         if (track && mByHand[c].any()) ch.touched = static_cast<int>(mSampleRate * 2.f);
-        const bool live = !playing || c == monitor || ch.touched > 0;
+        const bool live = !playing || (input && track && mMonitors[c].load(kRelaxed) != 0) || ch.touched > 0;
         ch.touched = std::max(0, ch.touched - frames);
         ch.live = live;
         ch.arrival = !playing || track ? 0 : c < kMasterChannel ? tracks : tracks + buses;
@@ -907,7 +912,7 @@ void EngineCore::processChannel(int c, int frames, float* mixL, float* mixR) noe
     if (far) { std::copy_n(outL, frames, ch.left.data()); std::copy_n(outR, frames, ch.right.data()); }
 }
 
-void EngineCore::renderBlock(float* out, int frames, int channels, const float* input) noexcept {
+void EngineCore::renderBlock(float* out, int frames, int channels, const float* input, int inputs) noexcept {
     for (auto& c : mChannels) {
         std::fill_n(c.left.begin(), frames, 0.f);
         std::fill_n(c.right.begin(), frames, 0.f);
@@ -922,15 +927,25 @@ void EngineCore::renderBlock(float* out, int frames, int channels, const float* 
         // Once begun a take runs on through the cycle, one pass after another.
         if (mRecording && mTransport.playing() && mTransport.framesUntil(mRecordFrom) <= 0.0) mCapturing = true;
         if (mCapturing && mTransport.playing() && mTransport.framesUntil(mRecordTo) <= 0.0) mRecording = mCapturing = false;
-        if (input && mCapturing) mRecorded.push(input + pos, static_cast<size_t>(n));
+        if (input && mCapturing) {
+            const int count = mCaptures.load(kRelaxed);
+            for (int k = 0; k < count; ++k) {
+                const int from = mCapture[static_cast<size_t>(k)].load(kRelaxed);
+                for (int i = 0; i < n; ++i) mCaptured[static_cast<size_t>(i * count + k)] = from >= 0 && from < inputs ? input[(pos + i) * inputs + from] : 0.f;
+            }
+            mRecorded.push(mCaptured.data(), static_cast<size_t>(n * count));
+        }
         mTransport.advance(n);
         pos += n;
     }
-    const int monitor = mMonitor.load(kRelaxed);
-    if (input && validTrack(monitor)) {
-        auto& ch = mChannels[monitor];
+    if (input) for (int t = 0; t < kMaxTracks; ++t) {
+        const int m = mMonitors[t].load(kRelaxed);
+        if (m == 0) continue;
+        const int left = std::abs(m) - 1, right = m < 0 ? left + 1 : left;
+        auto& ch = mChannels[t];
         ch.idleFrames = 0;
-        for (int i = 0; i < frames; ++i) { ch.left[i] += input[i]; ch.right[i] += input[i]; }
+        if (left < inputs) for (int i = 0; i < frames; ++i) ch.left[i] += input[i * inputs + left];
+        if (right < inputs) for (int i = 0; i < frames; ++i) ch.right[i] += input[i * inputs + right];
     }
 
     // Expression comes before the effects, as a volume pedal does.

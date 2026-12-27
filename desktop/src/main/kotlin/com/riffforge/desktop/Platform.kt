@@ -1,5 +1,6 @@
 package com.riffforge.platform
 
+import com.riffforge.audio.Inputs
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,6 +105,9 @@ class Host {
     fun assets(dir: String): List<String> = File(assets, dir).list().orEmpty().toList()
     /** The recordings of an instrument, mapped rather than read. */
     fun pack(name: String): ByteBuffer = RandomAccessFile(File(assets, "instruments/$name.pack"), "r").use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, it.length()) }
+
+    /** What there is to record from. All of it is always opened. */
+    fun inputs() = Inputs(NativeDesktop.inputs(), true)
 
     fun name(ref: FileRef): String? = ref.name
     fun read(ref: FileRef): InputStream = ref.inputStream()

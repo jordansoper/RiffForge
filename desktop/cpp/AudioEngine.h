@@ -20,6 +20,7 @@ struct StreamStats {
     double latencyMs = -1.0, inputLatencyMs = -1.0;
     double load = 0.0;  // share of each callback spent rendering
     int starved = 0;    // see EngineCore
+    int inputs = 0;
 };
 
 // Plays the engine through WASAPI, Core Audio, PulseAudio, JACK or ALSA. The Android app has a class of the same
@@ -32,8 +33,8 @@ public:
     void stop();
     bool post(const Event& e);
     void setArrangement(Arrangement next);
-    // Opens or closes the input. Restarts the stream, so there is a short gap. Returns whether input is available.
-    bool setInput(bool on);
+    // Opens or closes the input, with all the channels it has whatever `channels` says. Restarts the stream, so there is a short gap. Returns whether input is available.
+    bool setInput(bool on, int channels);
     Recorder& recorder() { return mRecorder; }
     // Loads a capture or impulse response; an empty path unloads. Slow. Throws std::exception.
     void loadNeural(int channel, NeuralUnit::Kind kind, const std::filesystem::path& path);
@@ -44,6 +45,8 @@ public:
 
     // --- Only here: a desktop has devices to choose from ---
     std::vector<std::string> devices(bool input);
+    // How many inputs the chosen device has.
+    int inputs();
     // By name; an empty one is whatever the system uses. `frames` is the size of each buffer, 0 for the usual.
     void choose(const std::string& output, const std::string& input, int frames);
     const char* system();
@@ -68,6 +71,7 @@ private:
     bool mHasContext = false;
     std::unique_ptr<ma_device> mDevice;
     bool mInput = false;       // whether the open device has one
+    int mInputs = 1;
     bool mWantInput = false, mWantRunning = false;
     std::string mOutputName, mInputName;
     int mFrames = kUsualFrames;

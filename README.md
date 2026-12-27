@@ -284,6 +284,9 @@ Export runs the same `EngineLink` against a second engine, so a mix is saved by 
 
 ## Recording
 
+- **Several inputs at once:** *R* on an audio track arms it. *Record* takes every armed track, or the selected one if none is armed. A selected instrument is recorded together with the armed tracks. Each track has its own input, or a pair of them in stereo, chosen on its *Editor* page, and can be listened to by itself.
+- On Android a USB interface is opened with the inputs it reports, up to 32. The microphones of the device are opened as one unless a second is asked for.
+
 Takes are recorded dry, so plug-ins can change afterwards. A clip starts late by the output latency plus the input latency that Android reports, plus what plug-ins hold the song back, which lines it up with what the player heard. If a device reports these wrongly, takes will sit early or late.
 
 ## Playing techniques

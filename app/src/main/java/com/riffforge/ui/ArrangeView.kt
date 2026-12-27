@@ -101,10 +101,10 @@ fun ArrangeView(vm: DawViewModel, compact: Boolean, onOpenRegion: () -> Unit, mo
             Box(Modifier.weight(1f).height(max(row * vm.lines.size, with(density) { tall.toDp() }))) { Lanes(vm, view, onOpenRegion) { width = it }; Box(Modifier.fillMaxWidth().height(row * vm.lines.size)) {
                 if (vm.automating) AutomationLanes(vm, view)
                 Canvas(Modifier.fillMaxSize().clipToBounds()) {
-                    vm.takeFrom?.let { (id, from) ->
+                    vm.takeFrom?.let { (ids, from) -> ids.forEach { id ->
                         val i = vm.lines.indexOfFirst { it.id == id }; val x = view.x(from); val h = row.toPx()
                         if (i >= 0 && vm.live.beat > from) drawRoundRect(Studio.Record.copy(alpha = 0.45f), Offset(x, i * h + 2f), Size(view.x(min(vm.live.beat, vm.takeTo)) - x, h - 5f), CornerRadius(6.dp.toPx()))
-                    }
+                    } }
                     playhead(view, vm.live, vm.recording)
                 }
             } }
@@ -173,7 +173,7 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (t.frozen != null) Icon(painterResource(R.drawable.ic_freeze), "${t.name} is frozen", Modifier.size(16.dp), tint = Studio.Cycle)
-                if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t) }
+                if (short) Row(Modifier.padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp)) { MuteSolo(vm, t); if (!compact) ArmToggle(vm, t) }
                 if (t.instrument.isTrack) Box {
                     // With no room for it, holding the track still opens the menu.
                     if (!short || !compact) Box(Modifier.size(32.dp).clickable { menu = true }.semantics { contentDescription = "${t.name} options" }, Alignment.Center) {
@@ -185,6 +185,7 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
             if (vm.automating) AutomationTarget(vm, t, Modifier.fillMaxWidth().padding(end = 6.dp))
             else if (!short) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 MuteSolo(vm, t)
+                ArmToggle(vm, t)
                 if (!compact) {
                     MiniFader(t.gain, color, "${t.name} volume", { g -> vm.setControl(t, null to VolumeParam, g, "gain${t.id}") }, Modifier.weight(1f).padding(horizontal = 6.dp),
                         shown = { vm.shown(t, null to VolumeParam) }, onTouch = { vm.touchControl(t, null to VolumeParam, it) })
@@ -198,6 +199,12 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
 fun MuteSolo(vm: DawViewModel, t: Track) {
     TextToggle("M", "Mute ${t.name}", t.muted, { vm.setTrack(null, t.id) { it.copy(muted = !it.muted) } }, active = Studio.Mute, height = 28.dp)
     if (t.instrument.isTrack) TextToggle("S", "Solo ${t.name}", t.soloed, { vm.setTrack(null, t.id) { it.copy(soloed = !it.soloed) } }, active = Studio.Solo, height = 28.dp)
+}
+
+/** Whether an audio track is recorded even while another is selected. */
+@Composable
+private fun ArmToggle(vm: DawViewModel, t: Track) {
+    if (t.instrument == Instrument.Audio) TextToggle("R", "Arm ${t.name} for recording", t.id in vm.armed, { vm.arm(t.id) }, active = Studio.Record, height = 28.dp)
 }
 
 /** Upper strip sets the cycle range; the lower strip moves the playhead. */
