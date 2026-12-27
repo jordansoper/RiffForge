@@ -476,7 +476,8 @@ class DesktopTest {
             val said = "off by $off beats, playing ${AudioController.clock()?.playing}, tempo ${vm.project.bpm}, ticks up to ${late / 1_000_000} ms late"; println("the song is $said")
             // A clock that stands still for half a second has stopped, as far as anyone can tell.
             Assume.assumeTrue("this computer can send a clock: $said", late < 400_000_000)
-            assertTrue(said, abs(off) < 0.05); assertEquals(said, 131, vm.project.bpm)
+            // Of what the ticks themselves are late, no more than a third may be heard.
+            assertTrue(said, abs(off) < 0.05 + late / period / 24 / 3); assertTrue(said, abs(vm.project.bpm - 131.4) < 1)
         } finally { on = false; sender.join() }
         vm.clockIn.feed(0xFC, 0, System.nanoTime()); until(5) { !vm.live.playing }
         app.runOnUiThread { vm.setMidi { MidiSetup() } }

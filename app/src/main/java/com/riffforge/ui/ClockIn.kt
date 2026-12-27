@@ -25,6 +25,7 @@ class ClockIn(private val vm: DawViewModel, private val scope: CoroutineScope) {
     private var began = 0L
     private var jumped = 0L
     private var steady = 0
+    private var sum = 0.0
     @Volatile private var job: Job? = null
 
     fun enable(on: Boolean) { enabled = on; if (!on) { job?.cancel(); job = null; end() } }
@@ -80,7 +81,8 @@ class ClockIn(private val vm: DawViewModel, private val scope: CoroutineScope) {
     private fun keepTempo(bpm: Double) {
         val p = vm.project
         val off = p.tempoChanges.isEmpty() && abs(bpm - p.bpm) > 0.6 && bpm.roundToInt() in 20..400
-        steady = if (off) steady + 1 else 0
-        if (steady > 40) { steady = 0; vm.edit("clock") { it.copy(bpm = bpm.roundToInt()) } }
+        if (off) { steady++; sum += bpm } else { steady = 0; sum = 0.0 }
+        // The average, as a single reading may be a little out.
+        if (steady > 40) { val even = (sum / steady).roundToInt(); steady = 0; sum = 0.0; if (even != p.bpm) vm.edit("clock") { it.copy(bpm = even) } }
     }
 }
