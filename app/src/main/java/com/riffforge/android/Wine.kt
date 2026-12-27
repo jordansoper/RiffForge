@@ -3,6 +3,9 @@ package com.riffforge.platform
 import android.annotation.SuppressLint
 import android.content.Context
 import android.system.Os
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -26,6 +29,8 @@ object Wine {
     val own by lazy { File(home, "x64") }
     val added by lazy { File(context!!.filesDir, "plugins").apply { mkdirs() } }
     val wires by lazy { File(context!!.noBackupFilesDir, "wires").apply { mkdirs() } }
+    /** Where installers put plug-ins: for everyone, and for one user. */
+    val installed get() = listOf("Program Files/Common Files", "users/player/AppData/Local/Programs/Common").map { File(prefix, "drive_c/$it") }
     val log by lazy { File(context!!.cacheDir, "wine.log") }
 
     fun begin(c: Context) {
@@ -33,7 +38,8 @@ object Wine {
         context = c.applicationContext
         loader = context!!.applicationInfo.nativeLibraryDir?.let { File(it, "libwine.so") }?.takeIf { it.exists() }
         if (loader == null) return
-        log.delete(); wires.listFiles()?.forEach { it.delete() }  // of a run that was cut short
+        log.delete(); WineScreen.begin(context!!)
+        wires.listFiles()?.forEach { it.delete() }  // of a run that was cut short
     }
 
     private val made get() = context!!.packageManager.getPackageInfo(context!!.packageName, 0).lastUpdateTime.toString()
@@ -44,7 +50,9 @@ object Wine {
     fun unpack(report: (Float) -> Unit) {
         if (unpacked) return
         stop()
-        home.deleteRecursively()
+        // What the player installed stays, and so does what Windows knows of it.
+        val kept = runCatching { File(prefix, "kind").readText() == Kind }.getOrDefault(false)
+        if (kept) { mark.delete(); listOf("lib", "share", "x64").forEach { File(home, it).deleteRecursively() } } else home.deleteRecursively()
         val size = context!!.assets.openFd("wine.zip").use { it.length }.toFloat()
         var links = ""
         Counted(context!!.assets.open("wine.zip")).let { raw ->
@@ -52,8 +60,10 @@ object Wine {
                 while (true) {
                     val e = zip.nextEntry ?: break
                     if (e.isDirectory) { File(home, e.name).mkdirs(); continue }
+                    if (kept && e.name.startsWith("prefix/") && e.name.endsWith(".reg")) continue
                     if (e.name == "links") { links = zip.readBytes().decodeToString(); continue }
                     val f = File(home, e.name); f.parentFile!!.mkdirs()
+                    if (kept) f.delete()  // it may be a link to another
                     f.outputStream().use { zip.copyTo(it, 1 shl 16) }
                     if (!e.name.startsWith("prefix/")) f.setReadOnly()  // Android wants that of code
                     report(raw.count / size)
@@ -61,9 +71,13 @@ object Wine {
             }
         }
         // Where one file is to stand for another: "<link>\t<to what>".
-        for (l in links.lineSequence().filter { '\t' in it }) { val (at, to) = l.split('\t'); File(home, at).let { it.parentFile!!.mkdirs(); Os.symlink(to, it.path) } }
+        for (l in links.lineSequence().filter { '\t' in it }) { val (at, to) = l.split('\t'); File(home, at).let { it.parentFile!!.mkdirs(); it.delete(); Os.symlink(to, it.path) } }
+        File(prefix, "kind").writeText(Kind)
         mark.writeText(made)
     }
+    /** Of the folder that Windows has. Another cannot be brought up to date, and is made anew. */
+    private const val Kind = "2"
+
     private class Counted(private val from: InputStream) : InputStream() {
         var count = 0L; private set
         override fun read() = from.read().also { if (it >= 0) count++ }
@@ -78,13 +92,14 @@ object Wine {
             val unix = "$home/lib/wine/aarch64-unix"
             putAll(mapOf("PATH" to "/system/bin", "ANDROID_ROOT" to "/system", "ANDROID_DATA" to "/data", "HOME" to home.path, "USER" to "player", "TMPDIR" to context!!.cacheDir.path, "LD_LIBRARY_PATH" to unix,
                 "WINEPREFIX" to prefix.path, "WINESERVER" to server.path, "WINEANDROIDNLS" to "$home/share/wine/nls", "WINENTDLL" to "$unix/ntdll.so", "WINEANDROIDLOADER" to loader!!.path, "WINEDEBUG" to "err+all,fixme-all"))
+            WineScreen.path?.let { put("RIFFSCREEN", it) }
         }
     }
 
-    /** Starts the host for plug-ins with these words. Those that are paths are turned into what Windows calls them. */
-    fun program(vararg words: String): ProcessBuilder {
+    /** Starts the host for plug-ins with these words, or without [host] the program that is the first. Those that are paths are turned into what Windows calls them. */
+    fun program(vararg words: String, host: Boolean = true): ProcessBuilder {
         keep()
-        return ProcessBuilder(listOf(loader!!.path) + (listOf("$own/riffforge-plugin.exe") + words).map(::windows)).at()
+        return ProcessBuilder(listOf(loader!!.path) + (if (host) listOf("$own/riffforge-plugin.exe") + words else words.toList()).map(::windows)).at()
     }
     internal fun windows(word: String) = if (word.startsWith("/")) "Z:" + word.replace('/', '\\') else word
 
@@ -97,6 +112,42 @@ object Wine {
         if (!File(prefix, "system.reg").exists()) return
         try { ProcessBuilder(server.path, "-k").at().start().waitFor(5, TimeUnit.SECONDS) } catch (e: IOException) { logError("Wine's server did not stop", e) }
     }
+
+    // --- Installers ------------------------------------------------------------------------------------------------
+
+    /** What is being done, in words. Null when no installer runs. */
+    var installing by mutableStateOf<String?>(null); private set
+
+    /** Runs an installer until it ends. The player answers it in its windows. Slow. Throws with a readable message. */
+    fun install(host: Host, ref: FileRef) {
+        if (installing != null) throw IOException("Another installer is running.")
+        val name = (host.name(ref) ?: "setup.exe").replace(Regex("[^\\w .()-]"), "_")
+        installing = "Copying $name…"
+        val at = File(home, "install").apply { deleteRecursively(); mkdirs() }
+        try {
+            val file = File(at, name)
+            host.read(ref).use { i -> file.outputStream().use { i.copyTo(it, 1 shl 16) } }
+            run("Installing $name", if (name.endsWith(".msi", true)) listOf("msiexec", "/i", file.path) else listOf(file.path))
+        } finally { installing = null; at.deleteRecursively() }
+    }
+    /** Shows Windows' list of what is installed, to take some away. */
+    fun uninstall() {
+        if (installing != null) throw IOException("An installer is running.")
+        try { run("Installed programs", listOf("uninstaller")) } finally { installing = null }
+    }
+    private fun run(what: String, words: List<String>) {
+        installing = what
+        val begun = System.nanoTime()
+        val said = program(*words.toTypedArray(), host = false).apply { environment()["RIFFINSTALL"] = "1" }.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start().waitFor()
+        while (installers().isNotEmpty()) Thread.sleep(500)  // some only start another
+        note("$what ended with $said")
+        if (said != 0 && System.nanoTime() - begun < 3e9.toLong()) throw IOException("It could not be started ($said).")
+    }
+    /** The processes that came of an installer. Windows' own stay, though it may have been the first to need them. */
+    private fun installers() = File("/proc").listFiles { f -> f.name.all(Char::isDigit) }.orEmpty().filter { f ->
+        try { "RIFFINSTALL=1" in File(f, "environ").readText().split('\u0000') && File(f, "cmdline").readText().let { it.isNotEmpty() && !it.contains("\\system32\\", true) } } catch (_: IOException) { false }
+    }.map { it.name.toInt() }
+    fun stopInstall() { installers().forEach(android.os.Process::killProcess) }
 
     /** Takes in a plug-in, or a zip with some. Slow. Throws with a readable message. */
     fun add(host: Host, ref: FileRef): String {
@@ -118,7 +169,7 @@ object Wine {
                     }
                     if (to.walk().none { it.extension.lowercase() in setOf("clap", "vst3") }) throw IOException("There is no VST3 or CLAP in that zip.")
                 }
-                else -> throw IOException("Choose a .vst3, a .clap, or a .zip with one. Installers (.exe) cannot be used.")
+                else -> throw IOException("Choose a .vst3, a .clap, a .zip with one, or an installer (.exe or .msi).")
             }
         } catch (e: IOException) { if (end == "zip") to.deleteRecursively(); throw e }
         return name

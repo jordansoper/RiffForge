@@ -19,6 +19,7 @@ fetch() {
   get mingw.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/$mingw/llvm-mingw-$mingw-ucrt-ubuntu-22.04-x86_64.tar.xz 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
   [ -d "$W/mingw" ] || { mkdir "$W/mingw.part"; tar xJf "$W/mingw.tar.xz" -C "$W/mingw.part" --strip-components=1; mv "$W/mingw.part" "$W/mingw"; }
   [ -d "$W/wine" ] || { mkdir "$W/wine.part"; tar xzf "$W/wine.tar.gz" -C "$W/wine.part" --strip-components=1; patch -d "$W/wine.part" -p1 < "$here/wine.patch"; mv "$W/wine.part" "$W/wine"; }
+  mkdir -p "$W/wine/dlls/wineriff.drv"; cp "$here"/driver/* "$W/wine/dlls/wineriff.drv/"
   [ -d "$W/FEX" ] || { git clone -q --depth 1 --branch $fex --recurse-submodules --shallow-submodules -j8 https://github.com/FEX-Emu/FEX "$W/FEX.part"; mv "$W/FEX.part" "$W/FEX"; }
 }
 paths() { export PATH="$W/mingw/bin:$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"; }
@@ -30,14 +31,19 @@ tools() {  # Wine builds with tools of its own, which run here
 }
 emulator() {
   step emulator; paths; cd "$W/FEX"
-  cmake -S . -B "$W/b-fex" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=Data/CMake/toolchain_mingw.cmake -DMINGW_TRIPLE=arm64ec-w64-mingw32 -DENABLE_LTO=False -DBUILD_TESTING=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False > "$W/fex.log" 2>&1
-  ninja -C "$W/b-fex" arm64ecfex >> "$W/fex.log" 2>&1
+  # One for 64-bit programs, one for 32-bit ones. Not with clang's preserve_all: for Windows it loses registers, which crashed programs that use the old
+  # floating point instructions (f2xm1, fyl2x, fsin).
+  one() {
+    cmake -S . -B "$W/$1" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=Data/CMake/toolchain_mingw.cmake -DMINGW_TRIPLE=$2 -DENABLE_LTO=False -DBUILD_TESTING=False -DENABLE_JEMALLOC_GLIBC_ALLOC=False -DHAS_CLANG_PRESERVE_ALL=FALSE > "$W/$1.log" 2>&1
+    ninja -C "$W/$1" $3 >> "$W/$1.log" 2>&1
+  }
+  one b-fex arm64ec-w64-mingw32 arm64ecfex; one b-fex32 aarch64-w64-mingw32 wow64fex
 }
 windows() {
   step wine; paths; mkdir -p "$W/b-wine"; cd "$W/b-wine"
   # Its own Android build would want Gradle, for a screen that this does without.
   [ -f Makefile ] || GRADLE=/bin/true CC=aarch64-linux-android29-clang AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip CFLAGS=-O2 CROSSCFLAGS=-O2 ../wine/configure --host=aarch64-linux-android \
-    --with-wine-tools="$W/b-tools" --enable-archs=arm64ec,aarch64 --disable-tests --disable-wineandroid.drv --prefix=/wine --exec-prefix=/wine \
+    --with-wine-tools="$W/b-tools" --enable-archs=arm64ec,aarch64,i386 --disable-tests --disable-wineandroid.drv --prefix=/wine --exec-prefix=/wine \
     --without-x --without-freetype --without-opengl --without-vulkan --without-gnutls --without-gstreamer --without-unwind --without-ffmpeg --without-cups --without-dbus > configure.log 2>&1
   local all=(loader/wine server/wineserver loader/wine.inf nls/all)
   for d in $(parts); do all+=("$d/all"); done
@@ -45,12 +51,13 @@ windows() {
 }
 parts() {
   sed '/^#/d' "$here/parts.txt" | xargs printf 'dlls/%s\n'
-  printf 'programs/%s\n' wineboot services winedevice explorer rundll32 svchost conhost cmd start plugplay rpcss reg regsvr32 control
+  printf 'programs/%s\n' wineboot services winedevice explorer rundll32 svchost conhost cmd start msiexec net sc icacls cacls attrib find findstr xcopy taskkill tasklist timeout cscript wscript uninstaller dllhost powershell runas where plugplay rpcss reg regsvr32 control
 }
 own() {  # RiffForge's host, and plug-ins to test with
   step own; paths; cd "$repo"; mkdir -p "$W/x64"
   local cxx="x86_64-w64-mingw32-g++-posix -std=c++20 -fvisibility=hidden -isystem desktop/cpp/third_party -static -s"
   $cxx -O2 -mwindows desktop/cpp/guest/{main,Wire,Clap,Vst3,DeskWin}.cpp -o "$W/x64/riffforge-plugin.exe" -lole32 -lavrt -luser32 -lshell32 &
+  $cxx -O2 -mwindows fex/screen.cpp -o "$W/x64/riffforge-screen.exe" &
   $cxx -O2 -shared desktop/cpp/guest/tests/TestPlugin.cpp -o "$W/x64/riffforge-test.clap" &
   $cxx -O3 -ffast-math -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load-x87.clap" &
   $cxx -O3 -msse4.2 -shared fex/plugins/Load.cpp -o "$W/x64/riffforge-load.clap" &  # without the old instructions that fast maths brings
@@ -61,13 +68,19 @@ own() {  # RiffForge's host, and plug-ins to test with
   cp "$W/x64/riffforge-test.clap" "$W/x64/riffforge-test.vst3"
 }
 collect() {
-  step collect; paths; local T="$W/tree"; rm -rf "$T"; mkdir -p "$T"/bin "$T"/lib/wine/aarch64-{unix,windows} "$T"/share/wine/{nls,fonts}; cd "$W/b-wine"
-  local f
-for f in $(parts); do for f in "$f"/aarch64-windows/*.{dll,exe,drv,sys,ocx}; do [ -f "$f" ] && aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/$(basename "$f")" "$f"; done; done
-  for f in $(parts); do for f in "$f"/*.so; do [ -f "$f" ] && llvm-strip -o "$T/lib/wine/aarch64-unix/$(basename "$f")" "$f"; done; done
+  step collect; paths; local T="$W/tree"; rm -rf "$T"; mkdir -p "$T"/bin "$T"/lib/wine/{aarch64-unix,aarch64-windows,i386-windows} "$T"/share/wine/{nls,fonts}; cd "$W/b-wine"
+  local d f a
+  for d in $(parts); do
+    for a in aarch64 i386; do for f in "$d/$a"-windows/*.{dll,exe,drv,sys,ocx,tlb,cpl}; do
+      [ -f "$f" ] || continue
+      if [[ $f = *.tlb ]]; then cp "$f" "$T/lib/wine/$a-windows/"; else ${a/i386/i686}-w64-mingw32-strip -o "$T/lib/wine/$a-windows/$(basename "$f")" "$f"; fi
+    done; done
+    for f in "$d"/*.so; do [ ! -f "$f" ] || llvm-strip -o "$T/lib/wine/aarch64-unix/$(basename "$f")" "$f"; done
+  done
   llvm-strip -o "$T/bin/wine" loader/wine; llvm-strip -o "$T/bin/wineserver" server/wineserver
-  cp loader/wine.inf "$T/share/wine/"; cp "$W"/wine/nls/*.nls "$T/share/wine/nls/"
-  # Wine looks for the emulator under the name it has on Windows.
+  cp loader/wine.inf "$T/share/wine/"; cp "$W"/wine/nls/*.nls "$T/share/wine/nls/"; cp "$W"/wine/fonts/*.ttf "$T/share/wine/fonts/"
+  # Wine looks for the emulators under the names they have on Windows.
   aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/xtajit64.dll" "$W/b-fex/Bin/libarm64ecfex.dll"
+  aarch64-w64-mingw32-strip -o "$T/lib/wine/aarch64-windows/xtajit.dll" "$W/b-fex32/Bin/libwow64fex.dll"
 }
 if [ $# = 0 ]; then fetch; own; tools; emulator; windows; collect; else for s; do $s; done; fi

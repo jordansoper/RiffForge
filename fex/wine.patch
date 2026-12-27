@@ -1,3 +1,13 @@
+--- a/configure
++++ b/configure
+@@ -23003,6 +23003,7 @@
+ wine_fn_config_makefile dlls/winepulse.drv enable_winepulse_drv
+ wine_fn_config_makefile dlls/wineusb.sys enable_wineusb_sys
+ wine_fn_config_makefile dlls/winevulkan enable_winevulkan
++wine_fn_config_makefile dlls/wineriff.drv enable_wineriff_drv
+ wine_fn_config_makefile dlls/winewayland.drv enable_winewayland_drv
+ wine_fn_config_makefile dlls/winex11.drv enable_winex11_drv
+ wine_fn_config_makefile dlls/winexinput.sys enable_winexinput_sys
 --- a/loader/main.c
 +++ b/loader/main.c
 @@ -31,6 +31,9 @@
@@ -51,9 +61,57 @@
  AddReg=\
      CurrentVersion,\
      Debugger,\
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -824,6 +824,10 @@
+ 
+     *attr = 0;
+ 
++#if defined(__i386__) || defined(__arm64ec__)
++    if (machine == IMAGE_FILE_MACHINE_ARM64) return S_OK;  /* as in IsWow64Process2 */
++    if (machine == IMAGE_FILE_MACHINE_AMD64) *attr |= KernelEnabled;
++#endif
+     for (unsigned int i = 0; machines[i].Machine; i++)
+     {
+         if (machines[i].Machine == machine)
+@@ -1046,7 +1050,12 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH IsWow64Process2( HANDLE process, USHORT *machine, USHORT *native_machine )
+ {
+-    return set_ntstatus( RtlWow64GetProcessMachines( process, machine, native_machine ));
++    if (!set_ntstatus( RtlWow64GetProcessMachines( process, machine, native_machine ))) return FALSE;
++#if defined(__i386__) || defined(__arm64ec__)
++    /* Installers for Intel stop when they see another processor. Theirs is emulated, and works. */
++    if (native_machine && *native_machine == IMAGE_FILE_MACHINE_ARM64) *native_machine = IMAGE_FILE_MACHINE_AMD64;
++#endif
++    return TRUE;
+ }
+ 
+ 
+--- a/dlls/ntdll/env.c
++++ b/dlls/ntdll/env.c
+@@ -78,6 +78,7 @@
+     if (!is_win64 && NtCurrentTeb()->WowTebOffset)
+     {
+         RtlWow64GetProcessMachines( GetCurrentProcess(), NULL, &machine );
++        if (machine == IMAGE_FILE_MACHINE_ARM64) machine = IMAGE_FILE_MACHINE_AMD64;  /* as in IsWow64Process2 */
+         RtlSetEnvironmentVariable( env, &arch6432_strW, get_machine_name( machine, &nameW ));
+     }
+     else RtlSetEnvironmentVariable( env, &arch6432_strW, NULL );
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -406,6 +406,10 @@
+@@ -250,7 +250,9 @@
+     int ret;
+ 
+     argv[0] = build_path( dir, name );
+-    ret = posix_spawn( pid, argv[0], NULL, NULL, argv, environ );
++    /* Android's posix_spawn() does not say that there is no such program */
++    if (access( argv[0], X_OK )) ret = errno;
++    else ret = posix_spawn( pid, argv[0], NULL, NULL, argv, environ );
+     free( argv[0] );
+     return ret;
+ }
+@@ -406,6 +408,10 @@
  #else
          wineloader = build_path( ntdll_dir, "wine" );
  #endif
@@ -122,7 +180,7 @@
  #define DESKTOP_ALL_ACCESS 0x01ff
  
 -static const WCHAR default_driver[] = L"mac,x11,wayland";
-+static const WCHAR default_driver[] = L"null";
++static const WCHAR default_driver[] = L"riff,null";
  
  static BOOL using_root = TRUE;
  

@@ -9,3 +9,12 @@ mmdevapi ksuser credui normaliz oledlg msacm32 dinput8 dinput xinput1_3 xinput1_
 tzres dhcpcsvc cabinet lz32 mscoree atl atl80 atl90 atl100 atl110 msxml3 msi riched20 msftedit msls31 sxs newdev wldp mscms msdmo dsound sfc sfc_os slc
 uiautomationcore directmanipulation bluetoothapis pdh wevtapi authz threadpoolwinrt mfplat mfreadwrite rtworkq hhctrl.ocx advpack actxprxy wevtsvc
 ntoskrnl.exe mountmgr.sys ndis.sys nsiproxy.sys hidclass.sys hidparse.sys
+# For the screen, for 32-bit programs, and for what installers ask for.
+wineriff.drv wow64 wow64win rstrtmgr cryptui cryptnet cryptdll schannel mscat32 mspatcha msdelta riched32 url olepro32 stdole2.tlb stdole32.tlb
+scrrun jscript vbscript wshom.ocx wldap32 ntdsapi taskschd fusion shdocvw
+# Others that plug-ins and installers ask for.
+jsproxy xmllite compstui d3d10 d3d10core odbccp32 odbc32 msxml msxml2 msxml6 glu32 ddraw d3d8 msctf msimsg ninput hnetcfg wbemprox wbemdisp wmiutils winsta wer sensapi mapi32 dispex hlink
+msisip explorerframe browseui vcomp90 vcomp100 vcomp110 vcomp120 vccorlib140 avifil32 msvfw32 msacm32.drv resutils magnification faultrep wintab32 msscript.ocx
+msvcr80 msvcp80 msvcr90 msvcp90 msvcr70 msvcr71 msvcp71 msvcp60
+scrobj apphelp amsi thumbcache cryptext softpub mssip32 mssign32 msasn1 inseng uianimation srclient websocket dciman32 atlthunk msvcirt msvcm80 msvcm90 crtdll oledb32 comsvcs itss
+windows.gaming.input windows.globalization windows.ui coremessaging geolocation clusapi netprofm fontsub t2embed wlanapi security

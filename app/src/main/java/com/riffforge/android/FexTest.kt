@@ -24,6 +24,9 @@ import com.riffforge.ui.WideDialog
 import com.riffforge.ui.theme.Studio
 import com.riffforge.ui.wideDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -107,6 +110,25 @@ internal object FexTest {
         }
     }
 
+    private val apart = CoroutineScope(SupervisorJob() + Dispatchers.Main)  // an installer goes on when the page is closed
+    /** Adds a plug-in, or runs an installer, for which the page makes room. */
+    fun take(host: Host, ref: FileRef, toast: (String) -> Unit) {
+        val installer = host.name(ref).orEmpty().lowercase().let { it.endsWith(".exe") || it.endsWith(".msi") }
+        apart.launch {
+            try {
+                if (installer) shown = false
+                val before = found()
+                withContext(Dispatchers.IO) { if (installer) Wine.install(host, ref) else Wine.add(host, ref) }
+                Guests.scan(); Guests.scanning.first { it == null }
+                val new = found() - before
+                toast(if (new.isEmpty()) "No new 64-bit VST3 or CLAP plug-in was found." else "Added: ${new.joinToString()}")
+            } catch (e: java.io.IOException) { toast(e.message ?: "$e") }
+            if (installer) shown = true
+        }
+    }
+    fun uninstall(toast: (String) -> Unit) { shown = false; apart.launch { try { withContext(Dispatchers.IO) { Wine.uninstall() } } catch (e: java.io.IOException) { toast(e.message ?: "$e") }; Guests.scan(); shown = true } }
+    private fun found() = Guests.list.value.files.flatMap { it.found }.map { it.name }.toSet()
+
     /** What the player hears later than without plug-ins, in milliseconds: what those hold back, and what the buffer grew by. */
     val delay get() = reading?.let { (delays + max(0, it.buffer - 2 * it.burst)) * 1000.0 / it.rate } ?: 0.0
     /** What stage 4 of the plan asks for. */
@@ -145,7 +167,7 @@ internal fun WithWine(app: @Composable () -> Unit) {
     var ready by remember { mutableStateOf(Wine.unpacked) }
     var done by remember { mutableFloatStateOf(0f) }
     var trouble by remember { mutableStateOf<String?>(null) }
-    if (ready) { app(); if (FexTest.shown) FexDialog { FexTest.shown = false }; return }
+    if (ready) { WithWindows(app); if (FexTest.shown) FexDialog { FexTest.shown = false }; return }
     LaunchedEffect(Unit) {
         try { withContext(Dispatchers.IO) { Wine.unpack { done = it } }; FexTest.shown = true; ready = true } catch (e: java.io.IOException) { logError("Wine was not unpacked", e); trouble = e.message ?: "$e" }
     }
@@ -176,13 +198,14 @@ internal fun FexDialog(onClose: () -> Unit) {
     val view = LocalView.current
     DisposableEffect(FexTest.running) { view.keepScreenOn = FexTest.running; onDispose { view.keepScreenOn = false } }
     val add = rememberOpen(FileKind.Capture) { ref ->
-        scope.launch { try { withContext(Dispatchers.IO) { Wine.add(host, ref) }; Guests.scan() } catch (e: java.io.IOException) { toast(e.message ?: "$e") } }
+        FexTest.take(host, ref, toast)
     }
     AlertDialog(
-        { if (!FexTest.running) onClose() }, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Windows plug-in test") },
+        { if (!FexTest.running) onClose() }, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Windows plug-ins") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                Text("Plays an instrument into an effect, both 64-bit Windows plug-ins, and measures whether this device keeps up. You should hear chords. Leave the app open while it runs.", color = Studio.Dim)
+                Text("Add 64-bit VST3 or CLAP plug-ins, or run their installers. An installer opens its own windows over RiffForge: a long touch is the right button, and two fingers scroll.", color = Studio.Dim)
+                Text("The test plays an instrument into an effect, and measures whether this device keeps up. You should hear chords. Leave the app open while it runs.", color = Studio.Dim)
                 Choice("Instrument", plays, found.filter { it.plays }, !FexTest.running) { plays = it }
                 Choice("Effect", effect, found.filter { !it.plays }, !FexTest.running) { effect = it }
                 scanning?.let { Text("Looking for plug-ins… $it", color = Studio.Dim) }
@@ -192,7 +215,8 @@ internal fun FexDialog(onClose: () -> Unit) {
                     if (FexTest.running) TextToggle("Stop", "Stop the test", true, { job?.cancel() }, height = 40.dp, padding = 14.dp)
                     else {
                         if (a != null && b != null && scanning == null) for ((what, long) in listOf("Test 1 minute" to 60, "Test 10 minutes" to 600)) TextToggle(what, what, false, { job = scope.launch { FexTest.run(a, b, long) } }, height = 40.dp, padding = 14.dp)
-                        TextToggle("Add a plug-in…", "Add a Windows plug-in", false, add, height = 40.dp, padding = 14.dp)
+                        if (Wine.installing == null) TextToggle("Add or install…", "Add a Windows plug-in, or run its installer", false, add, height = 40.dp, padding = 14.dp)
+                        if (Wine.installing == null) TextToggle("Uninstall…", "Take away what an installer put here", false, { FexTest.uninstall(toast) }, height = 40.dp, padding = 14.dp)
                     }
                     if (!FexTest.running && scanning == null && failed.isNotEmpty()) TextToggle("Look again", "Look into the plug-ins again", false, { Guests.scan(true) }, height = 40.dp, padding = 14.dp)
                     if (!FexTest.running && (FexTest.reading != null || FexTest.trouble != null || failed.isNotEmpty())) TextToggle("Copy the report", "Copy the report", false, {
@@ -223,4 +247,4 @@ private fun Choice(what: String, now: FoundPlugin?, all: List<FoundPlugin>, enab
 
 /** What the project menu has only here. */
 @Composable
-fun PlatformMenu(close: () -> Unit) { if (Wine.loader != null) DropdownMenuItem({ Text("Windows plug-in test…") }, { close(); FexTest.shown = true }) }
+fun PlatformMenu(close: () -> Unit) { if (Wine.loader != null) DropdownMenuItem({ Text("Windows plug-ins…") }, { close(); FexTest.shown = true }) }

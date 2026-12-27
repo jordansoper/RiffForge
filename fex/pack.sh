@@ -29,8 +29,8 @@ with open(os.path.dirname(out) + '/licences-fex.txt', 'w') as o:
 for part in ('lib', 'share'):
     for d, fs, _ in walk(f'{work}/tree/{part}'):
         for f in fs: add(f'{d}/{f}', os.path.relpath(f'{d}/{f}', f'{work}/tree'))
-for f in ('riffforge-plugin.exe', 'riffforge-load.clap', 'riffforge-test.vst3'): add(f'{work}/x64/{f}', 'x64/' + f)
-own = f'{work}/tree/lib/wine/aarch64-windows'
+for f in ('riffforge-plugin.exe', 'riffforge-screen.exe', 'riffforge-load.clap', 'riffforge-test.vst3'): add(f'{work}/x64/{f}', 'x64/' + f)
+own = f'{work}/tree/lib/wine'
 for d, fs, ds in walk(prefix):
     at = os.path.relpath(d, prefix); at = '' if at == '.' else at + '/'
     if at.startswith(('.wineserver', 'dosdevices')): continue
@@ -40,7 +40,8 @@ for d, fs, ds in walk(prefix):
         if at == '' and f == '.update-timestamp': continue
         if os.path.islink(p): continue  # to the player's own folders
         # Windows' folder holds copies of Wine's own libraries. One of each is enough.
-        if os.path.exists(f'{own}/{f}') and filecmp.cmp(p, f'{own}/{f}', False): links.append(f'prefix/{at}{f}\t' + os.path.relpath(f'/lib/wine/aarch64-windows/{f}', f'/prefix/{at}'))
+        kind = next((k for k in ('aarch64-windows', 'i386-windows') if os.path.exists(f'{own}/{k}/{f}') and filecmp.cmp(p, f'{own}/{k}/{f}', False)), None)
+        if kind: links.append(f'prefix/{at}{f}\t' + os.path.relpath(f'/lib/wine/{kind}/{f}', f'/prefix/{at}'))
         else: add(p, f'prefix/{at}{f}')
 z.writestr('prefix/.update-timestamp', 'disable')  # it is set up already
 links += ['prefix/dosdevices/c:\t../drive_c', 'prefix/dosdevices/z:\t/']

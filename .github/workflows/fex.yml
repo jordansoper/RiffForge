@@ -17,14 +17,14 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends flex bison gettext ninja-build g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64
       - id: tree
         uses: actions/cache@v4
-        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt') }}" }
+        with: { path: work/tree, key: "fex-tree-${{ hashFiles('fex/wine.patch', 'fex/parts.txt', 'fex/build.sh', 'fex/driver/**') }}" }
       - if: steps.tree.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; fex/build.sh work fetch
           fex/build.sh work emulator & fex/build.sh work tools; wait %1
           fex/build.sh work windows collect
       - if: failure()
-        run: tail -n 60 work/fex.log work/b-wine/make.log work/b-wine/configure.log || true
+        run: tail -n 60 work/b-fex.log work/b-fex32.log work/b-wine/make.log work/b-wine/configure.log || true
       - run: |
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME; mkdir -p work/mingw/bin; fex/build.sh work own
           chmod +x work/bench work/jail; tar cf - -C work tree x64 bench jail | zstd -q -10 -T0 -o work.tar.zst; ls -la work.tar.zst

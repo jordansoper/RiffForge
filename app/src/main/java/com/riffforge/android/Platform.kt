@@ -120,10 +120,10 @@ class Host(internal val context: Context) {
 /** Runs plug-ins from other makers: those for Windows, in Wine, and only in RiffForge-fex. The app itself has none of this. */
 object PluginPrograms {
     val file: File? get() = Wine.loader
-    /** Nothing here could show one. */
-    const val windows = false
+    /** Whether a plug-in's own window can be shown. */
+    val windows get() = WineScreen.path != null
     val formats get() = if (file == null) emptyList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)
-    fun folders(f: PluginFormat) = if (file == null) emptyList() else listOf(Wine.own, Wine.added)
+    fun folders(f: PluginFormat) = if (file == null) emptyList() else listOf(Wine.own, Wine.added) + Wine.installed
     fun program(vararg words: String) = Wine.program(*words)
     /** Where they complain to. */
     val log: ProcessBuilder.Redirect get() = ProcessBuilder.Redirect.appendTo(Wine.log)

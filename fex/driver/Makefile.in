@@ -1,0 +1,7 @@
+MODULE    = wineriff.drv
+UNIXLIB   = wineriff.so
+UNIX_LIBS = -lwin32u $(PTHREAD_LIBS)
+
+SOURCES = \
+	dllmain.c \
+	riff.c

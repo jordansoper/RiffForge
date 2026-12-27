@@ -12,9 +12,10 @@
 `wine.patch` holds the changes to Wine: it finds its parts in those places, does not map private files as writable code, and does without what Android leaves out.
 
 ## What does not work
-- Plug-ins cannot show their own windows. Their knobs are in RiffForge's list.
-- 32-bit plug-ins, installers, and most plug-ins that need to be activated.
-- Plug-ins built with MinGW that call its `exp2f`, which uses old x87 instructions: the plug-in's host crashes. `test.sh` shows it with `riffforge-load-x87.clap`. The cause is not found yet.
+- 32-bit plug-ins (their installers work), VST2, and most plug-ins that need to be activated.
+
+## Windows
+`driver/` is Wine's display driver for RiffForge. It puts each window into a file that the app shares and shows over its own screen (`WineScreen.kt`, `screen_jni.cpp`). `riffforge-screen.exe` (`screen.cpp`) does in Windows what the player does there.
 
 ## Build
 On Linux for Intel, with the Android NDK (29) and what `build.sh` lists at its top:
