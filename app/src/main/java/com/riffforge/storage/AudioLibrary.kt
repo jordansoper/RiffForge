@@ -28,7 +28,11 @@ fun InputStream.readUpTo(limit: Int): ByteArray {
 
 /** Recordings, imported audio and samples: WAV files that any project may use. */
 class AudioLibrary(val dir: File) {
-    init { dir.mkdirs() }
+    init {
+        dir.mkdirs()
+        // Left over from a transfer that was cut short.
+        dir.listFiles().orEmpty().filter { it.name.startsWith("arriving") && it.name.endsWith(".part") }.forEach { it.delete() }
+    }
 
     fun list(): List<String> = dir.list().orEmpty().filter { it.endsWith(".wav") }.sortedBy { it.lowercase() }
 

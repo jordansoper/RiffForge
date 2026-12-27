@@ -104,7 +104,7 @@ compose.desktop.application {
             iconFile = file("icons/icon.icns")
             bundleID = "com.riffforge"
             packageVersion = appVersion.replace(Regex("^0\\."), "1.") // Apple's tools refuse a version that begins with 0
-            infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>RiffForge records your voice and instruments on audio tracks.</string>" }
+            infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>RiffForge records your voice and instruments on audio tracks.</string><key>NSLocalNetworkUsageDescription</key><string>RiffForge shares projects with your other devices on the same network.</string>" }
         }
         linux {
             iconFile = file("icons/icon.png")

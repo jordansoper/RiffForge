@@ -163,6 +163,13 @@ class Host {
         resamplers?.let { r -> emit(r.map { it.finish() }) }
     }
 
+    /** What the user calls this computer. */
+    val deviceName: String by lazy {
+        (System.getenv("COMPUTERNAME") ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull())?.substringBefore('.')?.takeIf { it.isNotBlank() && it != "localhost" } ?: "$system computer"
+    }
+    val mayUseNetwork get() = true
+    fun hearEveryone() = AutoCloseable {}
+
     val system = if (onWindows) "Windows" else if (onMac) "macOS" else "Linux"
     val version get() = Build.VERSION
     val facts get() = listOf("System" to "${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")})", "Audio" to NativeDesktop.system(), "Files" to files.path)
@@ -237,6 +244,10 @@ fun rememberToast(): (String) -> Unit = { toast.value = it }
 @Composable
 fun rememberMicrophoneAccess(onRefused: (String) -> Unit): (() -> Unit) -> Unit = { it() }
 
+/** The system asks for itself, when the network is first used. */
+@Composable
+fun rememberNetworkAccess(onRefused: (String) -> Unit): (() -> Unit) -> Unit = { it() }
+
 // --- The screen ----------------------------------------------------------------------------------------------
 
 /** What Escape does, the latest first. */
@@ -256,6 +267,14 @@ fun OnLeave(f: () -> Unit) {
     val now by rememberUpdatedState(f)
     DisposableEffect(Unit) { val g = { now() }; leaving += g; onDispose { leaving -= g } }
 }
+
+/** Runs [enter] when the app opens and [leave] when it closes. */
+@Composable
+fun WhileShown(enter: () -> Unit, leave: () -> Unit) = DisposableEffect(Unit) { enter(); onDispose { leave() } }
+
+/** A computer does not go to sleep over the length of a transfer. */
+@Composable
+fun KeepAwake() {}
 
 private val icons = ConcurrentHashMap<Int, ImageVector>()
 

@@ -18,7 +18,10 @@ import com.riffforge.model.*
 import com.riffforge.platform.Host
 import com.riffforge.platform.NativeDesktop
 import com.riffforge.platform.toast
+import com.riffforge.share.*
 import com.riffforge.storage.AudioLibrary
+import com.riffforge.storage.CaptureLibrary
+import com.riffforge.storage.ProjectStore
 import com.riffforge.storage.WavFile
 import com.riffforge.ui.*
 import com.riffforge.ui.theme.RiffForgeTheme
@@ -245,5 +248,47 @@ class DesktopTest {
         app.setContent { RiffForgeTheme { SettingsDialog {} } }; settle(); picture("desktop-settings")
         app.onAllNodesWithText("System default").assertCountEquals(2)
         app.onNodeWithText("Musical typing keyboard").assertExists()
+    }
+
+    @Test fun `a project goes to another device and comes back`() {
+        drums(); app.runOnUiThread { vm.renameProject("Night drive") }
+        val r = java.util.Random(3); WavFile(File(vm.audio.dir, "Voice.wav")).use { it.write(listOf(FloatArray(48000) { r.nextFloat() / 4 })) }
+        app.runOnUiThread { vm.placeAudio("Voice.wav") }
+        show(); until(10) { "Voice.wav" in vm.project.audioFiles() }
+        // The other device: the same code with its own files, and answers given here.
+        val far = File(home, "far"); val store = ProjectStore(far); val audio = AudioLibrary(File(far, "audio"))
+        val desk = object : Desk {
+            override val free = true
+            override fun find(id: String) = store.load(id)?.let { it to store.modified(id) }
+            override fun place(id: String?, p: Project, modified: Long) = (id ?: store.newId()).also { store.save(it, p, modified) }
+        }
+        val tab = Nearby("far", "Galaxy Tab", "Android", host.version, Shelves(audio, CaptureLibrary(File(far, "captures"))), desk).apply { open() }
+        try {
+            app.runOnUiThread { vm.sharing = true }; settle()
+            app.onNodeWithText("Share with nearby devices").performClick(); settle()
+            until(10) { vm.nearby.peers.value.isNotEmpty() }; settle(); picture("share-devices")
+            app.onNodeWithText("Galaxy Tab").performClick()
+            until(10) { tab.state.value is ShareState.Check && vm.nearby.state.value is ShareState.Check }; settle(); picture("share-code")
+            val there = tab.state.value as ShareState.Check
+            app.onNodeWithText(there.code).assertExists()
+            there.answer(true); app.onNodeWithText("Same code, send").performClick()
+            until(15) { vm.nearby.state.value is ShareState.Ended && tab.state.value is ShareState.Ended }; settle(); picture("share-done")
+            assertTrue("${vm.nearby.state.value}", (vm.nearby.state.value as ShareState.Ended).good)
+            val id = vm.currentProjectId; assertEquals(vm.project, store.load(id)); assertEquals(listOf("Voice.wav"), audio.list())
+
+            // Changed there and sent back, it takes the place of the one that is open.
+            tab.cancel(); app.onNodeWithText("Close").performClick(); settle()
+            val changed = store.load(id)!!.copy(bpm = 87)
+            tab.send("127.0.0.1:${vm.nearby.port}", id, changed, System.currentTimeMillis())
+            until(10) { vm.nearby.state.value is ShareState.Check && tab.state.value is ShareState.Check }; settle(); picture("share-incoming")
+            (tab.state.value as ShareState.Check).answer(true); app.onNodeWithText("Same code, accept").performClick()
+            until(10) { vm.nearby.state.value is ShareState.Clash }; settle(); picture("share-clash")
+            app.onNodeWithText("Replace").performClick()
+            until(15) { vm.nearby.state.value is ShareState.Ended }; settle()
+            assertTrue("${vm.nearby.state.value}", (vm.nearby.state.value as ShareState.Ended).good)
+            assertEquals(id, vm.currentProjectId); assertEquals(changed, vm.project); assertEquals(listOf("Voice.wav"), vm.audio.list())
+            app.onNodeWithText("Close").performClick(); settle()
+            assertEquals(ShareState.Idle, vm.nearby.state.value)
+        } finally { tab.close(); app.runOnUiThread { vm.share(false) } }
     }
 }

@@ -91,6 +91,16 @@ class Host(internal val context: Context) {
         } catch (e: Exception) { runCatching { DocumentsContract.deleteDocument(resolver, folder) }; throw e }
     }
 
+    // Other devices on the same network.
+    /** What the user calls this device. */
+    val deviceName: String get() = android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
+    val mayUseNetwork get() = Build.VERSION.SDK_INT < 37 || context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+    /** Lets what is sent to every device reach this one, until it is closed. Wi-Fi drops it otherwise, to save power. */
+    fun hearEveryone(): AutoCloseable {
+        val lock = context.getSystemService(android.net.wifi.WifiManager::class.java)?.createMulticastLock("RiffForge")?.apply { setReferenceCounted(false); runCatching { acquire() } }
+        return AutoCloseable { runCatching { lock?.release() } }
+    }
+
     // About the app.
     val system get() = "Android"
     private val app by lazy { context.packageManager.getPackageInfo(context.packageName, 0) }
@@ -150,6 +160,18 @@ fun rememberMicrophoneAccess(onRefused: (String) -> Unit): (() -> Unit) -> Unit 
     }
 }
 
+/** Runs an action once the app may reach devices on the same network, asking if needed. [onRefused] gets a message for the user. */
+@Composable
+fun rememberNetworkAccess(onRefused: (String) -> Unit): (() -> Unit) -> Unit {
+    val host = rememberHost()
+    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) waiting?.invoke() else onRefused("RiffForge may not look for nearby devices. You can allow it in Android's settings.")
+        waiting = null
+    }
+    return { action -> if (host.mayUseNetwork) action() else { waiting = action; ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) } }
+}
+
 /** Settings that only this system has. */
 @Composable
 fun PlatformSettings() {}
@@ -162,6 +184,17 @@ fun BackHandler(enabled: Boolean, onBack: () -> Unit) = androidx.activity.compos
 /** When the app is left, or closed. */
 @Composable
 fun OnLeave(f: () -> Unit) = LifecycleEventEffect(Lifecycle.Event.ON_STOP) { f() }
+
+/** Runs [enter] when the app comes to the screen and [leave] when it goes. */
+@Composable
+fun WhileShown(enter: () -> Unit, leave: () -> Unit) = androidx.lifecycle.compose.LifecycleStartEffect(Unit) { enter(); onStopOrDispose { leave() } }
+
+/** Keeps the screen from going dark for as long as this is shown. */
+@Composable
+fun KeepAwake() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+}
 
 @Composable
 fun painterResource(@DrawableRes id: Int): Painter = androidx.compose.ui.res.painterResource(id)

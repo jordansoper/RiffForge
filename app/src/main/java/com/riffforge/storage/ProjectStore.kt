@@ -70,16 +70,22 @@ class ProjectStore(private val home: File) {
         }
     }
 
+    fun modified(id: String) = file(id).lastModified()
+
+    /** Leaves the file alone if nothing has changed, so that its time says when something last did. False if it could not be written. [modified] is for a project that was changed elsewhere. */
     @Synchronized
-    fun save(id: String, p: Project) {
-        val target = AtomicFile(file(id))
-        try {
+    fun save(id: String, p: Project, modified: Long? = null): Boolean {
+        val target = AtomicFile(file(id)); val bytes = encodeProject(p).encodeToByteArray()
+        if (file(id).let { it.length() == bytes.size.toLong() && runCatching { it.readBytes() }.getOrNull().contentEquals(bytes) }) return true
+        return try {
             val out = target.startWrite()
             try {
-                out.write(encodeProject(p).encodeToByteArray())
+                out.write(bytes)
                 target.finishWrite(out)
+                if (modified != null) file(id).setLastModified(modified.coerceIn(1, System.currentTimeMillis()))
+                true
             } catch (e: java.io.IOException) { target.failWrite(out); throw e }
-        } catch (e: java.io.IOException) { logError("Autosave failed", e) }
+        } catch (e: java.io.IOException) { logError("Autosave failed", e); false }
     }
 
     /** Deletes a project. Returns the audio files that only it used. */
@@ -87,6 +93,13 @@ class ProjectStore(private val home: File) {
     fun delete(id: String): Set<String> {
         val used = load(id)?.audioFiles().orEmpty()
         AtomicFile(file(id)).delete()
+        return unused(used)
+    }
+
+    /** Those of these audio files that no project uses. */
+    @Synchronized
+    fun unused(used: Set<String>): Set<String> {
+        if (used.isEmpty()) return used
         val others = dir.listFiles().orEmpty().filter { it.extension == "json" }.map { f -> runCatching { decodeProject(f.readText()) }.getOrNull() }
         if (others.any { it == null }) return emptySet()  // no telling what an unreadable one needs
         return used - others.flatMap { it!!.audioFiles() }.toSet()

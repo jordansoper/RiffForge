@@ -20,6 +20,11 @@ import com.riffforge.model.*
 import com.riffforge.platform.FileRef
 import com.riffforge.platform.Host
 import com.riffforge.platform.logError
+import com.riffforge.share.Desk
+import com.riffforge.share.Nearby
+import com.riffforge.share.Peer
+import com.riffforge.share.ShareException
+import com.riffforge.share.Shelves
 import com.riffforge.storage.AudioLibrary
 import com.riffforge.storage.CaptureInfo
 import com.riffforge.storage.BeatLibrary
@@ -40,10 +45,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -319,6 +326,48 @@ class DawViewModel(private val host: Host) : ViewModel() {
             }
             projects = withContext(Dispatchers.IO) { store.list() }
         }
+    }
+
+    // --- Sharing with other devices ------------------------------------------------------
+
+    private val shareDesk = object : Desk {
+        override val free get() = !recording && !performing && !busy && export == null
+        override fun find(id: String): Pair<Project, Long>? = runBlocking(Dispatchers.Main) {
+            if (id == projectId) { saveNow(); project to store.modified(id) } else if (store.modified(id) == 0L) null else withContext(Dispatchers.IO) { store.load(id) }?.let { it to store.modified(id) }
+        }
+        override fun place(id: String?, p: Project, modified: Long): String = runBlocking(Dispatchers.Main) {
+            val at = id ?: store.newId(); val open = at == projectId
+            if (open) { if (!free) throw ShareException("The project is in use here. Stop recording and send it again."); stop(); saveJob?.cancel() }
+            val gone = withContext(Dispatchers.IO) {
+                val old = if (store.modified(at) == 0L) emptySet() else store.load(at)?.audioFiles().orEmpty()
+                if (!store.save(at, p, modified)) throw ShareException("The project could not be saved here.")
+                store.unused(old)
+            }
+            if (open) { saveJob?.cancel(); show(at, p) }
+            withContext(Dispatchers.IO) { gone.forEach { File(audio.dir, it).delete() }; projects = store.list() }
+            at
+        }
+    }
+    val nearby = Nearby(java.util.UUID.randomUUID().toString(), host.deviceName, host.system, host.version, Shelves(audio, captures), shareDesk)
+    private var multicast: AutoCloseable? = null
+    /** Whether the user has turned sharing on. It then is on whenever the app is open. */
+    var shares by mutableStateOf(host.settings.flag("nearby", false)); private set
+    /** Shows the devices to send this project to. */
+    var sharing by mutableStateOf(false)
+
+    fun share(on: Boolean) { shares = on; host.settings.put("nearby", on); if (on) meet() else part() }
+    /** Becomes visible to other devices, if the user wants that. */
+    fun meet() {
+        if (!shares || !host.mayUseNetwork || multicast != null) return
+        multicast = host.hearEveryone()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { nearby.open() }.onFailure { logError("Sharing could not start", it) } }
+    }
+    fun part() { multicast?.close(); multicast = null; thread(isDaemon = true) { nearby.close() } }
+
+    fun sendTo(peer: Peer?, address: String = "") {
+        saveNow()
+        val modified = store.modified(projectId)
+        if (peer != null) nearby.send(peer, projectId, project, modified) else nearby.send(address, projectId, project, modified)
     }
 
     fun importMidiFile(ref: FileRef) {
@@ -1795,7 +1844,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         project.track(track)?.regions?.find { r -> r.notes.any { it.id >= firstNew } }?.let { recordRegion = it.id; regionId = it.id }
     }
 
-    override fun onCleared() { hushed(); midi.close(); AudioController.perform(null); saveNow() }
+    override fun onCleared() { nearby.cancel(); part(); hushed(); midi.close(); AudioController.perform(null); saveNow() }
 
     private companion object { const val MaxMidiBytes = 16 shl 20; const val Ahead = 256.0 }
 }

@@ -30,6 +30,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
 
     LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll(); vm.tick() } }
     OnLeave { if (vm.recording || vm.performing) vm.stop(); vm.saveNow() }
+    WhileShown(vm::meet, vm::part)
     val toast = rememberToast()
     LaunchedEffect(vm.message) { vm.message?.let { toast(it); vm.message = null } }
 
@@ -44,6 +45,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
         RegionDialogs(vm)
         NoteDialogs(vm)
         ExportProgress(vm)
+        ShareDialogs(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
         if (vm.addingTrack) NewTrackDialog(vm) { vm.addingTrack = false; vm.addingInto = null }
     }

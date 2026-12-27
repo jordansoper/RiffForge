@@ -2,9 +2,9 @@
 
 A music studio that works the way Logic Pro does, for Android foldables, Windows, macOS and Linux. Kotlin/Compose UI, and a C++20 engine on Oboe on Android and miniaudio elsewhere.
 
-**Status: 0.10.3.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 30 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app has no network access; it asks for the microphone only when you record or listen to an input.
+**Status: 0.10.3.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 30 plug-ins with up to eight per channel, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 32 instruments and a browser of ready-made sounds. 24 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app uses the network only to share projects with devices nearby, once you turn that on; it asks for the microphone only when you record or listen to an input.
 
-Not built:
+Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
@@ -29,6 +29,18 @@ Not built:
 - **Bounce in place** turns regions into recordings on new tracks, with their plug-ins or without. *Export…* saves them as a WAV or MIDI file.
 - **Settings**, in the project menu, shows the version and other details of the app.
 - **Undo and Redo** are at the top right, and in most of those menus. They go back through the last 100 changes. After deleting something, *UNDO* also appears at the bottom for a few seconds.
+
+## Sharing projects between devices
+
+*Share with a device…* in the project menu sends the open project, with its recordings, samples, amp captures and cabinets, straight to another phone, tablet or computer on the same network.
+
+- **Turn on** *Share with nearby devices* on both. It stays on, and devices then see each other whenever RiffForge is open on both. Android 17 asks for permission first; Windows and macOS may ask too.
+- **Choose the device.** Both show a code of six digits. If it is the same, agree on both, and the project is sent. If a device is not in the list, type the address it shows.
+- **Sending it back:** a project keeps its identity, so the other device asks whether to replace the one there or keep both, and says when each was changed. Replacing cannot be undone. Changes made on both sides are not merged.
+- Files that are there already are not sent again. A device with an older version of the app does not accept projects from a newer one.
+- Your own library of chords, beats, patches and tunings stays on each device; what the project uses is in the project.
+
+Everything is encrypted between the two devices and goes through no server. The code is in `share/`: `Finder.kt` finds devices (UDP port 47823, multicast and broadcast), `Channel.kt` is the encrypted connection, `Nearby.kt` the exchange (TCP, the same port if it is free) and `Bundle.kt` the files.
 
 ## Arpeggiator and plug-ins
 
@@ -130,6 +142,7 @@ app/src/main/
 └── java/com/riffforge/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
+    ├── share/                Sending projects to devices on the same network
     ├── storage/              Projects, audio library, capture library
     └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, LoopGrid, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, PatchPanel, SamplerZones, ControlBar
 ```
