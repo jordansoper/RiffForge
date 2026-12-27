@@ -26,6 +26,7 @@ class TakeEditorTest : AppTest() {
     }
 
     private fun comp(size: String) {
+        vm.toggleMidiTakes()
         record()
         assertEquals(3, folder.takes.size); assertEquals(8.0, folder.length, 0.0)
         assertEquals(listOf(67, 68, 69, 70), heard)
@@ -51,10 +52,23 @@ class TakeEditorTest : AppTest() {
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, passes become takes and are comped`() = comp("folded")
 
     @Test fun `without takes, passes are added together`() {
-        vm.toggleMidiTakes()
         record()
         assertFalse(folder.isFolder); assertEquals(12, folder.notes.size)
-        vm.toggleMidiTakes()
+    }
+
+    @Test fun `a hi-hat recorded over a kick and snare is added to them`() {
+        tap("Family Keys"); press("Create"); vm.countIn = false
+        fun pass(vararg pitches: Int) {
+            at(0.0); vm.toggleRecord(); SilentEngine.playing = true
+            pitches.forEachIndexed { i, p -> play(p, i.toDouble(), i + 0.5) }
+            SilentEngine.playing = false; vm.stop(); settle()
+        }
+        pass(36, 38, 36, 38); val beat = folder
+        pass(42, 42, 42, 42)
+        assertFalse(folder.isFolder); assertEquals(beat.id, folder.id); assertEquals(beat.length, folder.length, 0.0)
+        assertEquals(listOf(36, 38, 36, 38), folder.notes.filter { it.pitch != 42 }.sortedBy { it.start }.map { it.pitch })
+        assertEquals(4, folder.notes.count { it.pitch == 42 })
+        vm.undo(); assertEquals("the second recording is one step", beat, folder)
     }
     private fun browse(size: String) {
         tap("Family Strings"); tap("Pizzicato Strings"); press("Create")

@@ -112,7 +112,7 @@ class AudioEditingTest : AppTest() {
     @Test fun `notes outside the punch range are not kept`() {
         tap("Family Keys"); press("Create"); val t = vm.track!!
         vm.edit { p -> p.addNote(t.id, Note(0, 0.0, 16.0, 40, 0.5f)).copy(punchOn = true, punchStart = 4.0, punchEnd = 8.0) }
-        vm.countIn = false; vm.toggleRecord(); SilentEngine.playing = true
+        vm.toggleMidiTakes(); vm.countIn = false; vm.toggleRecord(); SilentEngine.playing = true
         for (b in listOf(1, 5, 7, 9)) { SilentEngine.position = b.toDouble(); settle(); vm.noteOn(vm.track!!, 60 + b, 0.8f, Articulation.Open); SilentEngine.position = b + 1.5; settle(); vm.noteOff(vm.track!!, 60 + b) }
         SilentEngine.playing = false; vm.stop(); settle()
         val r = regions.single(); assertTrue(r.isFolder)

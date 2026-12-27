@@ -204,10 +204,10 @@ New projects are empty and open the New Track dialog: choose software instrument
 
 ## Take folders
 
-Recording round the cycle, or over a region, makes a take folder: a region that holds each pass whole, and a comp that says which is heard when. Swipe across a take in the editor to use that part, drag a join to move it, or tap a name for the whole take.
+Recording audio round the cycle, or over a region, makes a take folder: a region that holds each pass whole, and a comp that says which is heard when. Swipe across a take in the editor to use that part, drag a join to move it, or tap a name for the whole take.
 
 - One audio recording runs on through every pass, and takes are stretches of that file. They play as separate clips with a 4 ms fade at each join.
-- MIDI recordings make takes too, unless "Record MIDI as takes" is off in the project menu. Then passes are added together, which suits building up a drum beat.
+- MIDI recorded over a region is added to it, and so is every pass of the cycle: record the kick and snare, then the hi-hat on top. Turn on "Record MIDI as takes" in the project menu to make takes of MIDI too.
 - A track's regions are silent while it is being recorded over.
 - Editing the notes of a comp edits the takes they came from.
 - "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.

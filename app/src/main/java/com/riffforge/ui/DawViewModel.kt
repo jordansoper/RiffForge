@@ -1726,7 +1726,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun resizeTracks(to: Dp) { trackHeight = to.value.coerceIn(TrackHeights) }
     fun keepTrackHeight() { settings.put("trackHeight", trackHeight) }
     /** Whether MIDI recorded over a region, or round the cycle, makes takes. Otherwise it is added to the region. Audio always makes takes. */
-    var midiTakes by mutableStateOf(settings.flag("midiTakes", true)); private set
+    var midiTakes by mutableStateOf(settings.flag("midiTakes", false)); private set
     /** Whether the piano roll has rows only for the key of the song. */
     var onlyScale by mutableStateOf(settings.flag("onlyScale", false)); private set
     fun showOnlyScale(on: Boolean) { onlyScale = on; settings.put("onlyScale", on) }
