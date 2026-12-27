@@ -43,7 +43,7 @@ class WheelsAndRidesTest : AppTest() {
 
     @Test fun `every pass of the cycle has its own wheels`() {
         setUp(Instrument.Piano)
-        ui { vm.edit { it.copy(loopOn = true, loopStart = 0.0, loopEnd = 8.0) }; vm.toggleRecord() }
+        ui { vm.toggleMidiTakes(); vm.edit { it.copy(loopOn = true, loopStart = 0.0, loopEnd = 8.0) }; vm.toggleRecord() }
         fun pass(v: Float) {
             at(1.0); ui { vm.noteOn(vm.track!!, 60, 0.8f, Articulation.Open) }; at(2.0); ui { vm.turnWheel(vm.track!!, ModWheel, v) }
             at(6.0); ui { vm.noteOff(vm.track!!, 60) }; at(7.5)
