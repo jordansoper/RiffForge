@@ -1,21 +1,34 @@
-# Adds the Windows and Mac packages that a run of Desktop made to a release, which may still be a draft.
+# Makes a release, or adds to one: the Windows and Mac packages of a run of Desktop, and the signed APK, which waits in pieces on a branch.
 name: Release files
 on:
   workflow_dispatch:
     inputs:
       run: { description: "Id of the Desktop run", required: true }
       tag: { description: "Tag of the release", required: true }
+      apk: { description: "Branch with the pieces of the APK", required: false }
 permissions: { contents: write, actions: read }
 jobs:
   attach:
     runs-on: ubuntu-latest
-    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ inputs.run }}", TAG: "${{ inputs.tag }}" }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ inputs.run }}", TAG: "${{ inputs.tag }}", APK: "${{ inputs.apk }}" }
     steps:
       - run: gh run download "$RUN" --name RiffForge-windows-x64 --dir in/windows && gh run download "$RUN" --name RiffForge-macos-arm64 --dir in/mac
+      - if: inputs.apk != ''
+        run: |
+          git clone --depth 1 --branch "$APK" "https://github.com/$GH_REPO" pieces
+          cat pieces/apk.* > "RiffForge-${TAG#v}.apk"
+          sha256sum -c pieces/SHA256
       - run: |
           find in -type f -exec mv -t . {} +
           ls -l RiffForge-*
           # Nothing from another version.
-          for f in RiffForge-*; do case "$f" in "RiffForge-${TAG#v}-"*) ;; *) echo "$f is not ${TAG#v}"; exit 1 ;; esac; done
+          for f in RiffForge-*; do case "$f" in "RiffForge-${TAG#v}-"* | "RiffForge-${TAG#v}.apk") ;; *) echo "$f is not ${TAG#v}"; exit 1 ;; esac; done
           sha256sum RiffForge-*
+      - run: |
+          commit=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh api "repos/$GH_REPO/contents/docs/releases/$TAG.md" -H "Accept: application/vnd.github.raw" > notes.md
+            gh release create "$TAG" --target "$commit" --title "RiffForge ${TAG#v}" --notes-file notes.md --prerelease --draft
+          fi
           gh release upload "$TAG" RiffForge-* --clobber
+          gh release edit "$TAG" --draft=false
