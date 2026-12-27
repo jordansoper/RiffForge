@@ -63,8 +63,10 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class Pane(val label: String) { Roll("Editor"), Chords("Chords"), Tab("Tab"), Play("Play"), Mixer("Mixer"), Plugins("Plug-ins") }
 /** [string] counts from the lowest; [beat] is song time. */
@@ -193,6 +195,11 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private var lastKey: String? = null
     private var lastEditAt = 0L
     private var saveJob: Job? = null
+    /** What MIDI controllers move, and other MIDI settings. */
+    val learn = MidiLearn(this, viewModelScope, MidiSetupFile(File(host.files, "midi.json")))
+    val clockIn = ClockIn(this, viewModelScope)
+    fun setMidi(f: (MidiSetup) -> MidiSetup) { learn.change(f); applyMidi() }
+    private fun applyMidi() { AudioController.midi?.clockTo(learn.setup.clockTo); clockIn.enable(learn.setup.followClock) }
     private var synced = false
 
     val track get() = project.track(trackId)
@@ -202,6 +209,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     init {
         AudioController.connectMidi(host)
+        learn.refresh(); applyMidi()
         AudioController.captureDir = captures.dir
         AudioController.audioDir = audio.dir
         AudioController.openPack = host::pack
@@ -256,8 +264,10 @@ class DawViewModel(private val host: Host) : ViewModel() {
         val old = project
         project = new
         deleted = null
+        if (new.midi !== old.midi) learn.refresh()
         unlatch { new.track(it.id)?.arping?.latch != true }
         if (synced) AudioController.sync(ridden())
+        refollow(old)
         canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty()
         if (new.track(trackId) == null) trackId = new.tracks.firstOrNull()?.id
         if (new.regionOf(regionId) == null) regionId = null
@@ -296,7 +306,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         hushed(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
         armed = emptySet(); monitor(null)
-        project = withFiles(p); desk = newDesk(); ghostOf = null
+        project = withFiles(p); learn.refresh(); desk = newDesk(); ghostOf = null
         trackId = p.tracks.firstOrNull()?.id
         regionId = p.tracks.firstOrNull()?.regions?.firstOrNull()?.id
         editorView?.scroll = 0.0
@@ -689,7 +699,35 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
     /** For a folder. The fader of a summing stack is its bus's. */
     fun setStackGain(s: Stack, g: Float) = project.sum(s).let { b ->
-        if (b != null) setControl(b, null to VolumeParam, g, "gain${b.id}") else edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
+        if (b != null) setControl(b, null to VolumeParam, g, "gain${b.id}") else if (!learn.on) edit("gain${s.id}") { p -> p.updateStack(s.id) { it.copy(gain = g) } }
+    }
+
+    fun setGroupGain(g: ChannelGroup, to: Float) { if (!learn.on) edit("group${g.id}") { p -> p.updateGroup(g.id) { it.copy(gain = to) } } }
+    /** Buttons that a controller can press as well. While learning, a touch only says which. */
+    fun press(t: MidiTarget) {
+        if (learn.choose(t)) return
+        val p = project; val track = p.track(t.id)
+        when (t.does) {
+            MidiDoes.Mute -> track?.let { x -> edit { it.setMuted(x.id, !x.muted) } }
+            MidiDoes.Solo -> track?.let { x -> edit { it.setSoloed(x.id, !x.soloed) } }
+            MidiDoes.Arm -> track?.let { arm(it.id) }
+            MidiDoes.StackMute -> p.stack(t.id)?.let { s -> val sum = p.sum(s); edit { q -> if (sum != null) q.setMuted(sum.id, !sum.muted) else q.updateStack(s.id) { it.copy(muted = !it.muted) } } }
+            MidiDoes.StackSolo -> edit { q -> q.updateStack(t.id) { it.copy(soloed = !it.soloed) } }
+            MidiDoes.GroupMute -> edit { q -> q.updateGroup(t.id) { it.copy(muted = !it.muted) } }
+            MidiDoes.GroupSolo -> edit { q -> q.updateGroup(t.id) { it.copy(soloed = !it.soloed) } }
+            MidiDoes.Cell -> track?.let { x -> x.cell(t.number.toLong()).let { c -> if (cellTake?.at(x.id, t.number.toLong()) == true) endCellTake() else if (c != null) tapCell(x.id, c) else stopCells(x.id) } }
+            MidiDoes.Scene -> launchScene(t.number.toLong())
+            MidiDoes.StopTrack -> stopCells(t.id)
+            MidiDoes.StopCells -> stopAllCells()
+            MidiDoes.Play -> togglePlay()
+            MidiDoes.Stop -> stop()
+            MidiDoes.Record -> toggleRecord()
+            MidiDoes.ToStart -> toStart()
+            MidiDoes.Cycle -> edit { it.copy(loopOn = !it.loopOn) }
+            MidiDoes.Click -> toggleMetronome()
+            MidiDoes.Perform -> togglePerforming()
+            MidiDoes.Control, MidiDoes.StackGain, MidiDoes.GroupGain -> {}
+        }
     }
 
     fun duplicateTrack(id: Long) = edit { it.duplicateTrack(id) }
@@ -1185,6 +1223,16 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** A finger is on a control, or has left it. Call it before the first [setControl] of a gesture and after the last. */
     fun touchControl(t: Track, target: Pair<EffectType?, Int>, down: Boolean) {
+        if (learn.on) { if (down) learn.choose(MidiTarget.control(t.id, target)); return }
+        val others = linksOf(target)?.let { l -> project.linked(t.id, l) - t.id }.orEmpty().mapNotNull(project::track)
+        if (down) grips[t.id to target] = (others + t).associate { it.id to shown(it, target) } else grips -= t.id to target
+        touchOne(t, target, down); others.forEach { touchOne(it, target, down) }
+    }
+    /** Where a control and those linked to it were when it was touched. */
+    private val grips = HashMap<Pair<Long, Pair<EffectType?, Int>>, Map<Long, Float>>()
+    private fun linksOf(target: Pair<EffectType?, Int>) = if (target.first != null) null else when (target.second) { VolumeParam -> GroupLink.Volume; PanParam -> GroupLink.Pan; else -> null }
+
+    private fun touchOne(t: Track, target: Pair<EffectType?, Int>, down: Boolean) {
         val k = t.id to target
         if (!down) { if (t.autoMode == AutoMode.Touch) finishRides { it == k }; return }
         if (k in rides) return
@@ -1196,6 +1244,14 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     /** Moves a fader or knob, or writes the move into its automation. */
     fun setControl(t: Track, target: Pair<EffectType?, Int>, value: Float, key: String) {
+        if (learn.on) return
+        val link = linksOf(target)
+        val grip = if (link == null) null else grips[t.id to target] ?: project.linked(t.id, link).mapNotNull(project::track).associate { it.id to shown(it, target) }
+        val from = grip?.get(t.id)
+        setOne(t, target, value, key)
+        if (from != null) grip.forEach { (id, own) -> if (id != t.id) project.track(id)?.let { setOne(it, target, linkedMove(link!!, own, from, value), key) } }
+    }
+    private fun setOne(t: Track, target: Pair<EffectType?, Int>, value: Float, key: String) {
         val k = t.id to target
         val ride = rides[k]
         if (ride != null) {
@@ -1545,8 +1601,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     fun toggleMetronome() { metronome = !metronome; AudioController.setMetronome(metronome) }
 
-    fun togglePlay() {
-        if (live.playing) stop() else { hushed(); AudioController.play(max(0.0, live.beat)) }
+    fun togglePlay() { if (live.playing) stop() else playFrom(live.beat) }
+    /** Also when it is playing already. */
+    fun playFrom(beat: Double) {
+        val to = max(0.0, beat)
+        if (live.playing && jam != null) { seek(to); return }
+        hushed()
+        AudioController.play(to)
     }
 
     fun stop() {
@@ -1560,6 +1621,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (recorded == null) keepWheels(turns, at)
         recording = false; noting = false; passes = null; passesOn = null; takeFrom = null; recordCell = null
         if (take != null) finishTake(take) else { AudioController.stopTransport(); AudioController.hush(emptyMap()) }
+        cellTake?.let { finishCell(it, at) }
         if (recorded != null && on != null) keepPasses(on, recorded, at, turns)
         endJam(at)
     }
@@ -1567,8 +1629,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun toStart() {
         finishRides()
         val to = if (project.loopOn && live.beat > project.loopStart + 0.01) project.loopStart else 0.0
-        if (live.playing && !recording && !performing) { jam?.let { sendJam(it.restart(to), to) }; AudioController.play(to) }
-        else { if (recording || performing) stop(); AudioController.seek(to) }
+        if (live.playing && !recording && !performing) { jam?.let { sendJam(it.restart(to, live.beat), to) }; AudioController.play(to) }
+        else { if (recording || performing || cellTake != null) stop(); AudioController.seek(to) }
     }
 
     /** Moves the playhead to the nearest grid line, counted from the bar so odd meters stay on it. */
@@ -1580,14 +1642,15 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** In an editor. A cell has a time of its own, where only the place to paste can be moved. */
     fun seekSheet(beat: Double, grid: Double) { if (cell == null) seekNear(beat, grid) else cellAt = min(near(beat, grid), region!!.length) }
     fun seek(beat: Double) {
-        if (recording || performing) return
+        if (recording || performing || cellTake != null) return
         finishRides()
-        jam?.let { if (live.playing) sendJam(it.restart(project.bars.down(max(0.0, beat))), max(0.0, beat)) }
+        jam?.let { if (live.playing) sendJam(it.restart(project.bars.down(max(0.0, beat)), live.beat), max(0.0, beat)) }
         AudioController.seek(max(0.0, beat))
     }
 
     fun toggleRecord() {
         if (recording) { stop(); return }
+        if (cellTake != null) { endCellTake(); return }
         val t = track ?: return
         if (busy) return
         if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
@@ -1650,7 +1713,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Writes moves of wheels into the regions they were made over, or the cell. */
     private fun keepWheels(turns: Map<Pair<Long, Int>, java.util.TreeMap<Int, MutableList<AutomationPoint>>>, stopped: Double) {
         if (turns.isEmpty()) return
-        val cell = recordCell?.let { id -> project.regionOf(id)?.let { r -> jam?.turns?.values?.flatten()?.lastOrNull { it.cell == id }?.at?.let { r to it } } }
+        val cell = recordCell?.let { id -> project.regionOf(id)?.let { r -> jam?.turns?.values?.flatten()?.lastOrNull { it.cell == id && it.at <= stopped }?.at?.let { r to it } } }
         val final = live.laps
         edit(recordKey) { p ->
             turns.entries.fold(p) { q, (k, laps) ->
@@ -1699,8 +1762,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (wanted == openFor) return
         openFor = wanted
         viewModelScope.launch {
-            val on = wanted.isNotEmpty() || take != null
-            val open = AudioController.setInput(on, wanted, if (on) toOpen(wanted.values + take?.files?.values.orEmpty().map { it.second }) else 1)
+            val on = wanted.isNotEmpty() || take != null || cellTake != null
+            val open = AudioController.setInput(on, wanted, if (on) toOpen(wanted.values + take?.files?.values.orEmpty().map { it.second } + listOfNotNull(cellTake?.input)) else 1)
             if (wanted.isNotEmpty() && !open) { monitored = emptySet(); openFor = emptyMap(); message = "No audio input is available." }
         }
     }
@@ -1730,11 +1793,14 @@ class DawViewModel(private val host: Host) : ViewModel() {
         }
     }
 
+    /** Seconds by which what is played along with the song arrives after it. */
+    private fun arrivesLate() = (latencyMs + AudioController.lateness + (stats?.inputLatencyMs ?: latencyMs)) / 1000
+
     private fun finishTake(done: AudioTake) {
         take = null
         busy = true
         // What is played arrives late by the way out and the way in; the clip skips that much.
-        val late = (latencyMs + AudioController.lateness + (stats?.inputLatencyMs ?: latencyMs)) / 1000
+        val late = arrivesLate()
         viewModelScope.launch {
             val error = AudioController.finishRecording()
             AudioController.hush(emptyMap())
@@ -1791,12 +1857,19 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private var idle = 0
 
     private fun sendJam(new: Jam?, at: Double = AudioController.position) {
-        jam = new
         idle = 0
-        if (new == null) { AudioController.perform(null); return }
-        val from = at - 8; val to = max(at, new.turns.values.maxOfOrNull { it.last().at } ?: 0.0) + Ahead
+        if (new == null) { jam = null; AudioController.perform(null); return }
+        val from = at - 8; val to = max(at, new.turns.values.maxOfOrNull { l -> l.last { !it.auto }.at } ?: 0.0) + Ahead
+        val all = new.followed(project, at, to, recordCell)
+        jam = all
         written = to
-        AudioController.perform { it.performed(new, from, to) }
+        AudioController.perform { it.performed(all, from, to) }
+    }
+    /** After an edit: what follows a cell may have changed. */
+    private fun refollow(old: Project) {
+        val j = jam ?: return
+        if (project.scenes === old.scenes && project.tracks.all { t -> old.track(t.id)?.cells === t.cells }) return
+        if (project.tracks.any { t -> t.id in j.turns && (t.cells.any { it.follow != null } || old.track(t.id)?.cells?.any { it.follow != null } == true) }) sendJam(j)
     }
 
     /** Called on every frame. */
@@ -1806,9 +1879,17 @@ class DawViewModel(private val host: Host) : ViewModel() {
             else rides.values.forEach { r -> if (r.lap != live.laps) { if (r.lap < live.laps && project.loopOn) turnRide(r, project.loopEnd, project.loopStart, live.laps) else r.lap = live.laps } }
         }
         val j = jam ?: return
-        if (!live.playing) { if (++idle > 120) stop(); return }  // the sound output went away
+        if (!live.playing) { if (++idle > 120 && !busy) stop(); return }  // the sound output went away
         idle = 0
         if (live.beat > written - Ahead / 2) sendJam(j)
+    }
+
+    private fun newJam() = Jam(luck = kotlin.random.Random.nextInt())
+    /** The first beat that there is still time to prepare something for, or [more] seconds later. */
+    private fun soon(more: Double = 0.0): Double {
+        // Time to work out what comes next and hand it over. What other devices play goes out earlier still.
+        val ready = 0.12 + (project.tracks.maxOfOrNull { it.midiOut.earlyMs } ?: 0) / 1000.0 + more
+        return project.tempo.let { it.beat(it.seconds(AudioController.position) + ready) }
     }
 
     /** Launches cells by track, silences tracks given null, or with [song] returns them to their regions. */
@@ -1818,16 +1899,14 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (!live.playing && jam == null) {
             if (what.values.all { it == null }) return
             val at = project.bars.down(max(0.0, live.beat))
-            sendJam(what.entries.fold(Jam()) { j, (t, c) -> j.queue(t, at, c) }, at)
+            sendJam(what.entries.fold(newJam()) { j, (t, c) -> j.queue(t, at, c) }, at)
             AudioController.play(at)
             return
         }
-        // Time to work out what comes next and hand it over. What other devices play goes out earlier still.
-        val ready = 0.12 + (project.tracks.maxOfOrNull { it.midiOut.earlyMs } ?: 0) / 1000.0
-        val soon = project.tempo.let { it.beat(it.seconds(AudioController.position) + ready) }
+        val soon = soon()
         val first = if (performing) performFrom else if (recording) recordFrom else 0.0
         val at = if (soon <= first) first else project.launchBeat(soon)
-        sendJam(what.entries.fold(jam ?: Jam()) { j, (t, c) -> j.queue(t, at, c, song) })
+        sendJam(what.entries.fold(jam ?: newJam()) { j, (t, c) -> j.queue(t, at, c, song) })
     }
 
     /** Starts a cell, or stops it if it is playing, or changes its mind about whichever was to come next. */
@@ -1839,7 +1918,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         else launch(mapOf(track to if (playing) null else id))
     }
     fun stopCells(track: Long) { if (jam != null || live.playing) launch(mapOf(track to null)) }
-    fun stopAllCells() { jam?.let { j -> launch(j.turns.filterValues { !it.last().song }.mapValues { null }) } }
+    fun stopAllCells() { jam?.let { j -> launch(j.turns.keys.filter { j.current(it, live.beat)?.song == false }.associateWith { null }) } }
     fun backToSong(track: Long) { if (jam?.turns?.containsKey(track) == true) launch(mapOf(track to null), true) }
     /** Tracks without a cell in the scene fall silent. */
     fun launchScene(scene: Long) = launch(project.tracks.associate { it.id to it.cell(scene)?.region?.id })
@@ -1847,11 +1926,11 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Starts recording the performance into the song, playing from the playhead if need be, or finishes it. */
     fun togglePerforming() {
         if (performing) { stop(); return }
-        if (recording || busy) return
-        if (live.playing) { performFrom = project.bars.down(max(0.0, live.beat)); performing = true; sendJam(jam ?: Jam()); return }
+        if (recording || busy || cellTake != null) return
+        if (live.playing) { performFrom = project.bars.down(max(0.0, live.beat)); performing = true; sendJam(jam ?: newJam()); return }
         performFrom = project.bars.down(max(0.0, live.beat))
         performing = true
-        sendJam(Jam(), performFrom)
+        sendJam(newJam(), performFrom)
         AudioController.play(performFrom, if (countIn) project.bars.barLength(performFrom) else 0.0)
     }
 
@@ -1871,7 +1950,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     private fun recordInCell(t: Track) {
         val c = cell ?: return
-        if (!t.instrument.hasNotes) { message = "Audio is recorded in the Tracks area. From there, copy the region to Live Loops."; return }
+        if (!t.instrument.hasNotes) { recordHere(t.id, c.scene, (c.region.length / project.bars.barLength(0.0)).roundToInt().coerceAtLeast(1)); return }
         if (performing) { message = "Finish recording the performance first."; return }
         punch = null
         recordKey = "record${System.nanoTime()}"
@@ -1882,13 +1961,133 @@ class DawViewModel(private val host: Host) : ViewModel() {
         recordFrom = project.bars.down(max(0.0, live.beat))
         noting = true
         recording = true
-        sendJam(Jam().queue(t.id, recordFrom, c.region.id), recordFrom)
+        sendJam(newJam().queue(t.id, recordFrom, c.region.id), recordFrom)
         AudioController.play(recordFrom, if (countIn) project.bars.barLength(recordFrom) else 0.0)
+    }
+
+    /** An audio cell being recorded, over whole bars from beat [from], [to] when it has been said how many. */
+    data class CellTake(val track: Long, val scene: Long, val file: File, val input: AudioInput, val from: Double, val to: Double?, val loop: Boolean, val follow: Follow?) {
+        fun at(t: Long, s: Long) = t == track && s == scene
+    }
+    var cellTake by mutableStateOf<CellTake?>(null); private set
+
+    /**
+     * Records into the cell of a scene for so many [bars], or null for until it is tapped again. When it is full, the cell goes
+     * on playing. An instrument is recorded round and round instead, one layer over the other.
+     */
+    fun recordHere(trackId: Long, scene: Long, bars: Int?) {
+        val t = project.track(trackId) ?: return
+        if (resting(t) || busy) return
+        if (performing) { message = "Finish recording the performance first."; return }
+        if (recording || cellTake != null) { message = "Something is being recorded already."; return }
+        if (t.instrument.hasNotes) {
+            edit { it.newCell(t.id, scene, RegionKind.Midi, bars ?: 4) }
+            openCell(t.id, scene)
+            recordInCell(t)
+            return
+        }
+        if (t.instrument != Instrument.Audio) return
+        val was = t.cell(scene); val file = audio.newRecording(); val p = project
+        busy = true
+        viewModelScope.launch {
+            val playing = AudioController.isPlaying
+            var from = p.bars.down(max(0.0, live.beat))
+            fun end(from: Double) = bars?.let { from + it * p.bars.barLength(from) }
+            if (!playing) sendJam(newJam().queue(t.id, from, null), from)
+            val error = AudioController.recordAlong(mapOf(file to t.input), toOpen(listOf(t.input) + monitors().values), if (countIn && !playing) p.bars.barLength(from) else 0.0) {
+                if (playing) from = p.launchBeat(soon(0.1))
+                from to (end(from)?.let(::heardBy) ?: Double.MAX_VALUE)
+            }
+            busy = false
+            if (error != null) { message = error; file.delete(); if (!playing) sendJam(null); closeInput(); return@launch }
+            val new = CellTake(t.id, scene, file, t.input, from, end(from), was?.loop ?: true, was?.follow)
+            cellTake = new
+            if (playing) sendJam((jam ?: newJam()).queue(t.id, from, null))
+            follow(new)
+        }
+    }
+    /** The beat at which the last of what is played until [beat] has arrived. */
+    private fun heardBy(beat: Double) = project.tempo.let { it.beat(it.seconds(beat) + arrivesLate() + 0.02) }
+
+    /** Ends a recording into a cell at the next bar, or takes it back if it has not begun. */
+    fun endCellTake() {
+        val c = cellTake ?: return
+        if (AudioController.position < c.from) {
+            cellTake = null
+            AudioController.recordUntil(0.0)
+            jam?.let { sendJam(it.cancel(c.track, AudioController.position)) }
+            viewModelScope.launch { AudioController.endRecordAlong(); closeInput(); c.file.delete() }
+            return
+        }
+        val bar = project.bars.barLength(c.from)
+        val to = c.from + max(1, ceil((soon(Lead) - c.from) / bar - 1e-6).toInt()) * bar
+        if (c.to == null || to < c.to - 1e-6) { cellTake = c.copy(to = to); AudioController.recordUntil(heardBy(to)) }
+    }
+
+    /**
+     * Sees a recording into a cell to its end. The cell is to be heard from the very moment it is full, when its file is not finished:
+     * so it begins with a copy of what there was a little before.
+     */
+    private suspend fun follow(begun: CellTake) {
+        var early: File? = null; var tried = false
+        try {
+            while (true) {
+                val c = cellTake?.takeIf { it.file == begun.file } ?: break  // stopped or taken back
+                val to = c.to
+                if (to != null) {
+                    val tempo = project.tempo; val at = tempo.seconds(AudioController.position)
+                    if (!tried && at > tempo.seconds(to) - Lead) {
+                        tried = true
+                        val late = arrivesLate()
+                        val file = if (tempo.seconds(to) - tempo.seconds(c.from) > 2 * Lead + 0.5 + late) withContext(Dispatchers.IO) { audio.soFar(c.file) } else null
+                        if (file != null && cellTake?.file == c.file && jam != null) {
+                            early = file
+                            AudioController.alsoLoad(file.name)
+                            val cell = Cell(c.scene, Region(EarlyCell, 0.0, to - c.from, clip = AudioClip(file.name, late)), c.loop)
+                            sendJam(jam!!.let { it.copy(early = it.early + (EarlyCell to EarlyStart(cell, Double.MAX_VALUE))) }.queue(c.track, to, EarlyCell))
+                        }
+                    }
+                    if (AudioController.position > heardBy(to)) { finishCell(c, null); break }
+                }
+                delay(10)
+            }
+            if (early != null) delay(5000)
+        } finally { early?.let { AudioController.letGo(it.name); it.delete() } }  // also when the screen closes
+    }
+
+    /** Puts what was recorded into its cell, and plays it, unless everything was [stopped] on a beat. */
+    private fun finishCell(c: CellTake, stopped: Double?) {
+        cellTake = null
+        val late = arrivesLate()
+        busy = true
+        viewModelScope.launch {
+            val error = AudioController.endRecordAlong()
+            closeInput()
+            busy = false
+            if (error != null) message = error
+            val bar = project.bars.barLength(c.from)
+            val length = if (stopped == null) c.to!! - c.from else min(ceil((stopped - c.from) / bar - 0.1) * bar, c.to?.let { it - c.from } ?: Double.MAX_VALUE)
+            if (length < bar - 1e-6 || project.track(c.track) == null || project.scenes.none { it.id == c.scene } || c.file.length() < 4844) {
+                c.file.delete()
+                if (error == null) message = "Nothing was recorded: playback stopped too soon."
+                return@launch
+            }
+            edit { it.putCell(c.track, c.scene, Region(0, 0.0, length, clip = AudioClip(c.file.name, late)), c.loop, c.follow) }
+            openCell(c.track, c.scene)
+            saveNow()
+            val id = project.track(c.track)?.cell(c.scene)?.region?.id ?: return@launch
+            if (stopped != null || jam == null) return@launch
+            for (i in 0 until 100) { if (AudioController.isLoaded(c.file.name)) break; delay(10) }
+            val j = jam ?: return@launch
+            // Unless something else has been asked for meanwhile.
+            if (EarlyCell in j.early) sendJam(j.finished(EarlyCell, id, soon()))
+            else if (j.next(c.track, live.beat) == null) sendJam(j.queue(c.track, project.launchBeat(soon()), id))
+        }
     }
 
     var cellClipboard by mutableStateOf<Cell?>(null); private set
     fun copyCell(c: Cell) { cellClipboard = c }
-    fun pasteCell(track: Long, scene: Long) { cellClipboard?.let { c -> edit { it.putCell(track, scene, c.region, c.loop) }; openCell(track, scene) } }
+    fun pasteCell(track: Long, scene: Long) { cellClipboard?.let { c -> edit { it.putCell(track, scene, c.region, c.loop, c.follow) }; openCell(track, scene) } }
     fun newCell(track: Long, scene: Long, kind: RegionKind) { edit { it.newCell(track, scene, kind) }; openCell(track, scene) }
     private fun openCell(track: Long, scene: Long) { project.track(track)?.cell(scene)?.let { selectRegion(it.region.id) } }
     fun regionToCell(region: Long, track: Long, scene: Long) { edit { it.regionToCell(region, track, scene) }; openCell(track, scene) }
@@ -1937,7 +2136,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
             val at = heardBeat()
             viewModelScope.launch { rememberWheel(t, number, value, at) }
         }
-    })
+    }, take = learn::take, clock = clockIn::feed)
     val midiDevices get() = midi.devices
 
     /** Where the wheels were last left, by track and number, whether on the screen or on a keyboard. */
@@ -2065,7 +2264,12 @@ class DawViewModel(private val host: Host) : ViewModel() {
         project.track(track)?.regions?.find { r -> r.notes.any { it.id >= firstNew } }?.let { recordRegion = it.id; regionId = it.id }
     }
 
-    override fun onCleared() { nearby.cancel(); part(); hushed(); midi.close(); AudioController.perform(null); saveNow() }
+    override fun onCleared() { nearby.cancel(); part(); hushed(); midi.close(); AudioController.perform(null); AudioController.setRate(1.0); saveNow() }
 
-    private companion object { const val MaxMidiBytes = 16 shl 20; const val Ahead = 256.0 }
+    private companion object { const val MaxMidiBytes = 16 shl 20; const val Ahead = 256.0
+        /** Seconds before the end of a recording into a cell at which it is prepared for playing. */
+        const val Lead = 0.35
+        /** Stands for a cell that is not in the project yet. */
+        const val EarlyCell = -7L
+    }
 }

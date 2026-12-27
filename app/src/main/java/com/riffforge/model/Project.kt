@@ -230,6 +230,9 @@ data class Project(
     val grid: LaunchGrid = LaunchGrid.Bar,
     /** Null if it has not been said. */
     val key: SongKey? = null,
+    val groups: List<ChannelGroup> = emptyList(),
+    /** What a MIDI controller moves in this project. */
+    val midi: List<MidiLink> = emptyList(),
     /** Its effects and automation. Its level is [masterGain]. */
     val master: Track = Track(MasterId, MasterSlot, "Stereo Out", Instrument.Master, gain = 1f),
 ) {

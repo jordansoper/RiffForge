@@ -228,7 +228,7 @@ object AudioController {
     private val fileErrors = MutableStateFlow(emptyMap<String, String>())
 
     private fun loadAudio() = scope.launch(loader) {
-        val wanted = wantedFiles; val notes = wantedNotes
+        val wanted = wantedFiles + besides; val notes = wantedNotes
         (loadedFiles - wanted).forEach { NativeEngine.dropSample(File(audioDir, it).path); loadedFiles -= it; loadedNotes -= it }
         var added = false
         (wanted - loadedFiles + (notes - loadedNotes)).forEach { name ->
@@ -335,6 +335,30 @@ object AudioController {
         if (!NativeEngine.setInput(true, channels)) return@withContext "No audio input is available."
         NativeEngine.startRecording(files.keys.map { it.path }.toTypedArray(), files.values.map { it.first or if (it.stereo) 256 else 0 }.toIntArray()) ?: null.also { NativeEngine.play(from, countIn, true, begin, end); midi?.follow() }
     }
+
+    /**
+     * Writes inputs to [files] while the song plays on. [span] says from which beat until which, once everything is ready
+     * for it; if the song does not play yet, it starts there after [countIn]. Returns an error message, or null once it is on its way.
+     */
+    suspend fun recordAlong(files: Map<File, AudioInput>, channels: Int, countIn: Double, span: () -> Pair<Double, Double>): String? = withContext(streamDispatcher) {
+        if (!NativeEngine.setInput(true, channels)) return@withContext "No audio input is available."
+        val error = NativeEngine.startRecording(files.keys.map { it.path }.toTypedArray(), files.values.map { it.first or if (it.stereo) 256 else 0 }.toIntArray())
+        if (error != null) return@withContext error
+        val playing = isPlaying; val (from, to) = span()
+        if (playing) NativeEngine.record(from, to) else { NativeEngine.play(from, countIn, true, from, to); midi?.follow() }
+        null
+    }
+    /** Changes where that ends, or with a beat before it began takes it back. */
+    fun recordUntil(beat: Double) { NativeEngine.record(0.0, beat) }
+    /** After its end. The song plays on. */
+    suspend fun endRecordAlong(): String? = withContext(streamDispatcher) { NativeEngine.finishRecording() }
+
+    fun setRate(rate: Double) = NativeEngine.setRate(rate)
+    /** Files to have in memory besides those of the project. */
+    @Volatile private var besides = emptySet<String>()
+    @Synchronized fun alsoLoad(file: String) { besides = besides + file; loadAudio() }
+    @Synchronized fun letGo(file: String) { besides = besides - file; loadAudio() }
+    fun isLoaded(file: String) = file in waves.value
 
     suspend fun finishRecording(): String? = withContext(streamDispatcher) { NativeEngine.stopTransport(); NativeEngine.finishRecording() }
 

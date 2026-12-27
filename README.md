@@ -9,10 +9,12 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Third-party plug-ins.** Android has no settled plug-in format to host.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Flex on long recordings.** Clips longer than 4 seconds are read from storage while they play (`cpp/core/Streamer.h`), but what Flex has worked out for a region is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Flex takes files of up to 20 minutes; imports may last 2 hours.
-- **MIDI clock** on external MIDI tracks, and arpeggiating keys played by hand on them. Their regions are arpeggiated.
+- **Ableton Link,** for which a licence has to be settled. MIDI clock works.
+- **Everything about a group's fader:** it cannot be automated. A controller's knobs and lights are not moved back when something changes on the screen.
+- **Arpeggiating keys** played by hand on external MIDI tracks. Their regions are arpeggiated.
 - **Punching in by hand.** The range has to be set before recording starts.
 - **Crossfades between takes.** Inside a take folder, parts are joined with a fixed fade of 4 ms.
-- **All of Live Loops.** Audio cannot be recorded straight into a cell, cells all share one start setting, and a cell either loops or plays once.
+- **All of Live Loops.** Cells all share one start setting, and pad controllers are not lit. An instrument is recorded into a cell of a set length, not until you tap.
 - **Notes on a stack's main track.** They have to be on the tracks inside.
 - **All controllers on MIDI import.** Pitch bend, mod wheel, expression and channel pressure come in; the others do not.
 - **Per-note bends (MPE) and polyphonic aftertouch** from a keyboard.
@@ -90,6 +92,7 @@ Everything is encrypted between the two devices and goes through no server. The 
 - **Recording:** moves are recorded into the region with the notes, and each take keeps its own. A pass with no notes adds its moves to the regions already there. External MIDI tracks also record and send other controllers.
 - **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.
 - **Automation modes,** per channel, in the mixer, the plug-ins page and *Auto* in the track list: *Off* ignores automation, *Read* follows it, *Touch* records while you hold a control and then goes back, *Latch* goes on recording until playback stops. One move is one step to undo. A control that follows automation moves by itself, and can't be moved by hand in *Read*.
+- **Channel groups:** *Channel groups…* in the menu of a track or mixer strip links the volume, pan, mute and solo of several tracks and buses. Move one and the others go along by as much. With *Fader for the group (VCA)* the group gets a strip in the mixer that turns them all up or down while their own faders stay put.
 
 ## Fades, punch recording and stems
 
@@ -158,7 +161,7 @@ app/src/main/
 │   ├── third_party/          NAM core, Eigen, JSON, dr_flac, Signalsmith Stretch (versions and licences in its README)
 │   └── tests/
 └── java/com/riffforge/
-    ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, external MIDI (MidiPlayer times it, MidiOutputs connects)
+    ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, clock (ClockFollower), external MIDI (MidiPlayer times it, MidiOutputs connects)
     ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
     ├── share/                Sending projects to devices on the same network
     ├── storage/              Projects, audio library, capture library
@@ -191,6 +194,8 @@ The grid button beside + swaps the Tracks area for a grid with a row for each tr
 - A track that has played a cell leaves its regions out until playback stops, or until you tap the yellow arrow beside it.
 - "Record performance" writes what you launch into the Tracks area, in place of what those tracks had there. Undo takes it back in one step. Launch during the count-in to start on the first bar.
 - With a MIDI cell selected, the ordinary Record button records into it, round and round.
+- **Record here,** in the menu of an empty cell, records 1, 2, 4 or 8 bars into it while the other cells play on. On an audio track you can also record until you tap the cell. It starts with the next bar, and the moment it is full it plays round and round. *Record over it* in the menu of an audio cell does it again.
+- **What plays next…** in a cell's menu lets another follow by itself after a number of times round: the next, the one before, the first, the last, any at random, nothing or the song, with a chance and an alternative. Neighbouring cells make a chain up to the first empty place.
 - ⋮ on a cell sets its length and whether it loops, and opens it in the editor.
 
 The cycle is ignored while cells play. Session players in cells follow the chords of the first bars of the song. Audio cells follow the tempo only with Flex on; launched at another tempo than the start of the song, a stretched cell needs a moment to be worked out.
@@ -223,6 +228,12 @@ A stack groups tracks under one row that can be closed. *New folder…* is in th
 - **Summing stack:** the tracks play into a bus that belongs to the stack, with its own plug-ins and automation. There are sixteen buses in all.
 
 A stack can be changed from one kind to the other. Removing a stack (*Remove folder, keep tracks*) keeps the tracks at the level they were heard at.
+
+## Controllers and clock
+
+- **MIDI learn,** in the project menu: touch a fader, knob, mute, cell, scene or transport button on the screen, then move or press something on your controller. *All* lists what is assigned, with the range of each knob, *Invert*, and the kinds of endless knob. Transport buttons are assigned for every project, the rest in the project.
+- **Pick up** makes a knob wait until it reaches what is set, so that nothing jumps. A knob on a channel in *Touch* or *Latch* records automation, and counts as let go after half a second at rest.
+- **MIDI clock…** sends the clock, start, stop and song position to the devices you choose, or follows the clock of another device. The song then starts and stops with it, takes on its tempo and is kept in line by going slightly faster or slower. A start is caught up with in the first beats, by the time the sound takes to come out.
 
 ## External MIDI
 

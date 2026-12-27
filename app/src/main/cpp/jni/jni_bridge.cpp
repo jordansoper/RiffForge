@@ -153,6 +153,13 @@ jboolean play(JNIEnv*, jobject, jdouble position, jdouble countIn, jboolean reco
     e.recordTo = recordTo;
     return engine().post(e);
 }
+jboolean record(JNIEnv*, jobject, jdouble from, jdouble to) {
+    Event e{Event::Type::Record};
+    e.recordFrom = from;
+    e.recordTo = to;
+    return engine().post(e);
+}
+void setRate(JNIEnv*, jobject, jdouble rate) { core().setRate(rate); }
 jboolean stopTransport(JNIEnv*, jobject) { return engine().post({Event::Type::Stop}); }
 jboolean seek(JNIEnv*, jobject, jdouble position) {
     Event e{Event::Type::Seek};
@@ -434,7 +441,7 @@ const JNINativeMethod kMethods[] = {
     METHOD(noteOn, "(IIFI[F)Z"), METHOD(noteOff, "(II)Z"), METHOD(allNotesOff, "()Z"), METHOD(setWheel, "(IIF)V"),
     METHOD(setArp, "(II)V"), METHOD(setSynth, "(JI[F)V"), METHOD(setDrum, "(JIIIIZ[F)V"), METHOD(synthRanges, "([F)V"), METHOD(reduction, "(II)F"),
     METHOD(reading, "(III)F"), METHOD(watchSpectrum, "(I)V"), METHOD(spectrum, "([F)V"),
-    METHOD(play, "(DDZDD)Z"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
+    METHOD(play, "(DDZDD)Z"), METHOD(record, "(DD)Z"), METHOD(setRate, "(D)V"), METHOD(stopTransport, "()Z"), METHOD(seek, "(D)Z"),
     METHOD(setArrangement, "(J[D[I[F[F[D[Ljava/lang/String;)V"),
     METHOD(setBpm, "(JD)V"), METHOD(setTimeSignature, "(JII)V"), METHOD(setMetronome, "(Z)V"),
     METHOD(setLoop, "(ZDD)V"), METHOD(setMasterGain, "(JF)V"), METHOD(setInstrument, "(JII)V"),

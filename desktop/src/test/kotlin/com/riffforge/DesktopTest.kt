@@ -25,6 +25,7 @@ import com.riffforge.storage.ProjectStore
 import com.riffforge.storage.WavFile
 import com.riffforge.ui.*
 import com.riffforge.ui.theme.RiffForgeTheme
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume
 import org.junit.Before
@@ -50,6 +51,8 @@ class DesktopTest {
         host = Host()
         app.mainClock.autoAdvance = false  // the app polls on every frame, so it is never idle
     }
+    /** The engine outlives a test, and with it the place it stopped at. */
+    @After fun rewind() { AudioController.stopTransport(); AudioController.seek(0.0) }
     /** The last thing the app told the user, which it shows and forgets. */
     private fun said() = toast.value
     private fun settle() = app.mainClock.advanceTimeBy(600)
@@ -421,6 +424,59 @@ class DesktopTest {
         println("a frame after an edit: $few ms with 8 tracks, $many with 64, $mixer with the mixer")
         assertTrue("$many", many < 100 && mixer < 150)
         app.onNodeWithContentDescription("Add track").assertIsNotEnabled()
+    }
+
+    /** Whether the engine runs and has something to listen to. Here, that may be a device that plays and hears nothing. */
+    private fun sounds(): Boolean {
+        AudioController.start(); val end = System.nanoTime() + 5_000_000_000L
+        while (AudioController.clock() == null && System.nanoTime() < end) Thread.sleep(20)
+        // An open device may take a while more to ask for its first sound.
+        val first = AudioController.clock()?.at ?: return false; while (System.nanoTime() < end) { if (AudioController.clock().let { it != null && it.at > first + 50_000_000 }) return true; Thread.sleep(20) }
+        return false
+    }
+
+    @Test fun `a cell is recorded, and goes on playing`() {
+        show(); Assume.assumeTrue("this computer has somewhere to play", sounds())
+        app.runOnUiThread {
+            vm.countIn = false
+            vm.addTracks(1, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null); vm.addTracks(1, Instrument.Audio, null, emptyList(), Tuning("Standard", emptyList()), null)
+            vm.edit { p -> p.copy(bpm = 160).putCell(p.tracks[0].id, 1, Region(0, 0.0, 4.0, listOf(Note(0, 0.0, 0.5, 36)))) }
+            vm.showGrid(true)
+        }
+        settle()
+        val audio = vm.project.tracks[1].id
+        app.runOnUiThread { vm.tapCell(vm.project.tracks[0].id, vm.project.tracks[0].cells[0]) }; until(5) { vm.live.playing && vm.live.beat > 0.5 }
+        app.runOnUiThread { vm.recordHere(audio, 1, 1) }; until(5) { vm.cellTake != null || said() != null }
+        Assume.assumeTrue("there is something to record", said() == null)
+        val from = vm.cellTake!!.from; assertTrue("$from", from > 0 && from % 4 == 0.0)
+        until(10) { vm.project.track(audio)!!.cells.isNotEmpty() && vm.jam?.now(audio, vm.live.beat)?.cell == vm.project.track(audio)!!.cells[0].region.id }
+        val c = vm.project.track(audio)!!.cells[0]; assertEquals(4.0, c.region.length, 0.0)
+        // It began the moment it was full, with a copy that is not in the library, and playback never jumped.
+        assertEquals(from + 4, vm.jam!!.now(audio, vm.live.beat)!!.at, 1e-9); assertTrue(vm.jam!!.early.isNotEmpty())
+        assertEquals(listOf(c.region.clip!!.file), vm.audio.list())
+        val seconds = (File(vm.audio.dir, c.region.clip!!.file).length() - 44) / 4.0 / 48000
+        println("recorded $seconds s, late by ${c.region.clip!!.offset} s"); assertEquals(1.5 + c.region.clip!!.offset, seconds, 0.05)
+        until(5) { vm.live.beat > from + 9 }; assertTrue(vm.live.playing)
+        app.runOnUiThread { vm.stop() }; until(5) { !vm.live.playing }
+    }
+
+    @Test fun `the song keeps time with a clock`() {
+        show(); Assume.assumeTrue("this computer has somewhere to play", sounds())
+        app.runOnUiThread { vm.addTracks(1, Instrument.Drums, null, emptyList(), Tuning("Standard", emptyList()), null); vm.setMidi { it.copy(followClock = true) } }
+        val start = System.nanoTime() + 20_000_000; val period = 60e9 / 131.4 / 24; var on = true
+        val sender = kotlin.concurrent.thread {
+            vm.clockIn.feed(0xFA, 0, start)
+            var i = 0
+            while (on) { val at = start + (i * period).toLong(); val wait = at - System.nanoTime(); if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt()); vm.clockIn.feed(0xF8, 0, System.nanoTime()); i++ }
+        }
+        try {
+            until(5) { vm.live.playing }
+            var off = 1.0; val end = System.nanoTime() + 7_000_000_000L
+            until(10) { AudioController.clock()?.let { c -> off = c.beat - (c.at - start) / period / 24 }; System.nanoTime() > end }
+            println("the song is off by $off beats"); assertTrue("$off", abs(off) < 0.05); assertEquals(131, vm.project.bpm)
+        } finally { on = false; sender.join() }
+        vm.clockIn.feed(0xFC, 0, System.nanoTime()); until(5) { !vm.live.playing }
+        app.runOnUiThread { vm.setMidi { MidiSetup() } }
     }
 
     @Test fun `a frozen track sounds the same until it is changed`() {

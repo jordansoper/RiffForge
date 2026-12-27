@@ -69,6 +69,8 @@ public:
 
     // Tempo and time signature at the start of the song.
     void setBpm(double bpm) noexcept;
+    // How fast time goes in the song, to follow another device. Audio keeps its own speed.
+    void setRate(double rate) noexcept;
     void setTimeSignature(int num, int den) noexcept;
     double startBpm() const noexcept { return mBpm.load(std::memory_order_relaxed); }
     // Whether playback goes round a cycle, and which.
@@ -241,7 +243,7 @@ private:
     SampleRing mRecorded{1 << 20};  // 22 s of one input or 0.7 s of 32, far longer than the reader sleeps
     SpscQueue<NeuralUnit*, 128> mRetiredNeural;
     std::array<Params, kChannels> mParams;
-    std::atomic<double> mBpm{120.0}, mLoopStart{0.0}, mLoopEnd{0.0};
+    std::atomic<double> mBpm{120.0}, mRate{1.0}, mLoopStart{0.0}, mLoopEnd{0.0};
     std::atomic<uint32_t> mTimeSig{(4u << 8) | 4u};
     std::atomic<bool> mMetronome{true}, mLoop{false};
     std::atomic<float> mMasterGain{1.f};

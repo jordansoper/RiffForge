@@ -197,14 +197,14 @@ internal fun TrackHeader(vm: DawViewModel, t: Track, compact: Boolean, inside: B
 
 @Composable
 fun MuteSolo(vm: DawViewModel, t: Track) {
-    TextToggle("M", "Mute ${t.name}", t.muted, { vm.setTrack(null, t.id) { it.copy(muted = !it.muted) } }, active = Studio.Mute, height = 28.dp)
-    if (t.instrument.isTrack) TextToggle("S", "Solo ${t.name}", t.soloed, { vm.setTrack(null, t.id) { it.copy(soloed = !it.soloed) } }, active = Studio.Solo, height = 28.dp)
+    TextToggle("M", "Mute ${t.name}", t.muted, { vm.press(MidiTarget(MidiDoes.Mute, t.id)) }, active = Studio.Mute, height = 28.dp)
+    if (t.instrument.isTrack) TextToggle("S", "Solo ${t.name}", t.soloed, { vm.press(MidiTarget(MidiDoes.Solo, t.id)) }, active = Studio.Solo, height = 28.dp)
 }
 
 /** Whether an audio track is recorded even while another is selected. */
 @Composable
 private fun ArmToggle(vm: DawViewModel, t: Track) {
-    if (t.instrument == Instrument.Audio) TextToggle("R", "Arm ${t.name} for recording", t.id in vm.armed, { vm.arm(t.id) }, active = Studio.Record, height = 28.dp)
+    if (t.instrument == Instrument.Audio) TextToggle("R", "Arm ${t.name} for recording", t.id in vm.armed, { vm.press(MidiTarget(MidiDoes.Arm, t.id)) }, active = Studio.Record, height = 28.dp)
 }
 
 /** Upper strip sets the cycle range; the lower strip moves the playhead. */

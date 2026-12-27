@@ -104,6 +104,7 @@ class MidiOutputs(host: Host) {
     fun noteOn(track: Long, pitch: Int, velocity: Float) { handler.post { player.noteOn(track, pitch, velocity) } }
     fun noteOff(track: Long, pitch: Int) { handler.post { player.noteOff(track, pitch) } }
     fun wheel(track: Long, number: Int, value: Float) { handler.post { player.wheel(track, number, value) } }
+    fun clockTo(names: Set<String>) { handler.post { player.clockTo(names); connect() } }
     fun panic() { handler.post { player.panic() } }
 
     private var idle = 0

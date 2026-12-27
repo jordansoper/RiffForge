@@ -40,6 +40,8 @@ class SilentEngine {
     @Implementation fun renderFlex(path: String, name: String, plan: DoubleArray): String? { flexed += name; return null }
     @Implementation fun setInput(on: Boolean, channels: Int): Boolean { opened = channels; return true }
     @Implementation fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean { played = listOf(position, countIn, recordFrom, recordTo); return true }
+    @Implementation fun record(from: Double, to: Double): Boolean { along += from to to; return true }
+    @Implementation fun setRate(to: Double) { rate = to }
     @Implementation fun startRecording(paths: Array<String>, inputs: IntArray): String? { paths.forEachIndexed { i, p -> File(p).writeBytes(ByteArray(44 + 4 * 48000 * recorded * if (inputs[i] and 256 != 0) 2 else 1)) }; taken = inputs.toList(); return null }
     @Implementation fun createOffline() = 1L
     /** Only channel 0 makes a sound. */
@@ -54,6 +56,9 @@ class SilentEngine {
         /** What the last start of playback asked for, and how many seconds a recording lasts. */
         @Volatile var played = emptyList<Double>()
         @Volatile var recorded = 0
+        /** What was to be recorded while the song plays, and how fast time goes. */
+        val along = java.util.concurrent.CopyOnWriteArrayList<Pair<Double, Double>>()
+        @Volatile var rate = 1.0
         /** The inputs that were recorded last, and how many were opened. */
         @Volatile var taken = emptyList<Int>()
         @Volatile var opened = 0
@@ -90,7 +95,7 @@ abstract class AppTest {
     // The playhead is polled on every frame, so the app is never idle: time moves only when told to.
     @Before fun start() { app.mainClock.autoAdvance = false; settle() }
     /** AndroidX keeps the first application it sees, which would open the last test's files. */
-    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; SilentEngine.wave = null; SilentEngine.flexed.clear(); SilentEngine.struck.clear(); SilentEngine.how.clear(); SilentEngine.lifted.clear(); ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
+    @After fun forget() { SilentEngine.playing = false; SilentEngine.position = 0.0; SilentEngine.along.clear(); SilentEngine.rate = 1.0; SilentEngine.wave = null; SilentEngine.flexed.clear(); SilentEngine.struck.clear(); SilentEngine.how.clear(); SilentEngine.lifted.clear(); ReflectionHelpers.setStaticField(ViewModelProvider.AndroidViewModelFactory::class.java, "_instance", null) }
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }

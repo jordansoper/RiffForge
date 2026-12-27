@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.riffforge.R
 import com.riffforge.model.Instrument
+import com.riffforge.model.MidiDoes
+import com.riffforge.model.MidiTarget
 import com.riffforge.model.TimeSignature
 import com.riffforge.ui.theme.Studio
 import kotlin.math.max
@@ -30,10 +32,10 @@ fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
     val size = if (compact) 36.dp else 40.dp; val gap = if (compact) 3.dp else 4.dp
     val transport = @Composable {
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            StudioButton(R.drawable.ic_to_start, "Go to start", vm::toStart, size = size)
-            StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", vm::togglePlay, on = vm.live.playing, active = Studio.Play, size = size)
-            StudioButton(R.drawable.ic_record, "Record", { if (vm.recordsAudio.isNotEmpty() && !vm.recording) microphone(vm::toggleRecord) else vm.toggleRecord() }, on = vm.recording, active = Studio.Record, size = size)
-            StudioButton(R.drawable.ic_cycle, "Cycle", { vm.edit { it.copy(loopOn = !it.loopOn) } }, on = vm.project.loopOn, active = Studio.Cycle, size = size)
+            StudioButton(R.drawable.ic_to_start, "Go to start", { vm.press(MidiTarget(MidiDoes.ToStart)) }, size = size)
+            StudioButton(if (vm.live.playing) R.drawable.ic_stop else R.drawable.ic_play, if (vm.live.playing) "Stop" else "Play", { vm.press(MidiTarget(MidiDoes.Play)) }, on = vm.live.playing, active = Studio.Play, size = size)
+            StudioButton(R.drawable.ic_record, "Record", { if (vm.recordsAudio.isNotEmpty() && !vm.recording && vm.cellTake == null && !vm.learn.on) microphone(vm::toggleRecord) else vm.press(MidiTarget(MidiDoes.Record)) }, on = vm.recording || vm.cellTake != null, active = Studio.Record, size = size)
+            StudioButton(R.drawable.ic_cycle, "Cycle", { vm.press(MidiTarget(MidiDoes.Cycle)) }, on = vm.project.loopOn, active = Studio.Cycle, size = size)
             // Folded, there is no room for this: it is in the project menu.
             if (!compact) StudioButton(R.drawable.ic_punch, "Punch recording", { vm.edit { it.copy(punchOn = !it.punchOn) } }, on = vm.project.punchOn, active = Studio.Record, size = size)
             StudioButton(R.drawable.ic_pointer, "Select regions", vm::togglePointer, on = vm.picked != null, size = size)
@@ -43,7 +45,7 @@ fun ControlBar(vm: DawViewModel, compact: Boolean, roomy: Boolean) {
     }
     val tools = @Composable {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioButton(R.drawable.ic_metronome, "Metronome", vm::toggleMetronome, on = vm.metronome, active = Studio.Click, size = size)
+            StudioButton(R.drawable.ic_metronome, "Metronome", { vm.press(MidiTarget(MidiDoes.Click)) }, on = vm.metronome, active = Studio.Click, size = size)
             TextToggle("1234", "Count-in", vm.countIn, { vm.countIn = !vm.countIn }, active = Studio.Click, height = 40.dp)
             NamedButton(R.drawable.ic_undo, "Undo", vm.canUndo, vm::undo)
             NamedButton(R.drawable.ic_redo, "Redo", vm.canRedo, vm::redo)
@@ -71,7 +73,7 @@ private fun Lcd(vm: DawViewModel, modifier: Modifier) {
     ) {
         Position(vm, Modifier.weight(1.5f))
         val here by remember(p) { derivedStateOf { p.tempo.bpm(vm.live.beat) to p.bars.signature(vm.live.beat) } }
-        Cell("${here.first}", "TEMPO", "Tempo ${here.first}", Modifier.weight(1f)) { tempo = true }
+        Cell("${here.first}", if (vm.clockIn.present) "MIDI CLOCK" else "TEMPO", "Tempo ${here.first}", Modifier.weight(1f)) { tempo = true }
         Box(Modifier.weight(1f)) {
             Cell("${here.second}", "TIME", "Time signature ${here.second}", Modifier.fillMaxWidth()) { meter = true }
             DropdownMenu(meter, { meter = false }) {

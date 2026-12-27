@@ -55,7 +55,7 @@ struct Technique {
 // Discrete, ordered events. Continuous parameters use atomics in EngineCore
 // instead, so dragging a slider can never crowd out a note-off.
 struct Event {
-    enum class Type : uint8_t { NoteOn, NoteOff, Play, Stop, Seek, AllNotesOff };
+    enum class Type : uint8_t { NoteOn, NoteOff, Play, Stop, Seek, AllNotesOff, Record };
     Type type = Type::NoteOn;
     uint8_t track = 0;
     uint8_t note = 0;
@@ -65,6 +65,7 @@ struct Event {
     double countIn = 0.0;   // Play: quarter notes of click before `position`
     bool record = false;    // Play: capture audio input until Stop
     double recordFrom = -1.0, recordTo = 1e18;  // or from and to these beats; before 0 is from `position`
+    // Record: does that without touching playback, or if capture is on its way changes only where it ends.
     Technique technique{};
 };
 

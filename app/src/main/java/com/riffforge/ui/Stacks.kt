@@ -101,10 +101,8 @@ fun Disclosure(vm: DawViewModel, s: Stack, size: Dp = 32.dp) = Box(
 @Composable
 fun StackMuteSolo(vm: DawViewModel, s: Stack) {
     val sum = vm.project.sum(s)
-    TextToggle("M", "Mute ${s.name}", sum?.muted ?: s.muted, {
-        vm.edit { p -> if (sum != null) p.updateTrack(sum.id) { it.copy(muted = !it.muted) } else p.updateStack(s.id) { it.copy(muted = !it.muted) } }
-    }, active = Studio.Mute, height = 28.dp)
-    TextToggle("S", "Solo ${s.name}", s.soloed, { vm.edit { p -> p.updateStack(s.id) { it.copy(soloed = !it.soloed) } } }, active = Studio.Solo, height = 28.dp)
+    TextToggle("M", "Mute ${s.name}", sum?.muted ?: s.muted, { vm.press(MidiTarget(MidiDoes.StackMute, s.id)) }, active = Studio.Mute, height = 28.dp)
+    TextToggle("S", "Solo ${s.name}", s.soloed, { vm.press(MidiTarget(MidiDoes.StackSolo, s.id)) }, active = Studio.Solo, height = 28.dp)
 }
 
 /** The main track of a stack, in the track list. */
@@ -138,7 +136,7 @@ fun StackHeader(vm: DawViewModel, s: Stack, compact: Boolean, height: Dp) {
             else if (!short) Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 StackMuteSolo(vm, s)
                 if (!compact) MiniFader(sum?.gain ?: s.gain, color, "${s.name} volume", { vm.setStackGain(s, it) }, Modifier.weight(1f).padding(horizontal = 6.dp),
-                    shown = { sum?.let { vm.shown(it, null to VolumeParam) } ?: s.gain }, onTouch = { on -> sum?.let { vm.touchControl(it, null to VolumeParam, on) } })
+                    shown = { sum?.let { vm.shown(it, null to VolumeParam) } ?: s.gain }, onTouch = { on -> if (sum != null) vm.touchControl(sum, null to VolumeParam, on) else if (on) vm.learn.choose(MidiTarget(MidiDoes.StackGain, s.id)) })
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.riffforge.audio
 
+import com.riffforge.model.MidiSource
 import com.riffforge.platform.Host
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
@@ -12,7 +13,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /** Listens to every connected MIDI keyboard. The callbacks run on MIDI threads. */
-class MidiInputs(host: Host, private val on: (pitch: Int, velocity: Int) -> Unit, private val off: (pitch: Int) -> Unit, private val wheel: (number: Int, value: Float) -> Unit) {
+class MidiInputs(
+    host: Host, private val on: (pitch: Int, velocity: Int) -> Unit, private val off: (pitch: Int) -> Unit, private val wheel: (number: Int, value: Float) -> Unit,
+    private val take: (source: MidiSource, value: Int) -> Boolean, private val clock: (status: Int, value: Int, at: Long) -> Unit,
+) {
     private class Connection(val device: MidiDevice, val parsers: List<MidiParser>)
 
     private val manager = host.context.getSystemService(MidiManager::class.java)
@@ -44,9 +48,9 @@ class MidiInputs(host: Host, private val on: (pitch: Int, velocity: Int) -> Unit
             if (device == null) return@openDevice
             if (info.id in open) { device.close(); return@openDevice }
             val parsers = List(info.outputPortCount) { port ->
-                MidiParser(on, off, wheel).also { p ->
+                MidiParser(on, off, wheel, take, clock).also { p ->
                     device.openOutputPort(port)?.connect(object : MidiReceiver() {
-                        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) = synchronized(p) { p.feed(msg, offset, count) }
+                        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) = synchronized(p) { p.feed(msg, offset, count, if (timestamp > 0) timestamp else System.nanoTime()) }
                     })
                 }
             }

@@ -1,6 +1,7 @@
 package com.riffforge.audio
 
 import com.riffforge.model.Project
+import com.riffforge.model.MidiSource
 import com.riffforge.platform.Host
 import com.riffforge.platform.logError
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +35,10 @@ private fun worker(name: String) = Executors.newSingleThreadScheduledExecutor { 
 private const val LookEvery = 3L
 
 /** Listens to every connected MIDI keyboard. The callbacks run on MIDI threads. */
-class MidiInputs(host: Host, private val on: (pitch: Int, velocity: Int) -> Unit, private val off: (pitch: Int) -> Unit, private val wheel: (number: Int, value: Float) -> Unit) {
+class MidiInputs(
+    host: Host, private val on: (pitch: Int, velocity: Int) -> Unit, private val off: (pitch: Int) -> Unit, private val wheel: (number: Int, value: Float) -> Unit,
+    private val take: (source: MidiSource, value: Int) -> Boolean, private val clock: (status: Int, value: Int, at: Long) -> Unit,
+) {
     private class Connection(val id: Int, val device: MidiDevice, val parser: MidiParser)
 
     private val open = HashMap<String, Connection>()
@@ -49,7 +53,7 @@ class MidiInputs(host: Host, private val on: (pitch: Int, velocity: Int) -> Unit
         (open.keys - here.keys).forEach { n -> open.remove(n)?.let { c -> synchronized(c.parser) { c.parser.reset() }; runCatching { c.device.close() } } }
         (here.keys - open.keys).forEach { n ->
             runCatching {
-                val d = MidiSystem.getMidiDevice(here.getValue(n)); val p = MidiParser(on, off, wheel)
+                val d = MidiSystem.getMidiDevice(here.getValue(n)); val p = MidiParser(on, off, wheel, take, clock)
                 d.open()
                 d.transmitter.receiver = object : Receiver {
                     override fun send(m: MidiMessage, time: Long) = synchronized(p) { p.feed(m.message, 0, m.length) }
@@ -122,6 +126,7 @@ class MidiOutputs(host: Host) {
     fun noteOn(track: Long, pitch: Int, velocity: Float) = run { player.noteOn(track, pitch, velocity) }
     fun noteOff(track: Long, pitch: Int) = run { player.noteOff(track, pitch) }
     fun wheel(track: Long, number: Int, value: Float) = run { player.wheel(track, number, value) }
+    fun clockTo(names: Set<String>) = run { player.clockTo(names); connect() }
     fun panic() = run { player.panic() }
 
     private var pumping: ScheduledFuture<*>? = null

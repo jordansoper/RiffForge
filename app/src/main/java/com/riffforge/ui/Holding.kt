@@ -49,6 +49,7 @@ fun UndoItems(vm: DawViewModel, close: () -> Unit) {
 fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var colouring by remember { mutableStateOf(false) }
+    var grouping by remember { mutableStateOf(false) }
     var stacking by remember { mutableStateOf<StackKind?>(null) }
     DropdownMenu(open, onClose) {
         val item = @Composable { text: String, action: () -> Unit -> MenuItem(text) { onClose(); action() } }
@@ -61,6 +62,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         item(if (t.instrument.hasAudio) "Show plug-ins" else "MIDI destination…") { vm.selectTrack(t.id); vm.openPlugins() }
         if (t.instrument.isKit) item("Edit drum pads") { vm.openPads(t) }
         if (t.instrument.isPatched) item(if (t.instrument == Instrument.Sampler) "Samples" else "Edit synthesizer") { vm.selectTrack(t.id); vm.patchOpen = true; vm.openPlugins() }
+        item("Channel groups…") { grouping = true }
         DeleteItem(if (t.instrument.isTrack) "Delete track" else "Delete bus") { onClose(); vm.deleteTrack(t.id) }
         UndoItems(vm, onClose)
         if (t.instrument.isTrack) {
@@ -80,6 +82,7 @@ fun TrackMenu(vm: DawViewModel, t: Track, open: Boolean, onClose: () -> Unit) {
         }
     }
     if (colouring) ColourDialog(t.color, "Usual colour", Studio.track(t.slot), { colouring = false }) { c -> vm.setTrack(null, t.id) { it.copy(color = c) } }
+    GroupMenu(vm, t, grouping) { grouping = false }
     stacking?.let { StackDialog(vm, t, it) { stacking = null } }
     if (renaming) NameDialog("Rename ${if (t.instrument.isTrack) "track" else "bus"}", t.name, { renaming = false }) { n -> vm.setTrack(null, t.id) { it.copy(name = n) } }
 }

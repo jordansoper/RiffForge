@@ -65,19 +65,16 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Record audio straight into a cell | Live, Logic | M |
-| What plays next, in order or by chance (follow actions) | [Live](https://www.ableton.com/en/live-manual/12/launching-clips/) | M |
 | A start setting for each cell; play while held | Live, Logic | S |
 | Performance effects: filter, stutter and tape stop over the mix | Logic: Remix FX | M |
-| Launch from a pad controller | Live, Bitwig | M |
+| Lights on a pad controller that show the cells | Live, Bitwig | M |
 
 ## 5. Mixing and automation
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Knobs and faders of a controller assigned by moving them (MIDI learn) | All | M |
-| Linked channels, and a fader that controls several (VCA) | [Cubase](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mixconsole/mixconsole_mixconsole_window_r.html), Logic, Pro Tools | M |
 | Sends before the fader | All | S |
+| Automation of a group's fader (VCA) | Cubase, Pro Tools | S |
 | Two of the same plug-in on a channel | All | M |
 | Mixer snapshots to compare | [Cubase](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mixconsole/mixconsole_snapshots_saving_t.html) | S |
 | Write and Trim automation; automation inside a region | [Fender Studio Pro 8.2: Trim](https://www.presonus.com/pages/studio-one-pro-features), Pro Tools, Logic | M |
@@ -108,7 +105,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 | Remember devices, so no code is needed the second time | | S |
 | Work on a song with others over the internet | Pro Tools, FL Studio | XL |
 | Play in time with other apps and devices (Ableton Link) | [Live](https://www.ableton.com/en/shop/live/) | M |
-| MIDI clock, in and out | All | M |
 | Open projects from other DAWs (DAWproject), and AAF | [Bitwig](https://downloads.bitwig.com/5.1.4/Release-Notes-5.1.4.html), Fender Studio Pro | L |
 | Use a tablet to control the program on a computer | Logic Remote | L |
 | Mackie and HUI control surfaces | All desktop ones | M |
@@ -125,5 +121,5 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 ## A suggested order
 
 1. **Everyday gaps** still open, all small: moving a plug-in to another track, sends before the fader, keeping what was just played, versions of a project, the click.
-2. **Hands-on:** MIDI learn, linked channels and VCA, follow actions, recording into cells, Link and MIDI clock.
+2. **Ableton Link.** Its code is offered under GPLv2+ or a licence from Ableton, so how it can go into an MIT app has to be decided first.
 3. **The large ones,** each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.

@@ -47,6 +47,7 @@ fun MixerView(vm: DawViewModel, onOpenPlugins: () -> Unit, modifier: Modifier = 
                 if (l.track == null) FolderStrip(vm, l.stack!!, inserts) else Strip(vm, l.track, inserts, onOpenPlugins, l.stack)
             }
             items(vm.project.freeBuses, { "bus ${it.id}" }) { b -> Strip(vm, b, inserts, onOpenPlugins) }
+            items(vm.project.groups.filter { it.vca }, { "group ${it.id}" }) { g -> GroupStrip(vm, g, inserts) }
             item("bus") { if (vm.project.buses.size < MaxBuses) Column(StripModifier.background(Studio.Panel).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 StudioButton(R.drawable.ic_add, "Add bus", { vm.edit { it.addBus() } })
                 Text("Bus", style = MaterialTheme.typography.labelSmall, color = Studio.Dim)
@@ -79,6 +80,13 @@ private fun Strip(vm: DawViewModel, t: Track, inserts: Boolean, onOpenPlugins: (
             else Box(Modifier.height(112.dp)) { InsertSlot("MIDI ch ${t.midiOut.channel + 1}", t.midiOut.device != null) { vm.selectTrack(t.id); onOpenPlugins() } }
         }
         if (t.instrument.isTrack && t.instrument.hasAudio && vm.project.buses.isNotEmpty()) Routing(vm, t)
+        if (inserts) vm.project.groupsOf(t.id).let { own ->
+            if (own.isNotEmpty()) Box {
+                var groups by remember { mutableStateOf(false) }
+                InsertSlot(own.joinToString { it.name }, own.any { it.on }, groupColor(own[0]).copy(alpha = 0.45f), "${t.name} groups") { groups = true }
+                GroupMenu(vm, t, groups) { groups = false }
+            }
+        }
         val pan = ((if (vm.writing(t, null to PanParam)) vm.shown(t, null to PanParam) else t.pan) * 100).roundToInt()
         Knob("Pan", t.pan, PanRange, if (vm.automated(t, null to PanParam)) "auto" else if (pan == 0) "C" else if (pan < 0) "L${-pan}" else "R$pan", { v ->
             vm.setControl(t, null to PanParam, if (abs(v) < 0.03f) 0f else v, "pan${t.id}")
@@ -117,10 +125,31 @@ private fun FolderStrip(vm: DawViewModel, s: Stack, inserts: Boolean) {
 ) {
     StackMenu(vm, s, menu) { menu = false }
     if (inserts) Box(Modifier.height(112.dp), Alignment.Center) { Text(s.kind.label, style = MaterialTheme.typography.labelSmall, color = Studio.Dim) }
-    Fader(s.gain, "${s.name} volume", vm.live, vm.project.members(s).map { it.slot }.toIntArray(), Modifier.weight(1f), false, joined = true) { vm.setStackGain(s, it) }
+    Fader(s.gain, "${s.name} volume", vm.live, vm.project.members(s).map { it.slot }.toIntArray(), Modifier.weight(1f), false, joined = true, onTouch = { if (it) vm.learn.choose(MidiTarget(MidiDoes.StackGain, s.id)) }) { vm.setStackGain(s, it) }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { StackMuteSolo(vm, s) }
     StackName(vm, s)
 }
+}
+
+/** The fader of a group works on its channels' own. */
+@Composable
+private fun GroupStrip(vm: DawViewModel, g: ChannelGroup, inserts: Boolean) {
+    var editing by remember { mutableStateOf(false) }
+    Column(
+        StripModifier.background(Color(0xFF2B2833)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (inserts) Box(Modifier.height(112.dp), Alignment.Center) { Text("VCA", style = MaterialTheme.typography.labelSmall, color = Studio.Dim) }
+        Fader(g.gain, "${g.name} volume", vm.live, g.members.mapNotNull { vm.project.track(it)?.slot }.toIntArray(), Modifier.weight(1f), false, joined = true,
+            onTouch = { if (it) vm.learn.choose(MidiTarget(MidiDoes.GroupGain, g.id)) }) { vm.setGroupGain(g, it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextToggle("M", "Mute ${g.name}", g.muted, { vm.press(MidiTarget(MidiDoes.GroupMute, g.id)) }, active = Studio.Mute, height = 28.dp)
+            TextToggle("S", "Solo ${g.name}", g.soloed, { vm.press(MidiTarget(MidiDoes.GroupSolo, g.id)) }, active = Studio.Solo, height = 28.dp)
+        }
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(groupColor(g)).clickable { editing = true }.semantics { contentDescription = "Change ${g.name}" }.padding(4.dp)) {
+            Text(g.name, color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (editing) GroupDialog(vm, g, null) { editing = false }
 }
 
 @Composable
@@ -159,8 +188,8 @@ private fun Routing(vm: DawViewModel, t: Track) {
 }
 
 @Composable
-private fun InsertSlot(text: String, lit: Boolean, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) Color(0xFF2F6FB5) else Color(0xFF48484D)).clickable(onClick = onClick),
+private fun InsertSlot(text: String, lit: Boolean, color: Color = Color(0xFF2F6FB5), description: String? = null, onClick: () -> Unit) = Box(
+    Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(5.dp)).background(if (lit) color else Color(0xFF48484D)).clickable(onClick = onClick).semantics { if (description != null) contentDescription = description },
     contentAlignment = Alignment.Center,
 ) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (lit) Color.White else Studio.Dim) }
 

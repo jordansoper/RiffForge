@@ -48,8 +48,8 @@ fun LoopGrid(vm: DawViewModel, compact: Boolean, onOpenCell: () -> Unit, modifie
             Corner(vm, Modifier.width(headerWidth))
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Choice("Cells start on the next ${vm.project.grid.label}", vm.project.grid.label, LaunchGrid.entries.map { it.label to it }) { g -> vm.edit { it.copy(grid = g) } }
-                TextToggle(if (compact) "● Rec" else "● Record performance", "Record performance into the song", vm.performing, vm::togglePerforming, active = Studio.Record, height = 36.dp)
-                TextToggle(if (compact) "Stop" else "Stop all", "Stop all cells", false, vm::stopAllCells, height = 36.dp)
+                TextToggle(if (compact) "● Rec" else "● Record performance", "Record performance into the song", vm.performing, { vm.press(MidiTarget(MidiDoes.Perform)) }, active = Studio.Record, height = 36.dp)
+                TextToggle(if (compact) "Stop" else "Stop all", "Stop all cells", false, { vm.press(MidiTarget(MidiDoes.StopCells)) }, height = 36.dp)
             }
         }
         if (vm.lines.isEmpty()) { EmptyHint("Add a track with + to start writing."); return@Column }
@@ -98,7 +98,7 @@ private fun SceneHeader(vm: DawViewModel, s: Scene) {
     var renaming by remember { mutableStateOf(false) }
     Row(
         Modifier.width(CellWidth).fillMaxHeight().padding(2.dp).clip(RoundedCornerShape(6.dp)).background(Studio.Raised)
-            .holdable("Scene options", Role.Button, { menu = true }) { vm.launchScene(s.id) }.semantics { contentDescription = "Launch ${s.name}" },
+            .holdable("Scene options", Role.Button, { menu = true }) { vm.press(MidiTarget(MidiDoes.Scene, number = s.id.toInt())) }.semantics { contentDescription = "Launch ${s.name}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_play), null, Modifier.padding(start = 6.dp).size(14.dp), tint = Studio.Play)
@@ -120,12 +120,12 @@ private fun SceneHeader(vm: DawViewModel, s: Scene) {
 @Composable
 private fun TurnButton(vm: DawViewModel, t: Track) {
     val now by rememberUpdatedState(t)
-    val last = vm.jam?.turns?.get(t.id)?.last()
+    val last by remember(t.id) { derivedStateOf { vm.jam?.current(t.id, vm.live.beat) } }
     // A cell that plays once is as good as stopped when it is over.
-    val silent by remember(last) { derivedStateOf { last != null && !last.song && now.cells.find { it.region.id == last.cell }.let { c -> c == null || !c.loop && vm.live.beat >= last.at + c.region.length } } }
+    val silent by remember(t.id) { derivedStateOf { last?.let { l -> !l.song && now.cells.find { it.region.id == l.cell }.let { c -> c == null && l.cell == null || c != null && !c.loop && c.follow == null && vm.live.beat >= l.at + c.region.length } } == true } }
     StudioButton(
         if (silent) R.drawable.ic_back else R.drawable.ic_stop, if (silent) "Return ${t.name} to the song" else "Stop ${t.name}",
-        { if (silent) vm.backToSong(t.id) else vm.stopCells(t.id) }, size = 32.dp, enabled = last != null || vm.live.playing, on = silent, active = Studio.Cycle,
+        { if (silent && !vm.learn.on) vm.backToSong(t.id) else vm.press(MidiTarget(MidiDoes.StopTrack, t.id)) }, size = 32.dp, enabled = last != null || vm.live.playing, on = silent, active = Studio.Cycle,
     )
 }
 
@@ -135,16 +135,20 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
     val style = MaterialTheme.typography.labelSmall
     val waves by AudioController.waveforms.collectAsState()
     var menu by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(false) }
+    val microphone = rememberMicrophone(vm)
+    if (following) FollowDialog(vm, "${t.name}, ${s.name}", c) { following = false }
     val r = c.region
     val current by rememberUpdatedState(c)
-    val waiting by remember(t.id, r.id) { derivedStateOf { vm.jam?.next(t.id, vm.live.beat)?.let { it.cell == r.id } } }  // null when nothing is about to change
+    val waiting by remember(t.id, r.id) { derivedStateOf { vm.jam?.coming(t.id, vm.live.beat)?.let { it.cell == r.id } } }  // null when nothing is about to change
     val playing by remember(t.id, r.id) { derivedStateOf { vm.live.playing && vm.jam?.now(t.id, vm.live.beat)?.let { it.cell == r.id && it.sounds(current, vm.live.beat) } == true } }
     val chosen = r.id == vm.regionId
     val bars = r.length / vm.project.bars.barLength(0.0)
     val length = if (bars == bars.roundToInt().toDouble()) "${bars.roundToInt()}" else "%.1f".format(bars)
-    val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: r.motion?.pattern?.name ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length"
+    val title = (if (c.loop) "" else "1× ") + (r.session?.style?.label ?: r.motion?.pattern?.name ?: if (r.pattern != null) "Pattern" else if (r.isAudio) "Audio" else "MIDI") + " · $length" + if (c.follow != null) " →" else ""
+    if (vm.cellTake?.at(t.id, s.id) == true) { RecordingCell(vm, t, s); return }
     Box(
-        Modifier.fillMaxSize().rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { vm.selectRegion(r.id); vm.tapCell(t.id, c) }.semantics {
+        Modifier.fillMaxSize().rightClick { menu = true }.combinedClickable(role = Role.Button, onLongClick = { menu = true }) { if (!vm.learn.on) vm.selectRegion(r.id); vm.press(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt())) }.semantics {
             contentDescription = "${t.name}, ${s.name}"
             selected = chosen
             stateDescription = if (waiting == true) "Starting" else if (playing) (if (waiting == false) "Stopping" else "Playing") else "Stopped"
@@ -172,6 +176,8 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
                     Text("Bars", style = MaterialTheme.typography.bodyLarge)
                     listOf(1, 2, 4, 8, 16).forEach { n -> TextToggle("$n", "Last $n bars", bars == n.toDouble(), { vm.edit { p -> p.updateRegion(r.id) { it.copy(length = n * p.bars.barLength(0.0)) } } }, height = 32.dp) }
                 }
+                item("What plays next…") { following = true }
+                if (t.instrument == Instrument.Audio) RecordRow("Record over it") { bars -> menu = false; microphone { vm.recordHere(t.id, s.id, bars) } }
                 HorizontalDivider()
                 item("Copy") { vm.copyCell(c) }
                 item("Copy to the song at the playhead") { vm.cellToSong(t.id, c) }
@@ -185,9 +191,11 @@ private fun FullCell(vm: DawViewModel, t: Track, s: Scene, c: Cell, onOpen: () -
 private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
     var menu by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    val microphone = rememberMicrophone(vm)
+    if (vm.cellTake?.at(t.id, s.id) == true) { RecordingCell(vm, t, s); return }
     Box(
         Modifier.fillMaxSize().padding(1.dp).clip(RoundedCornerShape(6.dp)).background(if (t.id == vm.trackId) Color(0xFF2C2C30) else Studio.Lane)
-            .clickable(role = Role.Button) { menu = true }.semantics { contentDescription = "${t.name}, ${s.name}, empty" },
+            .clickable(role = Role.Button) { if (!vm.learn.choose(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt()))) menu = true }.semantics { contentDescription = "${t.name}, ${s.name}, empty" },
         Alignment.Center,
     ) {
         Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp), tint = Color(0xFF55555A))
@@ -195,9 +203,42 @@ private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
             val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
             if (t.instrument.hasNotes) t.instrument.kinds.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }
             else item("Add audio file…") { choosing = true }
+            if (t.instrument == Instrument.Audio) RecordRow("Record here") { bars -> menu = false; microphone { vm.recordHere(t.id, s.id, bars) } }
+            else if (t.instrument.hasNotes) RecordRow("Record here", false) { bars -> menu = false; vm.recordHere(t.id, s.id, bars) }
             vm.region?.takeIf { vm.cell == null && t.fits(it) }?.let { r -> item("Copy the selected region here") { vm.regionToCell(r.id, t.id, s.id) } }
             vm.cellClipboard?.takeIf { t.fits(it.region) }?.let { item("Paste") { vm.pasteCell(t.id, s.id) } }
         }
     }
     if (choosing) AudioPicker(vm, "Add audio", null, { choosing = false }) { vm.audioToCell(t.id, s.id, it!!) }
+}
+
+/** How many bars to record into a cell, in a menu. With [open] it can also be decided while recording. */
+@Composable
+private fun RecordRow(label: String, open: Boolean = true, onChoose: (Int?) -> Unit) = Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+    Text(label, style = MaterialTheme.typography.bodyLarge)
+    Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        listOf(1, 2, 4, 8).forEach { n -> TextToggle("$n", "Record $n bars", false, { onChoose(n) }, height = 36.dp) }
+        if (open) TextToggle("Until tapped", "Record until tapped", false, { onChoose(null) }, height = 36.dp)
+    }
+}
+
+/** A cell while audio is recorded into it. A tap ends that with the bar. */
+@Composable
+private fun RecordingCell(vm: DawViewModel, t: Track, s: Scene) {
+    val c = vm.cellTake ?: return
+    val bar = vm.project.bars.barLength(c.from)
+    val text by remember(c) {
+        derivedStateOf {
+            val at = vm.live.beat - c.from
+            if (at < 0) "Ready" else "● ${(at / bar).toInt() + 1}" + (c.to?.let { " of ${((it - c.from) / bar).roundToInt()}" } ?: "")
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().padding(1.dp).clip(RoundedCornerShape(6.dp)).background(Studio.Record.copy(alpha = 0.55f)).clickable(role = Role.Button) { vm.press(MidiTarget(MidiDoes.Cell, t.id, number = s.id.toInt())) }
+            .semantics { contentDescription = "${t.name}, ${s.name}"; stateDescription = "Recording" },
+        Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) { c.to?.let { to -> drawRect(Color(0x40FFFFFF), size = Size((((vm.live.beat - c.from) / (to - c.from)).coerceIn(0.0, 1.0) * size.width).toFloat(), size.height)) } }
+        Text(text, color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
 }

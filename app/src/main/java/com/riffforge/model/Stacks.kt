@@ -43,19 +43,16 @@ fun Project.lines(): List<Line> = units().flatMap { u ->
 /** Stacks whole, and the other tracks one by one. */
 private fun Project.units(): List<List<Track>> = tracks.groupBy { it.stack ?: -it.id }.values.toList()
 
-/** The tracks as the engine should play them, with what their folder stacks do applied. */
-fun Project.mixed(): Project {
+/** The project as the engine should play it, with what folder stacks and the faders of groups do applied. */
+fun Project.mixed(): Project = throughStacks().throughGroups()
+private fun Project.throughStacks(): Project {
     if (stacks.isEmpty()) return this
     return copy(tracks = tracks.map { t ->
         val s = stackOf(t) ?: return@map t
         val gain = if (s.bus == null) s.gain else 1f
         // Its bus alone would silence a sum, but not what its tracks send elsewhere or play on other devices.
         val muted = s.muted || sum(s)?.muted == true
-        if (gain == 1f && !muted && !s.soloed) t
-        else t.copy(
-            gain = t.gain * gain, muted = t.muted || muted, soloed = t.soloed || s.soloed,
-            automation = if (gain == 1f) t.automation else t.automation.map { a -> if (a.target == (null to VolumeParam)) a.copy(points = a.points.map { it.copy(value = it.value * gain) }) else a },
-        )
+        t.scaled(gain, muted, s.soloed)
     })
 }
 
@@ -153,7 +150,7 @@ fun Project.dropLine(id: Long, at: Int): Project {
 fun Project.flattenStack(id: Long): Project {
     val s = stack(id) ?: return this
     val folder = if (s.bus == null) this else convertStack(id, StackKind.Folder)!!
-    val one = folder.copy(stacks = listOf(folder.stack(id)!!)).mixed()
+    val one = folder.copy(stacks = listOf(folder.stack(id)!!)).throughStacks()
     return folder.copy(tracks = one.tracks.map { t -> if (t.stack != id) t else t.copy(stack = null, gain = t.gain.coerceAtMost(MaxGain)) }, stacks = folder.stacks.filter { it.id != id })
 }
 

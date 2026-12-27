@@ -24,6 +24,7 @@ fun ProjectMenu(vm: DawViewModel) {
     var audio by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var clock by remember { mutableStateOf(false) }
     val saveFile = rememberSave(FileKind.Project, vm::saveProjectFile)
     Box {
         StudioButton(R.drawable.ic_more, "Project menu", { open = true }, size = 32.dp)
@@ -38,6 +39,8 @@ fun ProjectMenu(vm: DawViewModel) {
             DropdownMenuItem({ Text("Export audio") }, { open = false; audio = true }, enabled = vm.project.end > 0)
             DropdownMenuItem({ Text("Export MIDI") }, { open = false; exporting = true }, enabled = vm.project.tracks.any { t -> t.regions.any { it.notes.isNotEmpty() } })
             HorizontalDivider()
+            DropdownMenuItem({ Text("MIDI learn") }, { open = false; vm.learn.listen(true) })
+            DropdownMenuItem({ Text("MIDI clock…") }, { open = false; clock = true })
             DropdownMenuItem({ Text("Settings") }, { open = false; settings = true })
         }
     }
@@ -46,6 +49,7 @@ fun ProjectMenu(vm: DawViewModel) {
     ExportAudioDialog(vm, audio) { audio = false }
     if (projects) ProjectsDialog(vm) { projects = false }
     if (folder) StackDialog(vm, null, StackKind.Folder) { folder = false }
+    if (clock) ClockDialog(vm) { clock = false }
     if (settings) SettingsDialog { settings = false }
 }
 

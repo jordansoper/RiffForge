@@ -2,6 +2,7 @@ package com.riffforge.audio
 
 import com.riffforge.model.*
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -90,6 +91,50 @@ class MidiPlayer(private val port: MidiPort) {
         }
     }
 
+    /** A device that is sent the clock: 24 ticks to a beat, and where the song starts and stops. */
+    private inner class Clocked(val device: String) {
+        var sent: Spot? = null
+        /** Where it is to begin, until it has. */
+        var begins: Spot? = null
+        private fun send(vararg bytes: Int, at: Long = 0) = port.send(device, ByteArray(bytes.size) { bytes[it].toByte() }, at)
+
+        fun stop() { if (sent != null) send(0xFC); sent = null; begins = null }
+
+        /** [from] is the first beat that is played, or null to join a song under way. */
+        fun tick(c: SongClock, until: Spot, from: Double?) {
+            if (sent == null) {
+                // It can only begin on a sixteenth.
+                val sixteenth = ceil((from ?: until.beat) * 4 - 1e-6).toInt()
+                val l = loop
+                begins = Spot(if (from != null) c.laps else until.lap, sixteenth / 4.0).let { if (l != null && c.cycling && it.beat >= l.endInclusive - 1e-6) Spot(it.lap + 1, l.start) else it }
+                val at = (begins!!.beat * 4).roundToInt().coerceIn(0, 16383)
+                if (at > 0) send(0xF2, at and 127, at shr 7)
+                sent = if (from != null) Spot(c.laps, min(c.beat, from)) else until
+            }
+            val last = sent!!
+            if (last >= until) return
+            val l = loop
+            for (lap in last.lap..until.lap) {
+                val a = if (lap == last.lap) last.beat else l?.start ?: return
+                val b = if (lap == until.lap) until.beat else l?.endInclusive ?: return
+                var k = ceil(a * ClockFollower.PerBeat - 1e-6).toLong()
+                while (k < b * ClockFollower.PerBeat - 1e-6) {
+                    val here = Spot(lap, k.toDouble() / ClockFollower.PerBeat); val at = max(1L, time(here, c))
+                    begins?.let { if (here.lap > it.lap || here.lap == it.lap && here.beat >= it.beat - 1e-6) { send(if (it.beat > 0) 0xFB else 0xFA, at = max(1L, at - 1_000_000)); begins = null } }
+                    send(0xF8, at = at)
+                    k++
+                }
+            }
+            sent = until
+        }
+    }
+    private val clocked = LinkedHashMap<String, Clocked>()
+    /** Devices that follow the song by its clock. */
+    fun clockTo(names: Set<String>) {
+        (clocked.keys - names).forEach { clocked.remove(it)?.stop() }
+        (names - clocked.keys).forEach { clocked[it] = Clocked(it) }
+    }
+
     private val parts = LinkedHashMap<Long, Part>()
     private var tempo = TempoMap(120, emptyList())
     private var loop: ClosedRange<Double>? = null
@@ -98,8 +143,8 @@ class MidiPlayer(private val port: MidiPort) {
     private var firstLap = 0
     private var playing = false
 
-    /** Devices these tracks play. */
-    val devices: Set<String> get() = parts.values.mapNotNull { it.track.midiOut.device }.toSet()
+    /** Devices these tracks play, and those that follow. */
+    val devices: Set<String> get() = parts.values.mapNotNull { it.track.midiOut.device }.toSet() + clocked.keys
 
     /** [p] is the project as mixed; see [mixed]. */
     fun update(p: Project) {
@@ -129,7 +174,7 @@ class MidiPlayer(private val port: MidiPort) {
     }
 
     /** A device was plugged in, so it knows nothing yet. */
-    fun connected(device: String) = parts.values.filter { it.track.midiOut.device == device }.forEach { it.setUp() }
+    fun connected(device: String) { parts.values.filter { it.track.midiOut.device == device }.forEach { it.setUp() }; clocked[device]?.sent = null }
 
     fun noteOn(track: Long, pitch: Int, velocity: Float) {
         val part = parts[track]?.takeIf { it.audible } ?: return
@@ -157,13 +202,16 @@ class MidiPlayer(private val port: MidiPort) {
         if (playing && (!on || jumped)) {
             devices.forEach(port::flush)
             parts.values.forEach { p -> p.release(); if (p.wheels.isNotEmpty()) p.restWheels(p.last + 2_000_000); p.sent = null; p.last = 0 }
+            clocked.values.forEach { it.stop() }
         }
+        var start: Double? = null
         if (clock != null) {
             if (on && (!playing || jumped)) {
                 firstLap = clock.laps
                 // When only the sound output was away for a moment, as when headphones are plugged in, the song has
                 // gone on: what came before must not be played again.
                 val begun = if (jumps == null) tempo.seconds(clock.beat) - tempo.seconds(clock.from) < 0.25 else jumped
+                if (begun) start = clock.from
                 parts.values.forEach { it.touched.clear(); it.sent = if (begun) Spot(clock.laps, clock.from) else null }
             }
             jumps = clock.jumps
@@ -185,6 +233,14 @@ class MidiPlayer(private val port: MidiPort) {
                 // A moment early, so that a note finds its wheels where they should be.
                 if (part.audible && until.beat >= clock.from) part.turnAll(until.beat, max(1L, time(part.sent!!, clock) - early))
                 part.play(part.sent!!, until, clock, early); part.sent = until
+            }
+        }
+        if (clocked.isNotEmpty()) {
+            val until = spot(clock, now + Ahead)
+            clocked.values.forEach { d ->
+                // The cycle has changed: the song may go back to where it was not going to.
+                if (loopMoved && d.sent != null && until < d.sent!!) d.sent = until
+                d.tick(clock, until, start)
             }
         }
         loopMoved = false

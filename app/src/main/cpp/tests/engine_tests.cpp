@@ -1777,6 +1777,57 @@ static void punchRecordsOnlyItsRange() {
     CHECK(s->left[0] == float(begun + 24000) / 1e6f && s->left[47999] == float(begun + 71999) / 1e6f);
     std::filesystem::remove(path);
 }
+// Into a cell of Live Loops: playback goes on untouched, and the end can be decided late.
+static void recordsWhilePlaying() {
+    auto e = audioEngine();
+    int64_t clock = 0;
+    const auto play = [&](int frames) {
+        std::vector<float> in(96), out(192);
+        for (int i = 0; i < frames; i += 96) {
+            for (auto& x : in) x = float(clock++) / 1e6f;
+            gForbidAlloc = true; e->render(out.data(), 96, 2, in.data()); gForbidAlloc = false;
+        }
+    };
+    const auto record = [&](double from, double to) { Event r{Event::Type::Record}; r.recordFrom = from; r.recordTo = to; e->post(r); };
+    const auto path = std::filesystem::temp_directory_path() / (std::to_string(getpid()) + "riff-cell.wav");
+    e->setBpm(120);
+    record(0, 4); play(96); CHECK(!e->recording());  // nothing plays
+    e->post({Event::Type::Play}); play(9600);
+    const int64_t begun = clock - 9600;
+    const int jumps = e->clock().jumps;
+    for (int round = 0; round < 2; ++round) {
+        Recorder r(*e);
+        r.start({{path}}, 48000);
+        const double from = 1 + round * 4;
+        record(from, round ? 1e18 : from + 2);
+        while (e->position() < from + 1) play(96);
+        CHECK(e->recording());
+        if (round) record(from, from + 2);  // only now it is known where
+        while (e->position() < from + 2.1) play(96);
+        CHECK(!e->recording() && e->playing() && e->clock().jumps == jumps);
+        CHECK(r.finish() == 48000);
+        const auto s = Sample::load(path);
+        const int64_t first = begun + int64_t(from * 24000);
+        CHECK(s->left[0] == float(first) / 1e6f && s->left[47999] == float(first + 47999) / 1e6f);
+    }
+    record(100, 1e18); play(96); CHECK(e->recording());
+    record(100, 0); play(96); CHECK(!e->recording());  // not after all
+    std::filesystem::remove(path);
+}
+
+static void timeCanFollowAnotherDevice() {
+    auto e = audioEngine();
+    e->setBpm(120); e->post({Event::Type::Play});
+    run(*e, 48000); const double one = e->position();
+    e->setRate(1.05); run(*e, 48000); const double two = e->position();
+    e->setRate(std::nan("")); e->setRate(0.5); run(*e, 48000);
+    CHECK(std::fabs(one - 2) < 0.01 && std::fabs(two - one - 2.1) < 0.02 && std::fabs(e->position() - two - 1) < 0.02);
+    // Changes of tempo are scaled too.
+    Arrangement a; a.tempos = {{0, 60}}; e->setRate(2); e->setArrangement(std::move(a));
+    e->post({Event::Type::Play}); run(*e, 48000);
+    CHECK(std::fabs(e->position() - 2) < 0.02);
+}
+
 static void stemsAddUpToTheMix() {
     const auto dir = std::filesystem::temp_directory_path();
     const auto file = [&](const char* n) { return dir / (std::to_string(getpid()) + "riff-stem-" + n + ".wav"); };
@@ -2126,7 +2177,7 @@ int main(int argc, char**) {
     tempoAndMeterFollowTheMap(); loopsCrossTempoChanges(); clipsPlayInPlaceAndSurviveEdits(); loopedAndOffsetClips();
     synthIsInTuneAndClean(); synthEnvelopesKeepTime(); synthFilterAndModulation(); synthPlaysOneNoteAtATime(); anyPatchStaysSane(); synthFollowsAutomationAndCostsLittle(); samplerZonesPlayAsSet();
     samplesPlayFromNotes(); drumsPlayAsSet(); wheelsBendEveryInstrument(); songMovesTheWheelsUntilThePlayerDoes(); modWheelAndExpression(); automationTakesOver(); busesSendsAndMasterEffects(); sidechainDucks();
-    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
+    inputIsMonitoredAndRecorded(); severalInputsAtOnce(); wavFilesRoundTrip(); longFilesPlayFromStorage(); clipsFade(); clipsFollowTheirLine(); punchRecordsOnlyItsRange(); recordsWhilePlaying(); timeCanFollowAnotherDevice(); stemsAddUpToTheMix(); tracksWaitForSlowPlugIns(); nothingWaitsForThePlayer(); clickAndExportKeepTimeWithSlowPlugIns(); allElseMovesAlongWithSlowPlugIns(); pitchToolsAreSoon(); songsDecodeAndRefuseNonsense(); exportMatchesPlayback();
     clickHasNoDrift();
     tempoChangeKeepsPosition();
     sequencedNotesStartOnTheirExactFrame();

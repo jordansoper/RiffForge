@@ -41,6 +41,21 @@ class AudioLibrary(val dir: File) {
 
     fun newFile(name: String): File = free(safeName(name, "Audio"))
 
+    /** What there is so far of a WAV file that is being written, as a file of its own that is not in the [list]. Null if that is nothing. */
+    fun soFar(file: File): File? {
+        val header = 44L
+        val to = newFrozen()
+        try {
+            file.inputStream().use { i -> to.outputStream().use { o -> i.copyTo(o) } }
+            RandomAccessFile(to, "rw").use { f ->
+                if (f.length() <= header) return null.also { to.delete() }
+                fun size(at: Long, v: Long) { f.seek(at); for (k in 0..3) f.write((v shr (8 * k)).toInt() and 0xFF) }
+                size(4, f.length() - 8); size(40, f.length() - header)
+            }
+            return to
+        } catch (_: IOException) { to.delete(); return null }
+    }
+
     /** For a frozen track. These are not in the [list]. */
     fun newFrozen(): File = generateSequence(System.currentTimeMillis()) { it + 1 }.map { File(dir, "$it$FrozenEnding") }.first { !it.exists() }
     fun frozen(): Set<String> = dir.list().orEmpty().filter { it.endsWith(FrozenEnding) }.toSet()

@@ -110,6 +110,9 @@ void EngineCore::reclaim() {
 void EngineCore::setBpm(double bpm) noexcept {
     if (std::isfinite(bpm)) mBpm.store(std::clamp(bpm, 20.0, 400.0), kRelaxed);
 }
+void EngineCore::setRate(double rate) noexcept {
+    if (std::isfinite(rate)) mRate.store(std::clamp(rate, 0.1, 10.0), kRelaxed);
+}
 void EngineCore::setTimeSignature(int num, int den) noexcept {
     // MIDI can only express power-of-two denominators.
     if (num < 1 || num > 32 || den < 1 || den > 32 || (den & (den - 1)) != 0) return;
@@ -419,7 +422,7 @@ void EngineCore::locate(double position, double firstNote) noexcept {
     mResume = true;
 }
 
-double EngineCore::tempo() const noexcept { return mTempoCursor ? mSong->tempos[mTempoCursor - 1].bpm : mBpm.load(kRelaxed); }
+double EngineCore::tempo() const noexcept { return (mTempoCursor ? mSong->tempos[mTempoCursor - 1].bpm : mBpm.load(kRelaxed)) * mRate.load(kRelaxed); }
 
 // Follows the time signature in force. `exactly`: it changed on this very frame.
 void EngineCore::refreshMeter(bool exactly) noexcept {
@@ -566,6 +569,12 @@ void EngineCore::handle(const Event& e) noexcept {
             break;
         case Event::Type::Stop: mTransport.stop(); chokeAll(); for (auto& a : mArps) a.count = 0; mRecording = mCapturing = false; break;
         case Event::Type::AllNotesOff: chokeAll(); for (auto& a : mArps) a.count = 0; break;
+        case Event::Type::Record:
+            if (!mTransport.playing()) break;
+            if (!mRecording) { mRecording = true; mCapturing = false; mRecordFrom = e.recordFrom < 0.0 ? mTransport.position() : e.recordFrom; }
+            mRecordTo = e.recordTo;
+            if (!mCapturing && mRecordTo <= mRecordFrom) mRecording = false;  // not after all
+            break;
     }
 }
 
@@ -643,7 +652,7 @@ int EngineCore::runDueEvents(int maxFrames) noexcept {
         while (mTempoCursor < mSong->tempos.size() && due(mSong->tempos[mTempoCursor].at)) { ++mTempoCursor; mTransport.setBpm(tempo()); }
     };
     tempoChanges();
-    if (mRecording && !mCapturing) due(mRecordFrom);  // so a take starts on its exact frame
+    if (mRecording) due(mCapturing ? mRecordTo : mRecordFrom);  // so a take starts and ends on its exact frame
     if (mLoop.load(kRelaxed)) {
         const double end = mLoopEnd.load(kRelaxed);
         if (mTransport.framesUntil(end) > 0.0) mLoopArmed = true;  // starting past the end plays on

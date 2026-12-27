@@ -29,7 +29,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
     val narrow = window.first < 600.dp
 
     LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll(); vm.tick() } }
-    OnLeave { if (vm.recording || vm.performing) vm.stop(); vm.saveNow() }
+    OnLeave { if (vm.recording || vm.performing || vm.cellTake != null) vm.stop(); vm.saveNow() }
     WhileShown(vm::meet, vm::part)
     val toast = rememberToast()
     LaunchedEffect(vm.message) { vm.message?.let { toast(it); vm.message = null } }
@@ -37,6 +37,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
     Surface(Modifier.fillMaxSize(), color = Studio.Panel, contentColor = Studio.Text) {
         Column(Modifier.safeDrawingPadding()) {
             ControlBar(vm, compact = narrow, roomy = window.first >= 720.dp)
+            LearnBar(vm)  // not over anything, as everything can be touched
             HorizontalDivider(color = Studio.Line)
             if (split) SplitWorkspace(vm) else SinglePane(vm)
         }

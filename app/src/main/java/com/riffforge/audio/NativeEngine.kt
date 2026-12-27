@@ -29,6 +29,10 @@ internal object NativeEngine {
     external fun setWheel(track: Int, wheel: Int, value: Float)
     /** Input is captured from [recordFrom] until [recordTo], in beats, or until playback stops. Round a cycle it runs on. */
     external fun play(position: Double, countIn: Double, record: Boolean, recordFrom: Double, recordTo: Double): Boolean
+    /** Captures input from one beat to another while the song plays on. While that is under way, only changes where it ends. */
+    external fun record(from: Double, to: Double): Boolean
+    /** How fast time goes in the song, for following another device. */
+    external fun setRate(rate: Double)
     external fun stopTransport(): Boolean
     external fun seek(position: Double): Boolean
 
