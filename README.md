@@ -6,7 +6,7 @@ A music studio that works the way Logic Pro does, for Android foldables, Windows
 
 Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 
-- **Third-party plug-ins.** Android has no settled plug-in format to host.
+- **Plug-ins from other makers on Android.** They run on computers only, see below.
 - **Flex by itself.** Audio keeps its own speed when the tempo changes until Flex is turned on for its region. Logic's Rhythmic and Automatic modes are missing.
 - **Flex on long recordings.** Clips longer than 4 seconds are read from storage while they play (`cpp/core/Streamer.h`), but what Flex has worked out for a region is held in memory: about 11.5 MB a minute in mono, 23 MB in stereo. Flex takes files of up to 20 minutes; imports may last 2 hours.
 - **Ableton Link.** It is not planned. MIDI clock keeps time with other devices.
@@ -80,6 +80,18 @@ Everything is encrypted between the two devices and goes through no server. The 
 - **Limiter:** nothing gets past its ceiling, not even peaks between samples. It delays its channel by about 1.6 ms.
 - **Delay compensation:** during playback, every other track, the buses, sends, sidechains, automation and the click wait for the slowest plug-ins, and exports and recordings allow for it. Pitch tools vary with the note, so they are counted at a typical 7 ms (shifter) and 3 ms (correction) and can be a few milliseconds off. A track being played by hand or heard through the input never waits, so for as long as it is played (and two seconds after its last key) its clips are not held back either.
 
+## Plug-ins from other makers
+
+On computers RiffForge runs CLAP and VST3 plug-ins, and Audio Units (AUv2) on a Mac, as effects and as instruments. Only plug-ins made for the computer's own processor run: on an Apple silicon Mac those that say Universal or Apple silicon.
+
+- **Finding them:** choose *From other makers…* in the *+* menu of the plug-ins page, or *Plug-in instruments…* among the sounds. The first time, RiffForge looks where installers put them; *Look again* repeats that, and *Folders…* adds places of your own.
+- **Their settings:** *Open its window* shows the plug-in's own window. Any of its parameters can also be put on one of 16 knobs in RiffForge, and those can be automated, moved by a MIDI controller and undone. What you change in the plug-in's window is saved with the project, but Undo does not reach it.
+- **When one crashes** it does not take RiffForge or your song along: each runs in a program of its own, `riffforge-plugin`. *Start it again* brings it back as it was last saved.
+- **Time:** a plug-in that sounds late is made up for, like RiffForge's own.
+- **On another device** without the plug-in, the project opens and keeps its settings. An effect is passed by, and an instrument is silent. Freeze or bounce the track first to hear it there.
+
+VST is a trademark of Steinberg Media Technologies GmbH.
+
 ## Synthesizer and sampler
 
 - **Synthesizer:** a new instrument under *Synths*, edited on the plug-ins page. Two oscillators (sine, triangle, saw, square with pulse width), sub, noise, FM, up to seven unison voices, a filter of four types with drive and its own envelope, a volume envelope, two LFOs that can run in time with the song, mono and legato with glide. There are 30 patches, and you can save your own. The older synths sound as they did.
@@ -148,6 +160,8 @@ The `Desktop` workflow tests and packages it on each system. To build it yoursel
 
 The module `desktop` compiles the sources of `app` as they are, apart from `com/riffforge/android`. That folder and `desktop/src/main/kotlin` each implement what the app needs of its system, under the same names, so nothing else may use Android's own classes. `desktop/cpp` has the counterpart of the Oboe stream, on miniaudio.
 
+`desktop/cpp/guest` is `riffforge-plugin`, the program that runs one plug-in from another maker. Commands go to it line by line on its standard input (`audio/Guests.kt`), and sound through shared memory (`Wire.h`, `GuestClient.cpp`): the engine writes a block, rings, and waits for the answer, at most 10 ms while playing. `guest/tests/TestPlugin.cpp` is a plug-in for the tests, in CLAP and VST3.
+
 ## Layout
 
 ```
@@ -162,6 +176,7 @@ app/src/main/
 │   │   ├── Synth.*           The synthesizer's and sampler's voice, and the ranges of its settings
 │   │   ├── Instruments.*     Decodes the bundled recordings, picks layer and take
 │   │   ├── Fx.*              The plug-ins and their parameter ranges
+│   │   ├── Guest.h           What the engine needs of a plug-in from another maker
 │   │   ├── Pitch.h           Hearing and moving pitch as it plays, and loudness
 │   │   ├── Spectrum.h        What the equaliser draws behind its curve
 │   │   ├── Neural.*          Loads .nam captures and .wav impulse responses
@@ -371,4 +386,4 @@ The bundled captures are the NAM core project's MIT-licensed examples. Others fo
 
 ## Licence
 
-[MIT](LICENSE). Bundled third-party code in `app/src/main/cpp/third_party` keeps its own licences: NAM core and JSON for Modern C++ are MIT, and Eigen is mainly MPL-2.0.
+[MIT](LICENSE). Bundled third-party code in `app/src/main/cpp/third_party` keeps its own licences: NAM core and JSON for Modern C++ are MIT, and Eigen is mainly MPL-2.0. So does that in `desktop/cpp/third_party`: the CLAP and VST3 interfaces are MIT.

@@ -34,6 +34,7 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 - Wavetable, FM with four operators, and grains
 - 19 more recorded instruments: saxophones, choirs, acoustic and world instruments
 - A library of loops that follow tempo and key, and transposing audio regions
+- Plug-ins from other makers on computers: CLAP, VST3 and Audio Units
 
 ## 1. Gaps met in nearly every session
 
@@ -97,7 +98,7 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 | Missing | Seen in | Size |
 |---|---|---|
-| Plug-ins from others, on computers first: CLAP and VST3, then AU | All. [REAPER: CLAP, VST3, AU, LV2](https://www.reaper.fm/about.php) | XL |
+| Plug-ins from others on Android | None that we know of | XL |
 
 ## 7. Working together and with other devices
 
@@ -121,4 +122,4 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 ## A suggested order
 
-**The large ones** are next, each its own decision: plug-ins from others on computers, a loop library, tempo detection, stem separation, notation.
+**The large ones** are next, each its own decision: tempo detection, stem separation, notation.

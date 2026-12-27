@@ -321,6 +321,13 @@ miniaudio by David Reid, and stb_vorbis by Sean Barrett. Public domain.
 https://miniaud.io
 https://github.com/nothings/stb
 
+CLAP, the interface for plug-ins. Copyright (c) 2021 Alexandre BIQUE. MIT License, with the same terms as printed above.
+https://github.com/free-audio/clap
+
+The VST3 plug-in interfaces. Copyright (c) 2026, Steinberg Media Technologies GmbH. MIT License, with the same terms as printed above.
+https://github.com/steinbergmedia/vst3_pluginterfaces
+VST is a trademark of Steinberg Media Technologies GmbH.
+
 Compose Multiplatform and Skiko by JetBrains. Apache License 2.0.
 https://github.com/JetBrains/compose-multiplatform
 https://www.apache.org/licenses/LICENSE-2.0

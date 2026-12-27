@@ -90,6 +90,19 @@ class GuestTest {
         }
     }
 
+    /** Apple's own, which every Mac has. */
+    @Test fun `Audio Units play and change sound`() {
+        if ("Mac" !in System.getProperty("os.name")) return
+        val units = found().filter { it.format == PluginFormat.Au }; fun unit(name: String) = units.firstOrNull { name in it.name } ?: error("No $name in ${units.map { it.name }}")
+        val id = track(Instrument.Lead); val dry = export(vm.project)
+        ui { vm.addPlugin(unit("AULowpass"), false) }; until("running") { Guests.live.value.values.any { it.status.value == Guests.Status.Running } && slot(id).hosted!!.let { it.state != null && it.knobs.isNotEmpty() } }
+        ui { vm.setControl(vm.project.track(id)!!, slot(id).type to 0, 0f, "knob") }
+        val dull = export(vm.project); assertTrue("${level(dry)} ${level(dull)}", level(dull) < 0.5 * level(dry))
+        ui { vm.setEffects(id) { emptyList() }; vm.addPlugin(unit("DLSMusicDevice"), true) }; until("plays") { Guests.live.value.values.any { it.status.value == Guests.Status.Running } && slot(id).hosted!!.state != null }
+        val x = export(vm.project); val first = x.indices.first { abs(x[it]) > 1e-3f }; assertTrue("$first", first in 23900..26000); assertTrue(level(x, 26000, 50000) > 1e-3)
+        ui { vm.edit { it.copy(tracks = emptyList()) } }
+    }
+
     @Test fun `one plays a track, on time`() = playsATrack(PluginFormat.Clap)
     @Test fun `one of the other kind does too`() = playsATrack(PluginFormat.Vst3)
     private fun playsATrack(format: PluginFormat) {
@@ -163,6 +176,7 @@ class GuestTest {
         val l = live(id); ui { Guests.crash(l) }; until("stopped") { l.status.value == Guests.Status.Stopped }; waitForIdle(); picture("guest-stopped")
         onNodeWithContentDescription("Start Test Tone again").performClick(); until("again") { l.status.value == Guests.Status.Running }
         ui { vm.pluginList = false }; mainClock.advanceTimeBy(1000); until("scan") { Guests.scanning.value == null }; waitForIdle(); picture("guest-list")
+        onNodeWithText("Search by name, maker or kind").performTextInput("test gain"); waitForIdle()  // a Mac has many of its own
         onNodeWithContentDescription("Use Test Gain, CLAP").performClick(); waitForIdle(); assertEquals(listOf("Test Tone", "Test Gain"), vm.project.track(id)!!.effects.map { it.label })
         ui { vm.setEffects(id) { l -> l.map { it.copy(hosted = it.hosted!!.copy(id = "com.nobody.nothing", name = "Nothing")) } } }; waitForIdle(); onAllNodes(hasText("It is not on this computer", substring = true)).onFirst().assertExists(); picture("guest-missing")
         ui { vm.edit { it.copy(tracks = emptyList()) } }

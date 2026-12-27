@@ -79,7 +79,8 @@ tasks.test {
     timeout = Duration.ofMinutes(5)  // about one alone, more beside the app's tests
     dependsOn(gather)
     systemProperty("compose.application.resources.dir", resources)
-    systemProperty("riffforge.tests", layout.buildDirectory.dir("test-home").get().asFile.path); environment("LC_ALL", "C.UTF-8")
+    val homes = layout.buildDirectory.dir("test-home").get().asFile; doFirst { homes.deleteRecursively() }  // several hundred MB each time
+    systemProperty("riffforge.tests", homes.path); environment("LC_ALL", "C.UTF-8")
     systemProperty("riffforge.plugins", engineDir.get().dir("plugins").asFile.path)  // only those made to test with
     systemProperty("riffforge.pictures", layout.buildDirectory.dir("screens").get().asFile.path)
 }
