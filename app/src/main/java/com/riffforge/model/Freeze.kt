@@ -34,7 +34,7 @@ internal fun Track.listened(): List<Int> = effects.mapNotNull { e -> e.values[Si
 /** Everything about a track that is in its file. */
 private fun Track.sounding() = copy(
     frozen = null, name = "", color = null, gain = 1f, pan = 0f, muted = false, soloed = false, output = null, sends = emptyMap(), preSends = emptySet(), stack = null, cells = emptyList(), input = AudioInput(),
-    autoMode = AutoMode.Read, regionKind = RegionKind.Midi, automation = automation.filter { !it.isMix }, regions = regions.filter { !it.muted }.map { it.copy(name = null, color = null) },
+    autoMode = AutoMode.Read, regionKind = RegionKind.Midi, automation = automation.filter { !it.isMix }, regions = regions.filter { !it.muted }.map { it.copy(name = null, color = null, inKey = null) },
 )
 private fun Project.behind(t: Track): List<Any?> = listOf(bpm, timeSignature, tempoChanges, meterChanges, t.sounding()) +
     t.listened().map { slot -> tracks.find { it.slot == slot }?.copy(frozen = null, name = "", color = null, cells = emptyList()) }

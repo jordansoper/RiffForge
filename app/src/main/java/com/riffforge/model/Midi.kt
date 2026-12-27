@@ -15,7 +15,7 @@ private const val BendRange = 24
 private const val BendStep = 8  // ticks between pitch bend messages
 
 /** Closest General MIDI program, so the file sounds sensible in any player. */
-private val Instrument.program get() = when (this) {
+internal val Instrument.program get() = when (this) {
     Instrument.Guitar -> 30  // distortion guitar
     Instrument.Bass -> 34    // picked bass
     Instrument.Drums -> 0
@@ -29,6 +29,10 @@ private val Instrument.program get() = when (this) {
     Instrument.Strings -> 48; Instrument.Pizzicato -> 45; Instrument.Violin -> 40
     Instrument.Trumpet -> 56; Instrument.Trombone -> 57; Instrument.Tuba -> 58; Instrument.FrenchHorn -> 60
     Instrument.Oboe -> 68; Instrument.Bassoon -> 70; Instrument.Clarinet -> 71; Instrument.Flute -> 73
+    Instrument.SteelGuitar -> 25; Instrument.Ukulele -> 24; Instrument.Banjo -> 105; Instrument.Cello -> 42; Instrument.Erhu -> 110
+    Instrument.SopranoSax -> 64; Instrument.AltoSax -> 65; Instrument.TenorSax -> 66; Instrument.BaritoneSax -> 67
+    Instrument.Recorder -> 74; Instrument.Harmonica -> 22; Instrument.Accordion -> 21; Instrument.ChoirAah -> 52; Instrument.ChoirOoh -> 53
+    Instrument.Harpsichord -> 6; Instrument.DanTranh -> 107; Instrument.Kalimba -> 108; Instrument.SteelDrum, Instrument.Handpan -> 114
     Instrument.JazzKit -> 32; Instrument.DrumMachine -> 25; Instrument.StudioKit -> 8  // on the drum channel, these choose a kit
     Instrument.SynthBass -> 38; Instrument.Pluck -> 84
     Instrument.Synth -> 63   // synth brass

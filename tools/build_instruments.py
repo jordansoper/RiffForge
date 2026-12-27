@@ -14,6 +14,15 @@ Needs numpy, scipy and soundfile, and clones of these repositories:
     sgossner/VSCO-2-CE                              (CC0)       orchestra, upright piano, organ, mallets
     freepats/spanish-classical-guitar               (CC0)       nylon guitar
     sfzinstruments/virtuosity_drums                 (CC0)       jazz kit
+    sfzinstruments/MTG.SoloSax                      (CC BY 4.0) saxophones
+    sparklecatta-lang/XSXB-Band-Samples             (CC0)       the voice the choirs are made from
+    sfzinstruments/karoryfer.shinyguitar            (CC0)       acoustic guitar
+    sfzinstruments/karoryfer-bigcat.cello           (CC0)       solo cello
+    sfzinstruments/ganjo                            (CC0)       banjo
+    sfzinstruments/aliexpress-erhu                  (CC0)       erhu
+    sfzinstruments/jlearman.SteelDrum               (Unlicense) steel drum
+    freepats/ukulele1, button-accordion-HN, hang-D-minor (CC0)  ukulele, accordion, handpan
+    sgossner/VCSL                                   (CC0)       recorder, harmonica, harpsichord, dan tranh, kalimba
 The drum machine is synthesised here.
 
 A pack is a text index, a blank line, then FLAC files end to end. Each index line is
@@ -129,6 +138,9 @@ def job(args):
     """One recording, or several microphones mixed: (index fields, how to make it)."""
     if args[-1] == 'sustain': return sustained(args)
     if args[-1] == 'machine': return machine(args)
+    if args[-1] == 'choir': return choir(args)
+    if args[-1] == 'better':  # of two takes, the one that can be held with less repeating
+        return max((sustained(args[:4] + ([mic],) + args[5:]) for mic in args[4]), key=lambda made: made[7][1] - made[7][0])
     if args[-1] == 'miked': return miked(args)
     kind, notes, velocity, group, mics, seconds, fade, eq, window, tune, loop = args
     x = None
@@ -142,7 +154,8 @@ def job(args):
     if eq: x = sosfilt(np.array([biquad(*e) for e in eq]), x, axis=0)
     if seconds: x = shape(x, seconds, fade)
     cents, was, level = 0, 0, loudness(x, window)
-    if tune == 'measure': cents = sharpness(x, notes[0][0], (.15, .3, .5))  # kept as it is, and played that much lower
+    if tune == 'partial': cents = partial(x, notes[0][0])
+    elif tune == 'measure': cents = sharpness(x, notes[0][0], (.15, .3, .5))  # kept as it is, and played that much lower
     elif tune: x, was = tame(x, notes[0][0])
     if small := loop == 'small': x, loop = resample_poly(x, SMALL // 100, RATE // 100, axis=0), None
     data, peak = encode(x, SMALL if small else RATE)
@@ -157,11 +170,56 @@ def sharpness(x, note, at):
     return float(np.median(found)) if found else 0.0
 
 
+def partial(x, note):
+    """For struck metal, whose overtones hide the pitch from `sharpness`: where its lowest partial is."""
+    f0 = 440 * 2 ** ((note - 69) / 12)
+    m = x.mean(1)[int(.03 * RATE):int(1.2 * RATE)]
+    n = 1 << 18
+    s = np.abs(np.fft.rfft(m * np.hanning(len(m)), n))
+    lo, hi = (int(f0 * 2 ** (c / 1200) * n / RATE) for c in (-90, 90))
+    return float(1200 * np.log2((lo + int(np.argmax(s[lo:hi]))) * RATE / n / f0))
+
+
+def steadied(x, note, semitones=0.0):
+    """A sung note with its slow wandering taken out, moved by `semitones`. Its vibrato stays."""
+    f0 = 440 * 2 ** ((note - 69) / 12)
+    m = x.mean(1); at = np.arange(.1, len(m) / RATE - .25, .05)
+    found = [(t + .06, c) for t in at if (c := period_cents(m, f0, t, .12, .6)) is not None]
+    t, c = np.array(found).T
+    even = np.arange(0, len(m) / RATE, .05)
+    slow = np.interp(even, t, c)
+    slow = np.convolve(np.pad(slow, 5, 'edge'), np.ones(11) / 11, 'valid')
+    rate = 2 ** ((semitones - np.interp(np.arange(len(m)) / RATE, even, slow) / 100) / 12)
+    where = np.cumsum(rate) - rate[0]
+    where = where[where < len(m) - 1]
+    return np.interp(where, np.arange(len(m)), m)
+
+
+def choir(args):
+    """One singer's notes made into a section: every voice another take, size of singer, moment and place."""
+    kind, notes, velocity, group, voices, seconds, *_ = args
+    rng = np.random.default_rng(notes[0][0])
+    out = np.zeros((int(5.2 * RATE), 2))
+    for i, (path, sung, pan) in enumerate(voices):
+        y = steadied(read(path), sung, notes[0][0] - sung + rng.normal(0, .07))
+        # Voices come from different places in the take, so their vibratos do not move together.
+        skip = int(rng.uniform(.25, .9) * RATE) if i else 0
+        y = y[skip:]
+        y = y[:len(out)].copy()
+        n = int(rng.uniform(.05, .16) * RATE); y[:n] *= np.sin(np.linspace(0, np.pi / 2, n)) ** 2
+        late = int(rng.uniform(0, .05) * RATE) if i else 0
+        y = y[:len(out) - late] / np.sqrt((y ** 2).mean())
+        a = (pan + 1) * np.pi / 4
+        out[late:late + len(y)] += y[:, None] * np.array([[np.cos(a), np.sin(a)]])
+    shortest = min(len(read(p)) / RATE for p, *_ in voices) - 1.1
+    return sustained((kind, notes, velocity, group, [(out, 1)], shortest))
+
+
 def sustained(args):
     """A bowed or blown note, made to go on for as long as it is held."""
     kind, notes, velocity, group, mics, seconds, *_ = args
-    x = read(mics[0][0]) * mics[0][1]
-    if any(one in str(mics[0][0]) for one in ('Brass', 'Woodwinds', 'Solo Violin')): x = x[:, [int(np.argmax((x ** 2).sum(0)))]]
+    x = (mics[0][0] if isinstance(mics[0][0], np.ndarray) else read(mics[0][0])) * mics[0][1]
+    if any(one in str(mics[0][0]) for one in ('Brass', 'Woodwinds', 'Solo Violin', 'cello/', 'erhu', 'accordion', 'Recorder')): x = x[:, [int(np.argmax((x ** 2).sum(0)))]]
     x = sosfilt(np.array([biquad('high', 0.6 * 440 * 2 ** ((notes[0][0] - 69) / 12), .7)]), x, axis=0)
     cents = sharpness(x[int(np.argmax(np.abs(x).max(1) > np.abs(x).max() * .3)):], notes[0][0], (.5, .8, 1.1, 1.4, 1.7))
     x = resample_poly(x, SMALL // 100, RATE // 100, axis=0)
@@ -455,6 +513,88 @@ def organ(src):
             for p in sorted((src / 'VSCO-2-CE/Keys/Organ/Loud').glob('Rode_Man3Open_*.wav'))]
 
 
+# --- Saxophones, voices, acoustic and world instruments -----------------------------------------
+
+def saxophone(which):
+    def make(src):
+        d = src / 'MTG.SoloSax/MTG Solo Saxophones'
+        out = []
+        for layer, top in (('p', 80), ('f', 127)):
+            for n, m in enumerate(re.finditer(r'key=(\d+) sample=(\w+)\.\S+(.*)', (d / f'Data/{which}_{layer}_rr1.txt').read_text())):
+                tune = re.search(r'tune=(-?\d+)', m[3])
+                if n % 3 != 1 or tune and abs(int(tune[1])) > 60: continue
+                out.append(recording(NOTE, [(int(m[1]), 0)], top, (int(m[1]), top), [(d / f'Samples/{m[2]}.flac', 1)], 3.4, loop='sustain'))
+        return out
+    return make
+
+
+def singers(vowel):
+    """The higher recordings are the same singer made to sound smaller, each a third above what was sung."""
+    def make(src):
+        d = src / 'XSXB-Band-Samples/samples'
+        low = {n: d / f'xsxb-voice/{vowel}-{n}-1.flac' for n in range(52, 77, 3)}
+        high = {n + 4: d / f'xsxb-voice-f/{vowel}-{n}-1-f.flac' for n in range(52, 77, 3)}
+        out = []
+        for note in range(43, 86, 3):
+            # Lower than this voice goes, larger singers; above, smaller ones.
+            men = sorted(low, key=lambda n: (abs(n - note), n))[:4]
+            women = sorted(high, key=lambda n: (abs(n - note), n))[:4]
+            chosen = [(low[n], n) for n in men[:4 if note < 58 else 2 if note < 68 else 1]] + [(high[n], n) for n in women[:1 if note < 58 else 3 if note < 68 else 4]]
+            pans = np.linspace(-.8, .8, len(chosen))[[(i * 2) % len(chosen) for i in range(len(chosen))]]
+            out.append((NOTE, [(note, 0)], 127, (note, 0), [(p, n, float(pan)) for (p, n), pan in zip(chosen, pans)], 0, 'choir'))
+        return out
+    return make
+
+
+def named(folder, pattern, layers={'': 127}, shift=0, seconds=3.0, fade=None, every=1, tune='measure', **more):
+    """Notes named in the file by the first group of `pattern`, `shift` semitones below how they sound. A second group names the layer."""
+    def make(src):
+        out, seen = [], {}
+        for p in sorted((src / folder).iterdir()):
+            m = re.fullmatch(pattern, p.stem)
+            if not m: continue
+            layer = m[2] if m.re.groups > 1 else ''
+            if layer not in layers: continue
+            seen.setdefault(midi(m[1]) + shift, []).append((layers[layer], p))
+        for note in sorted(seen)[::every]:
+            for top, p in seen[note]:
+                if seconds == 'held': out.append(recording(NOTE, [(note, 0)], top, (note, top), [(p, 1)], 3.4, loop='sustain'))
+                else:
+                    s = float(np.interp(note, *seconds)) if isinstance(seconds, tuple) else seconds
+                    out.append(recording(NOTE, [(note, 0)], top, (note, top), [(p, 1)], s, fade or s * .4, tune=tune, loop='small', **more))
+        return out
+    return make
+
+
+def erhu(src):
+    d = src / 'aliexpress-erhu/Samples/st'
+    takes = sorted((midi(re.match(r'erhu_([a-g]b?\d)', p.stem)[1]) - 12, p) for p in d.glob('erhu_*_st_rr1.wav'))
+    return [recording(NOTE, [(note, 0)], 127, (note, 127), [(p, 1), (d / p.name.replace('rr1', 'rr2'), 1)], 3.4, loop='better') for note, p in takes[::2]]
+
+
+def banjo(src):
+    """Of the many takes, the one of each note that rings on best. Notes that were damped in all of them are left to their neighbours."""
+    best = {}
+    for p in sorted((src / 'ganjo/Common').glob('*.wav')):
+        note = midi(re.search(r'- ([A-G]#?\d)', p.stem)[1]) - 12
+        x = shape(read(p), 5, .01)
+        part = lambda a, b: np.sqrt((x[int(a * RATE):int(b * RATE)] ** 2).mean() + 1e-12)
+        ring = 20 * np.log10(part(.3, .5) / part(0, .1)) if len(x) > .6 * RATE else -99
+        if ring > best.get(note, (-23,))[0]: best[note] = ring, p
+    return [recording(NOTE, [(note, 0)], 127, (note, 0), [(p, 1)], 2.0, .2, tune='measure', loop='small') for note, (_, p) in sorted(best.items())]
+
+
+def kalimba(src):
+    return [recording(NOTE, [(midi(m[1]) + 12, 0)], 127, (midi(m[1]) + 12, 0), [(p, 1)], 2.5, 1.2, tune='partial', loop='small')
+            for p in sorted((src / 'VCSL/Idiophones/Plucked Idiophones/Kalimba, Tanzania').rglob('*.wav'))
+            if (m := re.search(r'Main_([A-G]#?\d)_k(\d+)', p.stem)) and 48 <= midi(m[1]) + 12 <= 89 and m[2] not in ('4', '3')]
+
+
+def acoustic(src):
+    made = named('karoryfer.shinyguitar/Samples/acoustic', r'([a-g]b?\d)_(vl2_rr1|vl4_rr[12])_1', {'vl2_rr1': 78, 'vl4_rr1': 127, 'vl4_rr2': 127}, seconds=([37, 60, 84], [6, 4.5, 2.5]))(src)
+    return made + [r for r in guitar(src) if r[0] == DEAD]
+
+
 def struck(folder, seconds, **more): return lambda src: orchestral(src, folder, {'': 127}, seconds=seconds, fade=seconds * .4, **more)
 
 
@@ -548,10 +688,21 @@ MAKERS = {
     'trumpet': wind('Brass/Trumpet/susvib', {'v1': 70, 'v2': 127}), 'trombone': wind('Brass/Tenor Trombone/sus', {'v1': 70, 'v2': 127}), 'horn': wind('Brass/F Horn/sus', {'v1': 60, 'v3': 127}),
     'tuba': wind('Brass/Tuba/sus', {'v1': 60, 'v3': 127}, lowest=30), 'flute': wind('Woodwinds/Flute/susvib', {'v1_1': 127}), 'clarinet': clarinet,
     'oboe': wind('Woodwinds/Oboe/Vib', {'v1': 70, 'v3': 127}), 'bassoon': wind('Woodwinds/Bassoon/vib', {'v1': 70, 'v2': 127}, take='_1$'),
+    'sopranosax': saxophone('sop'), 'altosax': saxophone('alt'), 'tenorsax': saxophone('ten'), 'baritonesax': saxophone('bar'),
+    'choiraah': singers('aa'), 'choirooh': singers('oo'), 'acoustic': acoustic, 'banjo': banjo, 'kalimba': kalimba,
+    'ukulele': named('ukulele1/samples', r'([A-G]#?\d)', seconds=2.8), 'handpan': named('hang-D-minor/samples', r'([A-G]b?\d)_0[135]', seconds=3.2, tune='partial'),
+    'steeldrum': named('jlearman.SteelDrum/flac', r'SteelDrum_(?!076)\d+_+([A-G]b?\d)_4(?:-1)?', seconds=1.8, tune='partial'),
+    'cello': named('karoryfer-bigcat.cello/Samples/sus', r'([A-G]b?\d)_([pf])_g', {'p': 75, 'f': 127}, shift=12, seconds='held'),
+    'erhu': erhu,
+    'accordion': named('button-accordion-HN', r'Button Accordion HN ([A-G]#?\d)', shift=-12, seconds='held'),
+    'recorder': named('VCSL/Aerophones/Edge-blown Aerophones/Baroque Alto Recorder/SusVib', r'AltRecorder_SusVib_([A-G]#?\d)_.*', shift=12, seconds='held'),
+    'harmonica': named('VCSL/Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal', r'Hohner-Special20_Normal_([A-G]#?\d)', shift=12, seconds='held'),
+    'dantranh': named('VCSL/Chordophones/Zithers/Dan Tranh/Normal', r'([A-Gb]#?\d)_(mf|ff)_1', {'mf': 78, 'ff': 127}, shift=12, seconds=([47, 72, 83], [4.5, 3.5, 1.8]), tune=True),
+    'harpsichord': named('VCSL/Chordophones/Zithers/Harpsichord, French/Sustains', r'Harpsi2_Normal_([A-G]#?\d)_rr1_Main', shift=12, seconds=([26, 60, 84], [5, 4, 2])),
 }
 KITS = 'drums', 'jazzkit', 'drummachine', 'studiokit'
 # How loud a held note is, against the 0.1 that plucked and struck ones have at first.
-HELD = {'strings', 'violin', 'trumpet', 'trombone', 'horn', 'tuba', 'flute', 'clarinet', 'oboe', 'bassoon', 'organ'}
+HELD = {'strings', 'violin', 'trumpet', 'trombone', 'horn', 'tuba', 'flute', 'clarinet', 'oboe', 'bassoon', 'organ', 'sopranosax', 'altosax', 'tenorsax', 'baritonesax', 'choiraah', 'choirooh', 'cello', 'erhu', 'accordion', 'recorder', 'harmonica'}
 
 
 def build(name, src, out, pool):

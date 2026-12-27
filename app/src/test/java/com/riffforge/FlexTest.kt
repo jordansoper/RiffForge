@@ -32,7 +32,7 @@ class FlexTest {
         val slow = on.copy(bpm = 60)
         val plan = slow.plan()!!
         assertEquals(8.0, plan.length, 1e-9); assertEquals(1.0, plan.source(0.0), 1e-9); assertEquals(3.0, plan.source(4.0), 1e-9)
-        assertEquals(listOf(2.0, 8.0, 2.0, 0.0, 1.0, 8.0, 5.0), plan.encode().toList())
+        assertEquals(listOf(2.0, 8.0, 2.0, 0.0, 0.0, 1.0, 8.0, 5.0), plan.encode().toList())
         assertEquals("a region without it does not", 8.0, start.copy(bpm = 60).r.length, 0.0)
         val off = slow.setFlex(id, null)
         assertEquals(4.0, off.r.length, 1e-9); assertEquals(1.0, off.r.clip!!.offset, 1e-9); assertNull(off.r.clip!!.flex)

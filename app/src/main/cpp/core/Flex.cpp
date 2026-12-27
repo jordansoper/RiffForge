@@ -248,11 +248,11 @@ bool renderVoice(const Sample& s, const FlexPlan& plan, Out& out, const std::ato
     if (cancelled) return false;
     const auto wanted = plan.mode == FlexPlan::Pitch ? changes(pulses, plan.notes) : std::vector<Change>{};
     const auto change = [&](double in) {
-        if (wanted.empty()) return Change{};
+        if (wanted.empty()) return Change{plan.transpose};
         const double k = std::clamp(in / s.rate / kPitchHop - pulses.first, 0.0, static_cast<double>(wanted.size() - 1));
         const auto i = static_cast<size_t>(k); const size_t j = std::min(i + 1, wanted.size() - 1); const auto f = static_cast<float>(k - static_cast<double>(i));
         const Change &a = wanted[i], &b = wanted[j];
-        return Change{a.shift + f * (b.shift - a.shift), a.gain + f * (b.gain - a.gain), a.formant + f * (b.formant - a.formant)};
+        return Change{plan.transpose + a.shift + f * (b.shift - a.shift), a.gain + f * (b.gain - a.gain), a.formant + f * (b.formant - a.formant)};
     };
 
     struct Grain { double at, centre, left, right; bool voiced; double period; Change change; };  // in frames
@@ -307,13 +307,14 @@ bool renderVoice(const Sample& s, const FlexPlan& plan, Out& out, const std::ato
 }  // namespace
 
 bool FlexPlan::decode(const double* in, size_t size, FlexPlan& plan) {
-    if (size < 3 || !std::all_of(in, in + size, [](double v) { return std::isfinite(v); })) return false;
+    if (size < 4 || !std::all_of(in, in + size, [](double v) { return std::isfinite(v); })) return false;
     const double mode = in[0], points = in[2];
-    if (mode < 0 || mode >= static_cast<int>(ModeCount) || in[1] <= 0 || in[1] > kMaxSeconds || points < 2 || points > 1e6) return false;
+    if (mode < 0 || mode >= static_cast<int>(ModeCount) || in[1] <= 0 || in[1] > kMaxSeconds || points < 2 || points > 1e6 || std::fabs(in[3]) > 24) return false;
     plan = {};
     plan.mode = static_cast<Mode>(static_cast<int>(mode));
     plan.length = in[1];
-    size_t at = 3;
+    plan.transpose = static_cast<float>(in[3]);
+    size_t at = 4;
     const auto n = static_cast<size_t>(points);
     if (size < at + 2 * n) return false;
     for (size_t i = 0; i < n; ++i, at += 2) {
@@ -467,6 +468,24 @@ std::vector<double> findTransients(const Sample& s) {
 }
 
 std::shared_ptr<const Sample> renderFlex(const Sample& s, const FlexPlan& plan, const std::atomic<bool>& cancelled) {
+    if (plan.transpose != 0.f && (plan.mode == FlexPlan::Slicing || plan.mode == FlexPlan::Polyphonic)) {
+        // Made longer or shorter first, then played faster or slower like a tape. The stretcher can transpose by itself, but ends up to 18 cents out of tune.
+        const double by = std::exp2(plan.transpose / 12.0);
+        FlexPlan wide = plan;
+        wide.transpose = 0.f; wide.length = plan.length * by;
+        for (auto& p : wide.map) p.out *= by;
+        const auto cut = renderFlex(s, wide, cancelled);
+        FlexPlan tape;
+        tape.mode = FlexPlan::Speed; tape.length = plan.length; tape.map = {{0, 0}, {plan.length, wide.length}};
+        return cut ? renderFlex(*cut, tape, cancelled) : nullptr;
+    }
+    if (plan.transpose != 0.f && plan.mode == FlexPlan::Speed) {
+        FlexPlan tape = plan, shift = plan;
+        tape.transpose = 0.f;
+        shift.mode = FlexPlan::Polyphonic; shift.map = {{0, 0}, {plan.length, plan.length}};
+        const auto played = renderFlex(s, tape, cancelled);
+        return played ? renderFlex(*played, shift, cancelled) : nullptr;
+    }
     Out out(s, plan.length);
     bool done = false;
     switch (plan.mode) {

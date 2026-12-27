@@ -1,7 +1,7 @@
 package com.riffforge.model
 
 enum class SoundGroup(val label: String) {
-    Guitars("Guitars"), Basses("Bass"), Drums("Drums"), Keys("Keys"), Strings("Strings"), Brass("Brass"), Winds("Woodwinds"), Mallets("Mallets"), Synths("Synths"),
+    Guitars("Guitars"), Basses("Bass"), Drums("Drums"), Keys("Keys"), Strings("Strings"), Brass("Brass"), Winds("Woodwinds"), Voices("Voices"), World("World"), Mallets("Mallets"), Synths("Synths"),
 }
 
 /** An instrument with the plug-ins that make it this sound rather than another. */
@@ -15,6 +15,7 @@ val SoundLibrary: List<Sound> = buildList {
         Triple("Lead Guitar", Instrument.Guitar, "Soaring Lead"), Triple("Metal Rhythm Guitar", Instrument.Guitar, "Modern Metal Rhythm"),
         Triple("Neural High Gain Guitar", Instrument.Guitar, "Neural High Gain"), Triple("Doom Guitar", Instrument.Guitar, "Doom Wall"),
         plain(Instrument.NylonGuitar), Triple("Chamber Classical Guitar", Instrument.NylonGuitar, "Chamber"), Triple("Warm Nylon Guitar", Instrument.NylonGuitar, "Close and Warm"),
+        plain(Instrument.SteelGuitar), Triple("Warm Acoustic Guitar", Instrument.SteelGuitar, "Close and Warm"), plain(Instrument.Ukulele), plain(Instrument.Banjo),
     )
     group(SoundGroup.Basses,
         plain(Instrument.Bass), Triple("Clean Studio Bass", Instrument.Bass, "Clean Bass"), Triple("Growling Bass", Instrument.Bass, "Growl Bass"),
@@ -32,11 +33,12 @@ val SoundLibrary: List<Sound> = buildList {
         plain(Instrument.ElectricPiano), Triple("Spacious Electric Piano", Instrument.ElectricPiano, "Wide Space"),
         plain(Instrument.DrawbarOrgan), Triple("Overdriven Organ", Instrument.DrawbarOrgan, "Overdriven Organ"),
         plain(Instrument.PipeOrgan), Triple("Cathedral Organ", Instrument.PipeOrgan, "Concert Hall"),
+        plain(Instrument.Harpsichord), Triple("Chamber Harpsichord", Instrument.Harpsichord, "Chamber"), plain(Instrument.Accordion),
     )
     group(SoundGroup.Strings,
         plain(Instrument.Strings), Triple("Hall Strings", Instrument.Strings, "Concert Hall"), Triple("Dark Strings", Instrument.Strings, "Dark Cinematic"),
         plain(Instrument.Pizzicato), Triple("Hall Pizzicato", Instrument.Pizzicato, "Concert Hall"),
-        plain(Instrument.Violin), Triple("Chamber Violin", Instrument.Violin, "Chamber"), plain(Instrument.Harp), Triple("Hall Harp", Instrument.Harp, "Concert Hall"),
+        plain(Instrument.Violin), Triple("Chamber Violin", Instrument.Violin, "Chamber"), plain(Instrument.Cello), Triple("Chamber Cello", Instrument.Cello, "Chamber"), plain(Instrument.Harp), Triple("Hall Harp", Instrument.Harp, "Concert Hall"),
     )
     group(SoundGroup.Brass,
         plain(Instrument.Trumpet), Triple("Hall Trumpet", Instrument.Trumpet, "Concert Hall"), plain(Instrument.Trombone), plain(Instrument.FrenchHorn),
@@ -45,6 +47,16 @@ val SoundLibrary: List<Sound> = buildList {
     group(SoundGroup.Winds,
         plain(Instrument.Flute), Triple("Hall Flute", Instrument.Flute, "Concert Hall"), plain(Instrument.Clarinet), Triple("Warm Clarinet", Instrument.Clarinet, "Close and Warm"),
         plain(Instrument.Oboe), plain(Instrument.Bassoon),
+        plain(Instrument.SopranoSax), plain(Instrument.AltoSax), Triple("Warm Alto Saxophone", Instrument.AltoSax, "Close and Warm"),
+        plain(Instrument.TenorSax), Triple("Chamber Tenor Saxophone", Instrument.TenorSax, "Chamber"), plain(Instrument.BaritoneSax),
+        plain(Instrument.Recorder), plain(Instrument.Harmonica),
+    )
+    group(SoundGroup.Voices,
+        plain(Instrument.ChoirAah), Triple("Hall Choir Aah", Instrument.ChoirAah, "Concert Hall"), plain(Instrument.ChoirOoh), Triple("Hall Choir Ooh", Instrument.ChoirOoh, "Concert Hall"),
+    )
+    group(SoundGroup.World,
+        plain(Instrument.Erhu), Triple("Hall Erhu", Instrument.Erhu, "Concert Hall"), plain(Instrument.DanTranh), plain(Instrument.Kalimba), Triple("Echo Kalimba", Instrument.Kalimba, "Echo Pluck"),
+        plain(Instrument.SteelDrum), plain(Instrument.Handpan), Triple("Hall Handpan", Instrument.Handpan, "Concert Hall"),
     )
     group(SoundGroup.Mallets,
         plain(Instrument.Marimba), Triple("Echo Marimba", Instrument.Marimba, "Echo Pluck"), plain(Instrument.Glockenspiel), Triple("Music Box Echo", Instrument.Glockenspiel, "Echo Pluck"),
@@ -72,6 +84,6 @@ fun Instrument.demonstration(): List<Note> {
     if (isKit) return listOf(n(0.0, 0.1, 36, 0.95f), n(0.0, 0.1, 42), n(0.25, 0.1, 42, 0.5f), n(0.5, 0.1, 38, 0.9f), n(0.5, 0.1, 42), n(0.75, 0.1, 36, 0.8f), n(0.75, 0.1, 46, 0.7f), n(1.0, 0.1, 36, 0.95f), n(1.0, 0.1, 49, 0.8f))
     val root = middle / 12 * 12
     if (isBass) return listOf(0, 7, 10, 12).mapIndexed { i, x -> n(i * 0.3, if (i == 3) 0.8 else 0.27, root + x) }
-    if (group == SoundGroup.Brass || group == SoundGroup.Winds || this == Instrument.Violin || this == Instrument.Lead) return listOf(0, 4, 7, 12).mapIndexed { i, x -> n(i * 0.28, if (i == 3) 1.1 else 0.27, root + x) }
+    if (group == SoundGroup.Brass || group == SoundGroup.Winds || this == Instrument.Violin || this == Instrument.Cello || this == Instrument.Erhu || this == Instrument.Lead) return listOf(0, 4, 7, 12).mapIndexed { i, x -> n(i * 0.28, if (i == 3) 1.1 else 0.27, root + x) }
     return listOf(0, 7, 12, 16).mapIndexed { i, x -> n(i * 0.09, 1.6 - i * 0.09, root - (if (isStringed) 0 else if (middle > 70) 0 else 12) + x, 0.7f) }
 }

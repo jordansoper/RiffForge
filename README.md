@@ -82,7 +82,7 @@ Everything is encrypted between the two devices and goes through no server. The 
 
 ## Synthesizer and sampler
 
-- **Synthesizer:** a new instrument under *Synths*, edited on the plug-ins page. Two oscillators (sine, triangle, saw, square with pulse width), sub, noise, FM, up to seven unison voices, a filter of four types with drive and its own envelope, a volume envelope, two LFOs that can run in time with the song, mono and legato with glide. There are 17 patches, and you can save your own. The older synths sound as they did.
+- **Synthesizer:** a new instrument under *Synths*, edited on the plug-ins page. Two oscillators (sine, triangle, saw, square with pulse width), sub, noise, FM, up to seven unison voices, a filter of four types with drive and its own envelope, a volume envelope, two LFOs that can run in time with the song, mono and legato with glide. There are 30 patches, and you can save your own. The older synths sound as they did.
 - **Wavetable and FM:** *Sound* on the synthesizer's page chooses how it makes its sound. *Wavetable* has ten tables of sixteen shapes, moved by a knob, an envelope or an LFO, and three warps. *FM* has four operators with an envelope each, in eight orders. Filter, envelopes, LFOs, unison and automation are the same for all.
 - **Drum pads:** 12 or 16 pads in the Play pane. *Edit pads* (or a right click on a pad) shows what the chosen one plays: which drum it is, and its sound, which can be any piece of any kit or your own recording. Each has volume, pan, tune, length, attack and drive, and an equaliser with low, sweepable mid and high. It can be muted, reset, or given another pad's settings. All of it applies to the drum wherever it plays, in regions, patterns and exports too.
 - **Sampler:** add any number of files at once. *Spread by pitch* puts each on the key it was recorded on, from its sound and its name; *One key each* suits drums and effects. Each sample has a key and velocity range, start and end, loop with a crossfade, reverse, level, pan and tuning. All of them go through the same filter, envelopes and LFOs as the synthesizer. *Grains* plays short pieces of a recording instead of all of it: held at one place, or faster or slower than it was, at any pitch.
@@ -277,6 +277,16 @@ With a drum track selected, the Chords page becomes the Beats page. It has the s
 
 *Edit the steps* changes any beat or fill, and *Save as your own* keeps it for every project. In the song each is a pattern region. Acoustic kits play the snare for a clap and the ride bell for a cowbell. The beats are written as text in `model/Grooves.kt`.
 
+## Loop library
+
+*Project menu → Loop library…* (`O` on a computer) has about 115 melodic loops in 24 sets, and every beat for drums. Tap one to hear it with the song, or alone while there is none, and + to put it at the playhead, on a track of its own or on the selected one. Loops whose names begin alike were written to go together. *From the loop library…* on an empty Live Loops cell puts one there.
+
+- **Tempo and key:** a loop takes on both, and moves along when you change the key of the song. *Follow the key of the song* in the menu of its region ends that. Notes go to the nearest way there in the new scale; audio is transposed as a whole and keeps its scale, so a major loop stays major.
+- **Your own:** *Save to loop library…* in the menu of a region keeps it with the sound and plug-ins of its track, for every project. *Add audio…* makes a loop of a recording and reads tempo and key from its name where they are given.
+- **Transpose** in the menu of a region now works on audio too, up to two octaves either way.
+
+The loops are written as text in `model/LoopBook.kt`, for the instruments that come with the app; none is a recording.
+
 ## Session players and patterns
 
 A region can hold a `Session` (what a player is asked for), a `StepPattern` or a `Motion` (a chord pattern) instead of hand-written notes. `Project.refreshed` turns them into ordinary notes after each edit, so the engine, tab, MIDI export and audio export treat them like any others.
@@ -303,10 +313,17 @@ Besides the presets, guitars and basses can have 3 to 10 strings at any pitch fr
 | Classical Guitar | [FreePats Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | CC0 |
 | Jazz Kit | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | CC0 |
 | Upright Bass, Upright Piano, Pipe Organ, Harp, Marimba, Glockenspiel, String Section, Pizzicato Strings, Solo Violin, Trumpet, Trombone, French Horn, Tuba, Flute, Clarinet, Oboe, Bassoon | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| Soprano, Alto, Tenor and Baritone Saxophone | [MTG Solo Saxophones](https://github.com/sfzinstruments/MTG.SoloSax) by kinwie, from recordings by the Music Technology Group | CC BY 4.0 |
+| Choir Aah, Choir Ooh | Layered by the build script from the takes of one singer in [XSXB-Band-Samples](https://github.com/sparklecatta-lang/XSXB-Band-Samples). No openly licensed recording of a real choir was found | CC0 |
+| Acoustic Guitar, Solo Cello | Karoryfer [Shinyguitar](https://github.com/sfzinstruments/karoryfer.shinyguitar) and [Bigcat Cello](https://github.com/sfzinstruments/karoryfer-bigcat.cello) | CC0 |
+| Ukulele, Accordion, Handpan | FreePats [Ukulele](https://github.com/freepats/ukulele1), [Button Accordion](https://github.com/freepats/button-accordion-HN) and [Hang](https://github.com/freepats/hang-D-minor) | CC0 |
+| Recorder, Harmonica, Harpsichord, Dan Tranh, Kalimba | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | CC0 |
+| Banjo, Erhu | [Ganjo](https://github.com/sfzinstruments/ganjo), [AliExpress Erhu](https://github.com/sfzinstruments/aliexpress-erhu) | CC0 |
+| Steel Drum | [jSteelDrum](https://github.com/sfzinstruments/jlearman.SteelDrum) by Jeffrey Learman | Unlicense |
 | Drum Machine | Made by `tools/build_instruments.py`, not recorded | MIT |
 | Electric Piano | [jRhodes3](https://github.com/sfzinstruments/jlearman.jRhodes3c) by Jeffrey Learman | CC BY 4.0 |
 
-Held instruments (strings, winds, brass, organ) loop a stretch of the recording found by the build script, so notes last as long as they are held. They have one way of playing each: no legato, tremolo or mutes. `model/Sounds.kt` lists the sounds in the browser, each an instrument and a plug-in chain.
+Held instruments (strings, winds, brass, organ, accordion, voices) loop a stretch of the recording found by the build script, so notes last as long as they are held. They have one way of playing each: no legato, tremolo or mutes. `model/Sounds.kt` lists the sounds in the browser, each an instrument and a plug-in chain.
 
 Muted strings come from Karoryfer Emilyguitar and pick scrapes from Growlybass. Palm mutes, harmonics and pinch harmonics are made from open notes, because no openly licensed set of them was found.
 

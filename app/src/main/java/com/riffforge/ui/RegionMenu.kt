@@ -25,7 +25,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** What can be asked about the regions that are chosen. */
-enum class RegionDialog { Repeat, Transpose, Quantize, Humanize, Velocity, Rename, Colour, Bounce, Export, Strip, Hits, TakeFeel, GiveFeel }
+enum class RegionDialog { Repeat, Transpose, Quantize, Humanize, Velocity, Rename, Colour, Loop, Bounce, Export, Strip, Hits, TakeFeel, GiveFeel }
 
 @Composable
 fun RegionMenu(vm: DawViewModel) {
@@ -62,6 +62,7 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             if (one) item("Join with next region", vm.project.joinable(r.id) != null, vm::joinRegion)
             item("Set cycle to ${if (one) "region" else "regions"}", true, vm::cycleRegions)
             if (one) item("Copy to Live Loops", true, vm::regionToGrid)
+            if (one) ask("Save to loop library…", all[0].first.instrument.hasAudio, RegionDialog.Loop)
         }
         Page.Change -> {
             ask("Quantize…", notes, RegionDialog.Quantize)
@@ -70,6 +71,7 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             if (one) ask("Take its groove…", all[0].second.let { it.notes.isNotEmpty() || it.clip != null }, RegionDialog.TakeFeel)
             ask("Give it a groove…", notes || all.any { it.second.clip != null }, RegionDialog.GiveFeel)
             vm.project.key?.let { k -> item("Fit to ${k.name}", !vm.transposable.isEmpty(), vm::fitRegionsToKey) }
+            if (one) vm.project.key?.let { val on = r.inKey != null; item("${if (on) "✓ " else ""}Follow the key of the song", !all[0].first.instrument.isKit) { vm.edit { it.followKey(r.id, !on) } } }
             HorizontalDivider()
             item("Double speed", true) { vm.stretchRegions(0.5) }
             item("Half speed", true) { vm.stretchRegions(2.0) }
@@ -181,12 +183,13 @@ fun RegionDialogs(vm: DawViewModel) {
     val name = all[0].let { (t, r) -> r.name ?: t.name }
     when (dialog) {
         RegionDialog.Repeat -> RepeatDialog(vm, close)
-        RegionDialog.Transpose -> TransposeDialog(vm.transposable, "In semitones. Drums and audio stay as they are." + if (all.any { it.second.session != null || it.second.motion != null }) " A session player's or chord region becomes a MIDI region, as it would play the old notes again." else "", close, vm::transposeRegions)
+        RegionDialog.Transpose -> TransposeDialog(vm.transposable, "In semitones. Drums stay as they are, and audio lasts as long as before." + if (all.any { it.second.session != null || it.second.motion != null }) " A session player's or chord region becomes a MIDI region, as it would play the old notes again." else "", close, vm::transposeRegions)
         RegionDialog.Quantize -> QuantizeDialog("Moves the start of every note to the nearest of these. Recordings are quantized with Flex, in their editor.", close, vm::quantizeRegions)
         RegionDialog.Humanize -> HumanizeDialog(close, vm::humanizeRegions)
         RegionDialog.Velocity -> VelocityDialog(close, vm::scaleVelocity)
         RegionDialog.Rename -> NameDialog(if (all.size == 1) "Rename region" else "Rename ${all.size} regions", name, close, onDone = vm::nameRegions)
         RegionDialog.Colour -> ColourDialog(all.map { it.second.color }.distinct().singleOrNull(), "Same as the track", Studio.track(all[0].first), close, vm::colorRegions)
+        RegionDialog.Loop -> SaveLoopDialog(vm, all[0].first, all[0].second, close)
         RegionDialog.Strip -> StripDialog(vm, close)
         RegionDialog.Hits -> HitsDialog(vm, close)
         RegionDialog.TakeFeel -> TakeFeelDialog(vm, all[0].second, name, close)
@@ -233,7 +236,7 @@ private fun RepeatDialog(vm: DawViewModel, onClose: () -> Unit) {
 internal fun TransposeDialog(range: IntRange, about: String, onClose: () -> Unit, onDone: (Int) -> Unit) {
     var by by remember { mutableIntStateOf(0) }
     val move = { n: Int -> if (by + n in range) by += n }
-    Ask("Transpose notes", "Transpose", onClose, by != 0, { onDone(by) }) {
+    Ask("Transpose by", "Transpose", onClose, by != 0, { onDone(by) }) {
         Stepper(if (by > 0) "+$by" else "$by", "Semitone down", "Semitone up", { move(-1) }) { move(1) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TextToggle("Octave down", "Octave down", false, { move(-12) }, height = 40.dp)

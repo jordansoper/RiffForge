@@ -101,7 +101,7 @@ void Voice::start(Instrument type, int note, float velocity, Articulation art, c
     mPack = InstrumentPack::get(type);
     if (mPack) { startRecorded(art, take); return; }
     switch (type) {
-        case Instrument::Guitar: case Instrument::NylonGuitar: startString(false, art); break;
+        case Instrument::Guitar: case Instrument::NylonGuitar: case Instrument::SteelGuitar: startString(false, art); break;
         case Instrument::Bass: case Instrument::UprightBass: startString(true, art); break;
         case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: case Instrument::StudioKit: startDrum(); break;
         case Instrument::Piano: case Instrument::UprightPiano: startPiano(); break;
@@ -143,10 +143,11 @@ void Voice::release() {
     float t = 0.25f;
     if (isStringed(mType)) t = 0.08f;  // fretting hand lifts
     if (mType == Instrument::Pad) t = 1.4f;
-    if (mType == Instrument::Strings) t = 0.5f;
+    if (mType == Instrument::Strings || mType == Instrument::ChoirAah || mType == Instrument::ChoirOoh) t = 0.5f;
+    if (mType == Instrument::Harpsichord) t = 0.12f;
     if (mType == Instrument::DrawbarOrgan) t = 0.05f;
     // Nobody damps these.
-    if (mType == Instrument::Harp || mType == Instrument::Marimba || mType == Instrument::Glockenspiel || mType == Instrument::Pizzicato) t = 3.f;
+    if (mType == Instrument::Harp || mType == Instrument::Marimba || mType == Instrument::Glockenspiel || mType == Instrument::Pizzicato || mType >= Instrument::DanTranh) t = 3.f;
     if (mPack && isPiano(mType)) t = 0.45f;  // felt meets a real string less abruptly
     mGateDecay = std::min(mGateDecay, decay(t));
 }
@@ -197,7 +198,7 @@ void Voice::render(float* l, float* r, int frames) {
     }
     if (mPack) renderRecorded(l, r, frames);
     else switch (mType) {
-        case Instrument::Guitar: case Instrument::NylonGuitar:
+        case Instrument::Guitar: case Instrument::NylonGuitar: case Instrument::SteelGuitar:
         case Instrument::Bass: case Instrument::UprightBass: renderString(l, r, frames); break;
         case Instrument::Drums: case Instrument::JazzKit: case Instrument::DrumMachine: case Instrument::StudioKit: renderDrum(l, r, frames); break;
         case Instrument::Piano: case Instrument::UprightPiano: renderPiano(l, r, frames); break;

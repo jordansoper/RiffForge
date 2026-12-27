@@ -36,6 +36,28 @@ https://github.com/sgossner/VSCO-2-CE
 Jazz Kit: Virtuosity Drums by Versilian Studios and Karoryfer Samples, CC0.
 https://github.com/sfzinstruments/virtuosity_drums
 
+Soprano, Alto, Tenor and Baritone Saxophone: MTG Solo Saxophones by kinwie, from recordings by the Music Technology Group (MTG) on Freesound.
+https://github.com/sfzinstruments/MTG.SoloSax
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Choir Aah and Choir Ooh: made for RiffForge from one voice, that of sparklecatta-lang in XSXB-Band-Samples, CC0.
+https://github.com/sparklecatta-lang/XSXB-Band-Samples
+
+Acoustic Guitar and Solo Cello: Shinyguitar and Bigcat Cello by Karoryfer Samples, CC0.
+https://github.com/sfzinstruments/karoryfer.shinyguitar
+https://github.com/sfzinstruments/karoryfer-bigcat.cello
+
+Banjo: Ganjo by itsclipping, CC0. Erhu: AliExpress Erhu, CC0. Steel Drum: jSteelDrum by Jeffrey Learman, Unlicense.
+https://github.com/sfzinstruments/ganjo
+https://github.com/sfzinstruments/aliexpress-erhu
+https://github.com/sfzinstruments/jlearman.SteelDrum
+
+Ukulele, Accordion and Handpan: Ukulele 1, Button Accordion HN and Hang D Minor by FreePats, CC0.
+https://github.com/freepats
+
+Recorder, Harmonica, Harpsichord, Dan Tranh and Kalimba: Versilian Community Sample Library by Versilian Studios, CC0.
+https://github.com/sgossner/VCSL
+
 
 DR_FLAC
 https://github.com/mackron/dr_libs

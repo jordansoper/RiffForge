@@ -37,7 +37,7 @@ enum class FlexMode(val label: String, val about: String) {
     val original get() = PitchNote(start, end, centre, level = level)
 }
 
-@Serializable data class Flex(val mode: FlexMode, /** At least two, in order. */ val markers: List<FlexMarker>, val notes: List<PitchNote> = emptyList()) {
+@Serializable data class Flex(val mode: FlexMode, /** At least two, in order. */ val markers: List<FlexMarker>, val notes: List<PitchNote> = emptyList(), /** Of all of it, in semitones. */ val transpose: Int = 0) {
     // Between two markers, and past the outer ones, time runs evenly.
     private inline fun line(v: Double, key: (FlexMarker) -> Double): Pair<FlexMarker, FlexMarker> {
         val i = markers.indexOfFirst { key(it) > v }.let { if (it < 0) markers.lastIndex else it }.coerceIn(1, markers.lastIndex)
@@ -52,13 +52,13 @@ const val FlexGap = 0.02
 private const val Same = 1e-6
 
 /** Audio to work out before it is played. Times are in seconds, [points] from the start of the clip and of the file. */
-class FlexPlan(val file: String, val mode: FlexMode, val length: Double, private val points: List<Pair<Double, Double>>, private val notes: List<PitchNote>) {
+class FlexPlan(val file: String, val mode: FlexMode, val length: Double, private val points: List<Pair<Double, Double>>, private val notes: List<PitchNote>, private val transpose: Int = 0) {
     /** As FlexPlan::decode in cpp/core/Flex.cpp reads it. */
     fun encode(): DoubleArray {
         val out = ArrayList<Double>()
         // Moving a region must not change its audio by a rounding error, and with that its name.
         fun add(vararg v: Number) { v.forEach { out += round(it.toDouble() * 1e6) / 1e6 } }
-        add(mode.ordinal, length, points.size); points.forEach { (o, i) -> add(o, i) }
+        add(mode.ordinal, length, points.size, transpose); points.forEach { (o, i) -> add(o, i) }
         notes.forEach { add(it.start, it.end, it.centre, it.to, it.vibrato, it.drift, it.gain, it.formant) }
         return out.toDoubleArray()
     }
@@ -85,8 +85,8 @@ fun AudioClip.plan(tempo: TempoMap, start: Double, length: Double): FlexPlan? {
     val points = beats.map { tempo.seconds(start + it) - zero to f.source(it) }
     val from = points.first().second; val to = points.last().second
     val notes = if (f.mode == FlexMode.Pitch) f.notes.filter { it.edited && it.end > from && it.start < to } else emptyList()
-    if (notes.isEmpty() && abs(from - offset) < 1e-4 && points.all { (o, i) -> abs(i - from - o) < 1e-4 }) return null
-    return FlexPlan(file, f.mode, points.last().first, points, notes)
+    if (notes.isEmpty() && f.transpose == 0 && abs(from - offset) < 1e-4 && points.all { (o, i) -> abs(i - from - o) < 1e-4 }) return null
+    return FlexPlan(file, f.mode, points.last().first, points, notes, f.transpose)
 }
 
 /** The same audio, joined part-way: a clip that began on beat [start] now begins on [at]. */
@@ -100,7 +100,7 @@ fun AudioClip.from(tempo: TempoMap, start: Double, at: Double): AudioClip = when
 internal fun AudioClip.leadsTo(next: AudioClip, tempo: TempoMap, start: Double, beats: Double): Boolean {
     val on = from(tempo, start, start + beats)
     val a = on.flex; val b = next.flex
-    return on.copy(offset = 0.0, flex = null) == next.copy(offset = 0.0, flex = null) && abs(on.offset - next.offset) < 1e-3 && a?.mode == b?.mode && a?.notes == b?.notes &&
+    return on.copy(offset = 0.0, flex = null) == next.copy(offset = 0.0, flex = null) && abs(on.offset - next.offset) < 1e-3 && a?.mode == b?.mode && a?.transpose == b?.transpose && a?.notes == b?.notes &&
         a?.markers?.size == b?.markers?.size && a?.markers.orEmpty().zip(b?.markers.orEmpty()).all { (x, y) -> abs(x.at - y.at) < 1e-3 && abs(x.beat - y.beat) < 1e-3 }
 }
 
@@ -212,7 +212,7 @@ fun Region.flexNotes(): List<Note> {
     val f = clip?.flex ?: return emptyList()
     return f.notes.mapNotNull { n ->
         val a = max(0.0, f.beat(n.start)); val b = min(length, f.beat(n.end))
-        if (b - a < MinNoteLength) null else Note(0, a, b - a, round(n.to).toInt().coerceIn(0, 127), (n.level * n.gain).coerceIn(0.1f, 1f))
+        if (b - a < MinNoteLength) null else Note(0, a, b - a, (round(n.to).toInt() + f.transpose).coerceIn(0, 127), (n.level * n.gain).coerceIn(0.1f, 1f))
     }
 }
 

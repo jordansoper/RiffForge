@@ -281,6 +281,12 @@ object AudioController {
         if (old.keys != plans.keys) renderFlex() else if (rendered.any { it !in kept }) renderFlex()
     }
 
+    /** Whether all that was last sent can be heard: recordings are in memory, and audio has been worked out. */
+    fun prepared(): Boolean {
+        val p = sent ?: return true
+        return p.tracks.all { t -> t.sources.all { it.pack == null || it in ready.value } } && (wantedFiles + wantedNotes).all { it in waves.value || it in fileErrors.value } && plans.values.all { it.name in rendered || it.file in fileErrors.value }
+    }
+
     private fun renderFlex() = scope.launch(flexer) {
         val failed = HashSet<String>()
         while (true) {

@@ -19,12 +19,16 @@ private class RawTrack(val name: String?, val channel: Int, val program: Int, va
 private fun instrumentFor(channel: Int, program: Int) = when {
     channel == 9 -> when (program) { 24, 25 -> Instrument.DrumMachine; 32, 40 -> Instrument.JazzKit; 8, 16 -> Instrument.StudioKit; else -> Instrument.Drums }
     program == 1 || program == 3 -> Instrument.UprightPiano
+    program == 6 -> Instrument.Harpsichord
     program in 4..7 -> Instrument.ElectricPiano
     program in 8..11 || program == 14 -> Instrument.Glockenspiel
     program in 12..13 -> Instrument.Marimba
     program == 19 -> Instrument.PipeOrgan
+    program == 22 -> Instrument.Harmonica
+    program == 21 || program == 23 -> Instrument.Accordion
     program in 16..23 -> Instrument.DrawbarOrgan
-    program in 24..25 -> Instrument.NylonGuitar
+    program == 24 -> Instrument.NylonGuitar
+    program == 25 -> Instrument.SteelGuitar
     program in 26..31 -> Instrument.Guitar
     program == 32 -> Instrument.UprightBass
     program in 33..37 -> Instrument.Bass
@@ -32,15 +36,27 @@ private fun instrumentFor(channel: Int, program: Int) = when {
     program == 40 || program == 110 -> Instrument.Violin
     program == 45 -> Instrument.Pizzicato
     program == 46 -> Instrument.Harp
+    program == 42 -> Instrument.Cello
     program in 41..51 -> Instrument.Strings
-    program in 52..54 || program in 88..103 -> Instrument.Pad
+    program == 52 || program == 54 -> Instrument.ChoirAah
+    program == 53 -> Instrument.ChoirOoh
+    program in 88..103 -> Instrument.Pad
     program == 56 || program == 59 -> Instrument.Trumpet
     program == 57 || program == 61 -> Instrument.Trombone
     program == 58 -> Instrument.Tuba
     program == 60 -> Instrument.FrenchHorn
     program == 68 || program == 69 -> Instrument.Oboe
     program == 70 -> Instrument.Bassoon
-    program in 64..67 || program == 71 -> Instrument.Clarinet
+    program == 64 -> Instrument.SopranoSax
+    program == 65 -> Instrument.AltoSax
+    program == 66 -> Instrument.TenorSax
+    program == 67 -> Instrument.BaritoneSax
+    program == 74 -> Instrument.Recorder
+    program == 105 -> Instrument.Banjo
+    program == 107 -> Instrument.DanTranh
+    program == 108 -> Instrument.Kalimba
+    program == 114 -> Instrument.SteelDrum
+    program == 71 -> Instrument.Clarinet
     program in 72..79 -> Instrument.Flute
     program == 84 || program in 104..108 -> Instrument.Pluck
     program == 63 -> Instrument.Synth
@@ -139,7 +155,9 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
     var id = 1L
     val names = HashMap<String, Int>()
     val tracks = found.take(MaxTracks).mapIndexed { slot, raw ->
-        val instrument = instrumentFor(raw.channel, raw.program)
+        // Where General MIDI has one program for several of ours, the name that a track was exported with tells which.
+        val named = Instrument.entries.find { it.hasNotes && !it.isKit && it.program == raw.program && it.label == raw.name?.trim() }
+        val instrument = named?.takeIf { raw.channel != 9 } ?: instrumentFor(raw.channel, raw.program)
         val base = raw.name ?: instrument.label
         val count = names.merge(base, 1, Int::plus)!!
         val from = bars.down(beat(raw.notes.minOf { it.on })); val to = bars.up(beat(raw.notes.maxOf { it.off }))

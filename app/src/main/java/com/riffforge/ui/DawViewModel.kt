@@ -46,6 +46,8 @@ import com.riffforge.storage.SavedSound
 import com.riffforge.storage.SavedTuning
 import com.riffforge.storage.SoundShelf
 import com.riffforge.storage.SoundShelfFile
+import com.riffforge.storage.LoopShelf
+import com.riffforge.storage.LoopShelfFile
 import com.riffforge.storage.portable
 import com.riffforge.storage.SavedPatch
 import com.riffforge.storage.FeelLibrary
@@ -315,6 +317,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         showChords = p.chords.isNotEmpty()
         hushed(); drums = BeatDesk()
         cellClipboard = null; regionClipboard = emptyList(); regionDialog = null; noteDialog = null; picked = null
+        endTry()
         armed = emptySet(); monitor(null)
         project = withFiles(p); learn.refresh(); desk = newDesk(); ghostOf = null
         trackId = p.tracks.firstOrNull()?.id
@@ -559,6 +562,68 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun saveSettings(name: String, slot: EffectSlot) = keepAll(kept.copy(settings = (kept.settings.filterNot { it.slot.type == slot.type && it.name.equals(name, true) } + SavedSettings(name, slot.portable().copy(bypassed = false))).sortedBy { it.name.lowercase() }))
     fun forgetSettings(s: SavedSettings) = keepAll(kept.copy(settings = kept.settings - s))
 
+    // --- Loops ------------------------------------------------------------------------------------
+
+    private val loopFile = LoopShelfFile(File(host.files, "loops.json"))
+    var loopShelf by mutableStateOf(loopFile.load()); private set
+    private fun keepLoops(s: LoopShelf) { loopShelf = s; if (!loopFile.save(s)) message = "Your loops could not be saved." }
+    fun markLoop(key: String) = keepLoops(loopShelf.copy(favourites = if (key in loopShelf.favourites) loopShelf.favourites - key else loopShelf.favourites + key))
+    /** Replaces one of the same name. */
+    fun saveLoop(l: SongLoop) { keepLoops(loopShelf.copy(loops = (loopShelf.loops.filterNot { it.name.equals(l.name, true) } + l).sortedBy { it.name.lowercase() })); message = "${l.name} is in the loop library, under My loops." }
+    fun forgetLoop(l: SongLoop) { if (tried == l) endTry(); keepLoops(loopShelf.copy(loops = loopShelf.loops - l, favourites = loopShelf.favourites - (LoopShelf.Own + l.name))) }
+
+    /** Open, and where a loop would go. */
+    var loops by mutableStateOf<LoopDesk?>(null)
+    fun closeLoops() { endTry(); loops = null }
+
+    /** The loop that is being tried out. */
+    var tried by mutableStateOf<SongLoop?>(null); private set
+    private var triedAlone = false
+    /** Where it begins, and where the playhead was. */
+    private var triedAt = 0.0
+    private var triedFrom = 0.0
+    private var tryJob: Job? = null
+    /** Plays a loop over and over: with the song if that is playing, and else by itself. The same one again, or null, ends it. */
+    fun tryLoop(l: SongLoop?) {
+        if (l == null || l == tried) { endTry(); return }
+        if (recording || performing || cellTake != null || jam != null) { message = "Stop the song to hear loops."; return }
+        if (tried == null) { triedAlone = !live.playing; triedFrom = max(0.0, live.beat); triedAt = project.bars.down(triedFrom) }
+        if (!triedAlone && project.tracks.size >= MaxTracks) { message = "Stop the song to hear loops: all its tracks are in use."; return }
+        hushed(); demo?.cancel(); tryJob?.cancel()
+        tried = l
+        if (triedAlone) AudioController.stopTransport()
+        AudioController.sync(ridden())
+        if (triedAlone) tryJob = viewModelScope.launch {
+            withTimeoutOrNull(8000) { while (!AudioController.prepared()) delay(20) }
+            AudioController.play(triedAt)
+        }
+    }
+    fun endTry() {
+        if (tried == null) return
+        tryJob?.cancel(); tried = null
+        if (triedAlone) { AudioController.stopTransport(); AudioController.seek(triedFrom) }
+        triedAlone = false
+        if (synced) AudioController.sync(ridden())
+    }
+    /** The bar that a loop goes into. */
+    private val loopBar get() = project.bars.down(if (triedAlone) triedFrom else max(0.0, live.beat))
+
+    fun putLoop(l: SongLoop, times: Int, on: Long?) {
+        val at = loopBar; val was = project.key
+        endTry()
+        if (on == null && project.tracks.size >= MaxTracks) { message = "There is no room for another track."; return }
+        edit { it.addLoop(l, at, times, on) }
+        val t = (if (on == null) project.tracks.last() else project.track(on)) ?: return
+        selectTrack(t.id)
+        t.regions.filter { abs(it.start - at) < 1e-6 }.maxByOrNull { it.id }?.let { selectRegion(it.id) }
+        keyFromLoop(was)
+    }
+    fun loopToCell(l: SongLoop, track: Long, scene: Long) { val was = project.key; endTry(); edit { it.loopToCell(l, track, scene) }; openCell(track, scene); keyFromLoop(was) }
+    private fun keyFromLoop(was: SongKey?) { val k = project.key; if (was == null && k != null) { desk.key = k.root; desk.scale = k.scale; message = "The song is in ${k.name} now. Loops follow its key." } }
+    fun saveLoopOf(id: Long, name: String, style: String, follow: Boolean) { project.loopOf(id, name, style, follow)?.let(::saveLoop) }
+    /** How long a file of the audio library is. */
+    fun measure(file: String, use: (Double) -> Unit) { viewModelScope.launch { use(secondsOf(file)) } }
+
     // --- Tunings -------------------------------------------------------------------------------
 
     private val tuningLibrary = TuningLibrary(File(host.files, "tunings.json"))
@@ -581,7 +646,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** What is being put together on the chords page. */
     var desk by mutableStateOf(newDesk()); private set
     private fun newDesk() = ChordDesk().apply { project.key?.let { key = it.root; scale = it.scale } }
-    fun setKey(k: SongKey?) { edit { it.copy(key = k) }; if (k != null) { desk.key = k.root; desk.scale = k.scale } }
+    fun setKey(k: SongKey?) { edit { it.withKey(k) }; if (k != null) { desk.key = k.root; desk.scale = k.scale } }
     private val chordLibrary = ChordLibrary(File(host.files, "chords.json"))
     /** Chords, patterns and progressions made by the player, for any project. */
     var shelf by mutableStateOf(chordLibrary.load()); private set
@@ -927,7 +992,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** By the name of its track a region goes back to having none of its own. */
     fun nameRegions(name: String) { val at = project.placed(chosen).associate { (t, r) -> r.id to t.name }; each { p, id -> p.updateRegion(id) { it.copy(name = name.takeIf { n -> n != at[id] }) } } }
     /** By how many semitones everything chosen can be moved. Kits and audio stay out of it. */
-    private val movable get() = chosenRegions.filter { (t, r) -> !r.isAudio && !t.instrument.isKit && !r.transposable.isEmpty() }.map { it.second }
+    private val movable get() = chosenRegions.filter { (t, r) -> !t.instrument.isKit && !r.transposable.isEmpty() }.map { it.second }
     val transposable: IntRange get() = movable.map { it.transposable }.let { l -> if (l.isEmpty()) IntRange.EMPTY else l.maxOf { it.first }..l.minOf { it.last } }
     fun transposeRegions(semitones: Int) { val ids = movable.map { it.id }; edit { p -> ids.fold(p) { q, id -> q.transposeRegion(id, semitones) } } }
     fun quantizeRegions(grid: Double) = eachWithNotes { p, id -> p.quantize(id, p.allNotes(id), grid) }
@@ -1255,7 +1320,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private val riding = mutableStateMapOf<Pair<Long, Pair<EffectType?, Int>>, Float>()
 
     /** What the engine is to play: a control that is being written follows the hand and not what was there. */
-    private fun ridden() = riding.entries.fold(project) { p, (k, v) -> p.updateTrack(k.first) { it.withAutomation(k.second, emptyList()) }.withControl(k.first, k.second, v) }
+    private fun ridden() = tried?.let { song().trying(it, triedAt, triedAlone) } ?: song()
+    private fun song() = riding.entries.fold(project) { p, (k, v) -> p.updateTrack(k.first) { it.withAutomation(k.second, emptyList()) }.withControl(k.first, k.second, v) }
 
     /** Where a control stands now, automation included. While automation moves it this changes on every frame, so read it when drawing. */
     fun shown(t: Track, target: Pair<EffectType?, Int>): Float = riding[t.id to target]
@@ -1345,7 +1411,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
                 }
             }
         }
-        if (project === before && synced) AudioController.sync(project)
+        if (project === before && synced) AudioController.sync(ridden())
     }
 
     fun setTrack(key: String? = null, id: Long, f: (Track) -> Track) = edit(key?.let { "$it$id" }) { it.updateTrack(id, f) }
@@ -1655,11 +1721,13 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun playFrom(beat: Double) {
         val to = max(0.0, beat)
         if (live.playing && jam != null) { seek(to); return }
+        if (triedAlone) endTry()
         hushed(); run++
         AudioController.play(to)
     }
 
     fun stop() {
+        if (tried != null) { val alone = triedAlone; endTry(); if (alone) return }
         run++
         unlatch { true }
         endRinging()
@@ -1702,6 +1770,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun toggleRecord() {
         if (recording) { stop(); return }
         if (cellTake != null) { endCellTake(); return }
+        endTry()
         val t = track ?: return
         if (busy) return
         if (!t.instrument.isTrack) { message = "Select a track to record on."; return }
@@ -1950,6 +2019,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     private fun launch(cells: Map<Long, Long?>, song: Boolean = false) {
         val what = cells.filter { (t, c) -> c == null || !resting(project.track(t)) }
         if (what.isEmpty()) return
+        endTry()
         if (!live.playing && jam == null) {
             if (what.values.all { it == null }) return
             val at = project.bars.down(max(0.0, live.beat)); run++
@@ -1981,6 +2051,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun togglePerforming() {
         if (performing) { stop(); return }
         if (recording || busy || cellTake != null) return
+        endTry()
         if (live.playing) { performFrom = project.bars.down(max(0.0, live.beat)); performing = true; sendJam(jam ?: newJam()); return }
         performFrom = project.bars.down(max(0.0, live.beat))
         performing = true

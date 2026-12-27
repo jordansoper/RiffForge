@@ -32,6 +32,8 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 - Versions of a project
 - A reverb from recordings of rooms, a vocoder, harmonies made from one voice, dynamic and match EQ, spectral effects and beat repeat
 - Wavetable, FM with four operators, and grains
+- 19 more recorded instruments: saxophones, choirs, acoustic and world instruments
+- A library of loops that follow tempo and key, and transposing audio regions
 
 ## 1. Gaps met in nearly every session
 
@@ -96,8 +98,6 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 | Missing | Seen in | Size |
 |---|---|---|
 | Plug-ins from others, on computers first: CLAP and VST3, then AU | All. [REAPER: CLAP, VST3, AU, LV2](https://www.reaper.fm/about.php) | XL |
-| A library of loops that follow tempo and key | Logic, [FL Studio: Loop Starter](https://www.image-line.com/news/fl-studio-2025-2), Live | L |
-| More recorded instruments: saxophones, choir, acoustic and world instruments | Logic | M |
 
 ## 7. Working together and with other devices
 

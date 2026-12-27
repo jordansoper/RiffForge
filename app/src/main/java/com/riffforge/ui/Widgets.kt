@@ -48,13 +48,14 @@ import kotlin.math.*
 
 val Instrument.icon: Int
     @DrawableRes get() = when (this) {
-        Instrument.Guitar, Instrument.Bass, Instrument.NylonGuitar, Instrument.UprightBass -> R.drawable.ic_guitar
+        Instrument.Guitar, Instrument.Bass, Instrument.NylonGuitar, Instrument.UprightBass, Instrument.SteelGuitar, Instrument.Ukulele, Instrument.Banjo -> R.drawable.ic_guitar
         Instrument.Drums, Instrument.JazzKit, Instrument.DrumMachine, Instrument.StudioKit -> R.drawable.ic_drums
-        Instrument.Piano, Instrument.ElectricPiano, Instrument.UprightPiano, Instrument.PipeOrgan, Instrument.DrawbarOrgan -> R.drawable.ic_piano
-        Instrument.Strings, Instrument.Pizzicato, Instrument.Violin, Instrument.Harp -> R.drawable.ic_strings
-        Instrument.Trumpet, Instrument.Trombone, Instrument.FrenchHorn, Instrument.Tuba, Instrument.Flute, Instrument.Clarinet, Instrument.Oboe, Instrument.Bassoon -> R.drawable.ic_horn
-        Instrument.Marimba, Instrument.Glockenspiel -> R.drawable.ic_mallet
-        Instrument.Audio -> R.drawable.ic_mic
+        Instrument.Piano, Instrument.ElectricPiano, Instrument.UprightPiano, Instrument.PipeOrgan, Instrument.DrawbarOrgan, Instrument.Harpsichord, Instrument.Accordion -> R.drawable.ic_piano
+        Instrument.Strings, Instrument.Pizzicato, Instrument.Violin, Instrument.Harp, Instrument.Cello, Instrument.Erhu, Instrument.DanTranh -> R.drawable.ic_strings
+        Instrument.Trumpet, Instrument.Trombone, Instrument.FrenchHorn, Instrument.Tuba, Instrument.Flute, Instrument.Clarinet, Instrument.Oboe, Instrument.Bassoon,
+        Instrument.SopranoSax, Instrument.AltoSax, Instrument.TenorSax, Instrument.BaritoneSax, Instrument.Recorder, Instrument.Harmonica -> R.drawable.ic_horn
+        Instrument.Marimba, Instrument.Glockenspiel, Instrument.Kalimba, Instrument.SteelDrum, Instrument.Handpan -> R.drawable.ic_mallet
+        Instrument.Audio, Instrument.ChoirAah, Instrument.ChoirOoh -> R.drawable.ic_mic
         Instrument.Bus, Instrument.Master -> R.drawable.ic_mixer
         Instrument.ExternalMidi -> R.drawable.ic_midi
         else -> R.drawable.ic_synth

@@ -82,16 +82,19 @@ fun Project.duplicateRegion(id: Long): Project {
 
 private val Region.pitches get() = pattern?.rows?.map { it.pitch } ?: if (isFolder) takes.flatMap { t -> t.notes.map { it.pitch } } else notes.map { it.pitch }
 
-/** How far a region's notes can be moved with all of them still on the keyboard, in semitones. Empty without notes. */
-val Region.transposable: IntRange get() = pitches.let { if (it.isEmpty()) IntRange.EMPTY else -it.min()..127 - it.max() }
+/** How far a region's notes can be moved with all of them still on the keyboard, or its audio, in semitones. Empty without either. */
+val Region.transposable: IntRange get() = if (isAudio) audible.map { it.flex?.transpose ?: 0 }.let { if (it.isEmpty()) IntRange.EMPTY else -MaxTranspose - it.min()..MaxTranspose - it.max() } else pitches.let { if (it.isEmpty()) IntRange.EMPTY else -it.min()..127 - it.max() }
 
-/** Moves everything in a region, all of its takes too. A pattern stays a pattern. Strings are chosen again. */
+private val Region.audible get() = if (isFolder) takes.mapNotNull { it.clip } else listOfNotNull(clip)
+
+/** Moves everything in a region, all of its takes too. A pattern stays a pattern. Strings are chosen again. Audio lasts as long as before, and from then on follows the tempo. */
 fun Project.transposeRegion(id: Long, semitones: Int): Project {
     val r = regionOf(id) ?: return this
     if (semitones == 0 || semitones !in r.transposable) return this
     fun List<Note>.moved() = map { it.copy(pitch = it.pitch + semitones, string = null) }
     return updateRegion(id) { x ->
-        if (x.pattern != null) x.copy(pattern = x.pattern.copy(rows = x.pattern.rows.map { it.copy(pitch = it.pitch + semitones) }))
+        if (x.isAudio) x.copy(clip = x.clip?.transposed(tempo, x.start, x.length, semitones), takes = x.takes.map { t -> t.copy(clip = t.clip?.transposed(tempo, x.start + t.start, t.length, semitones)) })
+        else if (x.pattern != null) x.copy(pattern = x.pattern.copy(rows = x.pattern.rows.map { it.copy(pitch = it.pitch + semitones) }))
         else if (x.isFolder) x.copy(takes = x.takes.map { t -> t.copy(notes = t.notes.moved()) })
         else x.copy(notes = x.notes.moved())
     }

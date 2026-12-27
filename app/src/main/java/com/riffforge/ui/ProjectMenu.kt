@@ -34,6 +34,7 @@ fun ProjectMenu(vm: DawViewModel) {
             DropdownMenuItem({ Text("Projects") }, { open = false; projects = true })
             DropdownMenuItem({ Text("Versions…") }, { open = false; versions = true })
             DropdownMenuItem({ Text("Share with a device…") }, { open = false; vm.sharing = true })
+            DropdownMenuItem({ Text("Loop library…") }, { open = false; vm.loops = LoopDesk() })
             DropdownMenuItem({ Text("New folder…") }, { open = false; folder = true }, enabled = vm.project.tracks.isNotEmpty())
             DropdownMenuItem({ Text(if (vm.showChords) "Hide chord track" else "Show chord track") }, { open = false; vm.showChords = !vm.showChords })
             DropdownMenuItem({ Text("Keep what was just played") }, { open = false; vm.keepPlayed() }, enabled = vm.canKeep && !vm.recording)

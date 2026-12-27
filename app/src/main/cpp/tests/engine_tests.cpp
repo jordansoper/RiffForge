@@ -209,7 +209,9 @@ static void pitchedInstrumentsAreInTune() {
         const double want = 440 * std::exp2((n - 69) / 12.0), cents = 1200 * std::log2(pitch(run(*e, 48000), want) / want);
         const bool keys = InstrumentPack::get(i) && (isPiano(i) || i == Instrument::ElectricPiano || i > Instrument::Master);  // real ones are tuned by ear
         const bool blown = keys && isHeld(i);  // players settle into a note over its first moments, which this measures
-        if (std::fabs(cents) > (blown ? 15 : keys ? 10 : 6)) { std::printf("instrument %d note %d is %.1f cents off\n", int(i), n, cents); ++gFailures; }
+        // The overtones of tuned metal are not in tune with it, so its pitch cannot be read this closely; a long string starts sharp.
+        const bool metal = i >= Instrument::Kalimba, zither = i == Instrument::DanTranh;
+        if (std::fabs(cents) > (metal ? 50 : zither ? 20 : blown ? 15 : keys ? 10 : 6)) { std::printf("instrument %d note %d is %.1f cents off\n", int(i), n, cents); ++gFailures; }
     };
     for (int n : {28, 33, 36, 40, 52, 64, 76}) check(Instrument::Guitar, n);  // 8-string low E upwards
     for (int n : {23, 28, 40, 52}) check(Instrument::Bass, n);
@@ -220,6 +222,11 @@ static void pitchedInstrumentsAreInTune() {
         for (int n : {48, 60, 72}) check(i, n);
     for (auto i : {Instrument::Trombone, Instrument::FrenchHorn, Instrument::Bassoon}) for (int n : {48, 55, 62}) check(i, n);
     for (auto i : {Instrument::Violin, Instrument::Trumpet, Instrument::Flute, Instrument::Clarinet, Instrument::Oboe, Instrument::Marimba}) for (int n : {64, 70, 79}) check(i, n);
+    if (!InstrumentPack::get(Instrument::SteelGuitar)) return;  // these exist only as recordings
+    for (auto i : {Instrument::SteelGuitar, Instrument::Banjo, Instrument::Cello, Instrument::TenorSax, Instrument::BaritoneSax}) for (int n : {45, 52, 61}) check(i, n);
+    for (auto i : {Instrument::Accordion, Instrument::Harpsichord, Instrument::DanTranh, Instrument::AltoSax, Instrument::ChoirAah, Instrument::ChoirOoh}) for (int n : {55, 60, 70}) check(i, n);
+    for (auto i : {Instrument::Ukulele, Instrument::Erhu, Instrument::SopranoSax, Instrument::Harmonica, Instrument::SteelDrum, Instrument::Handpan, Instrument::Kalimba}) for (int n : {64, 67, 74}) check(i, n);
+    for (int n : {67, 76, 84}) check(Instrument::Recorder, n);
 }
 
 static void articulationsDiffer() {
@@ -2332,7 +2339,12 @@ static void loadPacks() {
         {Instrument::Strings, "strings"}, {Instrument::Pizzicato, "pizzicato"}, {Instrument::Violin, "violin"}, {Instrument::Trumpet, "trumpet"},
         {Instrument::Trombone, "trombone"}, {Instrument::FrenchHorn, "horn"}, {Instrument::Tuba, "tuba"}, {Instrument::Flute, "flute"},
         {Instrument::Clarinet, "clarinet"}, {Instrument::Oboe, "oboe"}, {Instrument::Bassoon, "bassoon"}, {Instrument::JazzKit, "jazzkit"},
-        {Instrument::DrumMachine, "drummachine"}, {Instrument::StudioKit, "studiokit"}};
+        {Instrument::DrumMachine, "drummachine"}, {Instrument::StudioKit, "studiokit"},
+        {Instrument::SteelGuitar, "acoustic"}, {Instrument::Ukulele, "ukulele"}, {Instrument::Banjo, "banjo"}, {Instrument::Cello, "cello"}, {Instrument::Erhu, "erhu"},
+        {Instrument::SopranoSax, "sopranosax"}, {Instrument::AltoSax, "altosax"}, {Instrument::TenorSax, "tenorsax"}, {Instrument::BaritoneSax, "baritonesax"},
+        {Instrument::Recorder, "recorder"}, {Instrument::Harmonica, "harmonica"}, {Instrument::Accordion, "accordion"},
+        {Instrument::ChoirAah, "choiraah"}, {Instrument::ChoirOoh, "choirooh"}, {Instrument::Harpsichord, "harpsichord"}, {Instrument::DanTranh, "dantranh"},
+        {Instrument::Kalimba, "kalimba"}, {Instrument::SteelDrum, "steeldrum"}, {Instrument::Handpan, "handpan"}};
     for (const auto& [type, name] : all) {
         const auto bytes = packFile(name);
         InstrumentPack::publish(type, InstrumentPack::load(bytes.data(), bytes.size(), type));

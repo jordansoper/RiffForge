@@ -203,6 +203,7 @@ private fun EmptyCell(vm: DawViewModel, t: Track, s: Scene) {
             val item = @Composable { text: String, action: () -> Unit -> DropdownMenuItem({ Text(text) }, { menu = false; action() }) }
             if (t.instrument.hasNotes) t.instrument.kinds.forEach { k -> item("New ${k.label} cell") { vm.newCell(t.id, s.id, k) } }
             else item("Add audio file…") { choosing = true }
+            item("From the loop library…") { vm.loops = LoopDesk(t.id, s.id) }
             if (t.instrument == Instrument.Audio) RecordRow("Record here") { bars -> menu = false; microphone { vm.recordHere(t.id, s.id, bars) } }
             else if (t.instrument.hasNotes) RecordRow("Record here", false) { bars -> menu = false; vm.recordHere(t.id, s.id, bars) }
             vm.region?.takeIf { vm.cell == null && t.fits(it) }?.let { r -> item("Copy the selected region here") { vm.regionToCell(r.id, t.id, s.id) } }

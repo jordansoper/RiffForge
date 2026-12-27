@@ -16,10 +16,14 @@ enum class Instrument(val label: String) {
     SynthBass("Synth Bass"), Pluck("Synth Pluck"), DrawbarOrgan("Drawbar Organ"),
     /** Plays another device or app, at [Track.midiOut], and has no sound of its own here. */
     ExternalMidi("External MIDI"),
-    Synth("Synthesizer"), StudioKit("Studio Kit");
+    Synth("Synthesizer"), StudioKit("Studio Kit"),
+    SteelGuitar("Acoustic Guitar"), Ukulele("Ukulele"), Banjo("Banjo"), Cello("Solo Cello"), Erhu("Erhu"),
+    SopranoSax("Soprano Saxophone"), AltoSax("Alto Saxophone"), TenorSax("Tenor Saxophone"), BaritoneSax("Baritone Saxophone"),
+    Recorder("Recorder"), Harmonica("Harmonica"), Accordion("Accordion"), ChoirAah("Choir Aah"), ChoirOoh("Choir Ooh"),
+    Harpsichord("Harpsichord"), DanTranh("Dan Tranh"), Kalimba("Kalimba"), SteelDrum("Steel Drum"), Handpan("Handpan");
 
     /** Fretted by the player: these have tunings, tab and playing techniques. */
-    val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == UprightBass
+    val isStringed get() = this == Guitar || this == Bass || this == NylonGuitar || this == SteelGuitar || this == UprightBass
     val isBass get() = this == Bass || this == UprightBass || this == SynthBass
     /** Keys are pieces of a kit rather than pitches. */
     val isKit get() = this == Drums || this == JazzKit || this == DrumMachine || this == StudioKit
@@ -33,7 +37,9 @@ enum class Instrument(val label: String) {
     /** The middle of its natural range: where keyboards and editors open, and what a demonstration is played around. */
     val middle get() = when (this) {
         Glockenspiel -> 84; Flute -> 76; Violin, Oboe -> 74; Trumpet -> 67; Marimba, Clarinet -> 65; FrenchHorn -> 57; Trombone -> 55
-        Guitar, NylonGuitar -> 52; Bassoon -> 48; Tuba -> 43; Bass, UprightBass, SynthBass -> 36
+        Recorder -> 77; Harmonica -> 74; Erhu -> 72; SopranoSax, SteelDrum -> 70; Kalimba, Ukulele -> 67; Handpan -> 65; AltoSax, Accordion -> 64
+        TenorSax -> 58; Banjo -> 55; Cello, BaritoneSax -> 50
+        Guitar, NylonGuitar, SteelGuitar -> 52; Bassoon -> 48; Tuba -> 43; Bass, UprightBass, SynthBass -> 36
         else -> 62
     }
 
@@ -45,6 +51,10 @@ enum class Instrument(val label: String) {
         Trumpet -> "trumpet"; Trombone -> "trombone"; FrenchHorn -> "horn"; Tuba -> "tuba"
         Flute -> "flute"; Clarinet -> "clarinet"; Oboe -> "oboe"; Bassoon -> "bassoon"
         JazzKit -> "jazzkit"; DrumMachine -> "drummachine"; StudioKit -> "studiokit"
+        SteelGuitar -> "acoustic"; Ukulele -> "ukulele"; Banjo -> "banjo"; Cello -> "cello"; Erhu -> "erhu"
+        SopranoSax -> "sopranosax"; AltoSax -> "altosax"; TenorSax -> "tenorsax"; BaritoneSax -> "baritonesax"
+        Recorder -> "recorder"; Harmonica -> "harmonica"; Accordion -> "accordion"; ChoirAah -> "choiraah"; ChoirOoh -> "choirooh"
+        Harpsichord -> "harpsichord"; DanTranh -> "dantranh"; Kalimba -> "kalimba"; SteelDrum -> "steeldrum"; Handpan -> "handpan"
         else -> null
     }
 }
@@ -105,6 +115,8 @@ data class Region(
     val muted: Boolean = false,
     /** Null uses the track's name, and its colour. */
     val name: String? = null, val color: Int? = null,
+    /** Null if it stays as it is when the song changes key; see Loops.kt. */
+    val inKey: InKey? = null,
 ) {
     val end get() = start + length
 }

@@ -19,6 +19,7 @@ struct FlexPlan {
 
     Mode mode = Polyphonic;
     double length = 0;
+    float transpose = 0;     // semitones, of everything
     std::vector<Point> map;  // straight lines between at least two points, carrying on at both ends
     std::vector<Note> notes;
 

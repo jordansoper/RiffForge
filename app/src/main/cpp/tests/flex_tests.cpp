@@ -206,13 +206,35 @@ static void chordsKeepTheirNotes() {
     CHECK(level(fast->left, 18000, 0.2, 0.8) < 0.004);        // and nothing folded back
 }
 
+// Everything a loop's key asks for: other notes, at the same moments, in every mode.
+static void wholeRecordingsAreTransposed() {
+    const std::vector<double> notes = {220, 277.18, 329.63};
+    const auto chord = make(2, [&](double t) { double v = 0; for (double f : notes) v += 0.15 * std::sin(2 * kPi * f * t); return v; });
+    const auto up = [](FlexPlan p, float by) { p.transpose = by; return p; };
+    for (auto m : {FlexPlan::Polyphonic, FlexPlan::Speed}) for (float by : {-5.f, 6.f}) {
+        const auto out = renderFlex(chord, up(plan(m, 2, {{0, 0}, {2, 2}}), by), gNever);
+        for (double f : notes) NEAR(20 * std::log10(level(out->left, f * std::exp2(by / 12), 0.4, 1.6) / 0.15), 0, 1.5);
+    }
+    const auto sung = voice(2, [](double) { return 180.0; });
+    const auto high = renderFlex(sung, up(plan(FlexPlan::Monophonic, 2.5, {{0, 0}, {2.5, 2}}), 4), gNever);
+    NEAR(cents(medianHz(*high, 0.4, 2.1), 180 * std::exp2(4 / 12.0)), 0, 8);
+    CHECK(unlike(*high, 180 * std::exp2(4 / 12.0)) < 4);  // still the same singer
+    const auto drums = hits(kHits, 2.2);
+    for (float by : {-4.f, 5.f}) {
+        const auto out = renderFlex(drums, up(plan(FlexPlan::Slicing, 2.75, {{0, 0}, {2.75, 2.2}}), by), gNever);
+        const auto found = findTransients(*out);
+        CHECK(found.size() == std::size(kHits));
+        for (size_t i = 0; i < std::min(found.size(), std::size(kHits)); ++i) NEAR(found[i], kHits[i] * 1.25, 0.008);
+    }
+}
+
 static void oddPlansAreRefused() {
     FlexPlan p;
-    const std::vector<double> ok = {4, 2, 2, 0, 0, 2, 1, 0, 1, 60, 62, 1, 1, 1, 0};
+    const std::vector<double> ok = {4, 2, 2, 0, 0, 0, 2, 1, 0, 1, 60, 62, 1, 1, 1, 0};
     CHECK(FlexPlan::decode(ok.data(), ok.size(), p) && p.notes.size() == 1 && p.mode == FlexPlan::Pitch);
-    for (size_t n = 0; n < ok.size(); ++n) CHECK(FlexPlan::decode(ok.data(), n, p) == (n == 7));
+    for (size_t n = 0; n < ok.size(); ++n) CHECK(FlexPlan::decode(ok.data(), n, p) == (n == 8));
     const auto with = [&](size_t i, double v) { auto b = ok; b[i] = v; return FlexPlan::decode(b.data(), b.size(), p); };
-    CHECK(!with(0, 5) && !with(0, -1) && !with(1, 0) && !with(1, 1e9) && !with(2, 1) && !with(2, 1e9) && !with(5, 0) && !with(6, -1) && !with(8, 0) && !with(9, NAN));
+    CHECK(!with(0, 5) && !with(0, -1) && !with(1, 0) && !with(1, 1e9) && !with(2, 1) && !with(2, 1e9) && !with(3, 25) && !with(6, 0) && !with(7, -1) && !with(9, 0) && !with(10, NAN));
     // Whatever is asked, the result is as long as it should be and finite, also past both ends of the file and in stereo.
     auto s = voice(0.7, [](double t) { return t < 0.3 ? 150 : 0.0; });
     s.right = s.left;
@@ -229,7 +251,7 @@ static void oddPlansAreRefused() {
 
 int main() {
     pitchIsTracked(); hitsAreFound(); nothingMovedChangesNothing(); voicesStretchWithoutChangingPitch(); pitchMovesAndTheVoiceStays();
-    vibratoAndDriftAreSeparate(); hitsLandOnTheirMarkers(); chordsKeepTheirNotes(); oddPlansAreRefused();
+    vibratoAndDriftAreSeparate(); hitsLandOnTheirMarkers(); chordsKeepTheirNotes(); wholeRecordingsAreTransposed(); oddPlansAreRefused();
     std::printf(gFailures ? "%d check(s) failed\n" : "all flex tests passed\n", gFailures);
     return gFailures != 0;
 }

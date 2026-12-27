@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.*
 import com.riffforge.platform.backs
 import com.riffforge.platform.onMac
 import com.riffforge.ui.DawViewModel
+import com.riffforge.ui.LoopDesk
 import com.riffforge.ui.Pane
 import com.riffforge.ui.Tool
 
@@ -98,6 +99,7 @@ internal class Shortcuts(private val vm: DawViewModel, val map: Keymap) {
             Command.Pointer -> { vm.stopCutting(); vm.tool = Tool.Select }
             Command.Eraser -> { vm.stopCutting(); vm.tool = Tool.Erase }
             Command.Scissors -> vm.toggleScissors()
+            Command.Loops -> vm.loops = LoopDesk()
         }
     }
     private fun show(p: Pane) { vm.pane = p; vm.tracksShown = false }

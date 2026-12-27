@@ -66,6 +66,7 @@ internal enum class Command(val group: String, val label: String, val usual: Lis
     Pointer("Pages and tools", "Pointer", plain(Key.T)),
     Eraser("Pages and tools", "Eraser", plain(Key.E)),
     Scissors("Pages and tools", "Scissors", plain(Key.I)),
+    Loops("Pages and tools", "Loop library", plain(Key.O)),
 }
 
 /** What the mouse does, which cannot be changed. */

@@ -63,7 +63,8 @@ class TakeEditorTest : AppTest() {
         tap("Use Hall Strings")
         assertEquals(Instrument.Strings, vm.project.tracks[0].instrument); assertEquals(1, vm.project.tracks[0].effects.size)
         picture("$size-sounds", app.onNode(isDialog()))
-        tap("Sounds: Drums"); tap("Use Jazz Club Kit"); press("Done")
+        tap("Sounds: Drums"); var at = 0; while (app.onAllNodesWithContentDescription("Use Jazz Club Kit").fetchSemanticsNodes().isEmpty()) app.onNode(hasScrollToIndexAction()).performScrollToIndex(++at)
+        tap("Use Jazz Club Kit"); press("Done")
         assertEquals(Instrument.JazzKit, vm.project.tracks[0].instrument)
         app.onNodeWithContentDescription("Use Jazz Club Kit").assertDoesNotExist()
     }

@@ -28,7 +28,7 @@ fun KeyDialog(vm: DawViewModel, onClose: () -> Unit) {
                     Scale.entries.forEach { s -> TextToggle(s.label, s.label, scale == s, { scale = s }, height = 36.dp, padding = 10.dp) }
                 }
                 likely?.let { k -> TextToggle("From the notes: ${k.name}", "Use ${k.name}, which the notes look like", false, { root = k.root; scale = k.scale }, height = 36.dp, padding = 10.dp) }
-                Hint("The piano roll shows which notes belong to it, and the chords page starts with it. Nothing that is already there changes.")
+                Hint("The piano roll shows which notes belong to it, and the chords page starts with it. Loops, and regions set to follow the key, move with it. Nothing else changes.")
             }
         },
         confirmButton = { TextButton({ onClose(); vm.setKey(SongKey(root, scale)) }) { Text("Set") } },
