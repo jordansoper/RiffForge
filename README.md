@@ -50,6 +50,8 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Templates:** *Projects > New from > Template…* has five to start from, and your own. *Save as template…*, in the ⋯ menu of the open project there, keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
 - **One file:** *Save as a file…* in the project menu puts the project and everything it uses in a `.riffforge` file, to keep or send. *Projects > Open file* opens it on any device, beside the projects there. It is a zip file; see `share/ProjectFile.kt`.
 
+- **On Android, copies outside the app.** Android deletes an app's own files when it is uninstalled, so every project is also kept as such a file in `Documents/RiffForge`. That is done when you leave the app, every five minutes while nothing plays, and when you open *Projects*, which says if a copy could not be made. After installing the app again, *Projects > Restore…* brings them back from that folder. Deleting a project deletes its copy. Versions, templates, *My sounds* and settings are not copied, and the copies take up as much space as the projects.
+
 ## Sharing projects between devices
 
 *Share with a device…* in the project menu sends the open project, with its recordings, samples, amp captures and cabinets, straight to another phone, tablet or computer on the same network.

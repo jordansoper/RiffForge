@@ -21,12 +21,14 @@ import com.riffforge.model.*
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.ui.theme.Studio
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
     var renaming by remember { mutableStateOf<ProjectEntry?>(null) }
     val pickMidi = rememberOpen(FileKind.Midi) { onClose(); vm.importMidiFile(it) }
     val pickFile = rememberOpen(FileKind.Project) { onClose(); vm.openProjectFile(it) }
+    val pickFolder = rememberFolder(vm.copiesIn) { onClose(); vm.restoreFrom(it) }
     var fromTemplate by remember { mutableStateOf(false) }
     var asTemplate by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.listProjects() }
@@ -34,7 +36,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
         onClose, title = { Text("Projects") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp, padding = 12.dp)
                     Box {
                         var open by remember { mutableStateOf(false) }
@@ -46,6 +48,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                         }
                     }
                     TextToggle("Open file", "Open a project file", false, { pickFile() }, height = 36.dp, padding = 12.dp)
+                    if (vm.copiesIn != null) TextToggle("Restore…", "Restore projects from a folder", false, { pickFolder() }, height = 36.dp, padding = 12.dp)
                 }
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(vm.projects, { it.id }) { p ->
@@ -72,6 +75,13 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                         }
                     }
                 }
+                vm.copiesIn?.let { where ->
+                    val trouble = vm.copyTrouble
+                    Text(
+                        if (vm.copying) "Copying what has changed to $where…" else trouble ?: "Every project is also kept in $where, which stays if the app is uninstalled. Restore brings them back from there.",
+                        style = MaterialTheme.typography.bodySmall, color = if (trouble != null && !vm.copying) Studio.Cycle else Studio.Dim,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
@@ -82,7 +92,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     deleting?.let { p ->
         AlertDialog(
             { deleting = null }, title = { Text("Delete “${p.name}”?") },
-            text = { Text("The project goes for good, along with recordings and imported audio that no other project uses.") },
+            text = { Text("The project goes for good${if (vm.copiesIn != null) ", with its copy in ${vm.copiesIn}" else ""}, along with recordings and imported audio that no other project uses.") },
             confirmButton = { TextButton({ deleting = null; vm.deleteProject(p.id) }) { Text("Delete", color = Studio.Record) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
         )

@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.riffforge.share.Outside
+import com.riffforge.share.ProjectEnding
 import com.riffforge.storage.WavFile
 import java.io.File
 import java.io.IOException
@@ -100,6 +102,17 @@ class Host(internal val context: Context) {
         } catch (e: Exception) { runCatching { DocumentsContract.deleteDocument(resolver, folder) }; throw e }
     }
 
+    /** The project files in a folder the user chose. */
+    fun projectsIn(tree: FileRef): List<FileRef> {
+        val inside = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)); val found = ArrayList<FileRef>()
+        context.contentResolver.query(inside, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+            while (it.moveToNext()) { val name = it.getString(1).orEmpty(); if (!name.startsWith(".") && ProjectEnding in name) found += DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0)) }
+        } ?: throw IOException("The folder could not be opened.")
+        return found
+    }
+    /** Where copies of the projects go, as Android deletes [files] with the app. */
+    val outside: Outside? = Documents(context)
+
     // Other devices on the same network.
     /** What the user calls this device. */
     val deviceName: String get() = android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -154,9 +167,9 @@ fun rememberSave(kind: FileKind, onChosen: (FileRef) -> Unit): (String) -> Unit 
 }
 
 @Composable
-fun rememberFolder(onChosen: (FileRef) -> Unit): () -> Unit {
+fun rememberFolder(from: String? = null, onChosen: (FileRef) -> Unit): () -> Unit {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) onChosen(it) }
-    return { pick.launch(null) }
+    return { pick.launch(from?.let { DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$it") }) }
 }
 
 /** Shows a message for a moment. */

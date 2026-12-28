@@ -386,6 +386,21 @@ class DesktopTest {
         assertEquals("This is not a RiffForge project file.", said()); assertEquals(p, vm.project)
     }
 
+    @Test fun `projects are restored from a folder`() {
+        drums(); app.runOnUiThread { vm.renameProject("Night drive") }
+        show(); val folder = File(home, "copies").apply { mkdirs() }; val id = vm.currentProjectId; val p = vm.project
+        fun saveAs(name: String) { app.runOnUiThread { vm.saveProjectFile(File(folder, name)) }; until(10) { vm.filing == null }; settle(); said() }
+        fun restore(): String? { app.runOnUiThread { vm.restoreFrom(folder) }; until(10) { vm.filing == null }; settle(); return said() }
+        assertEquals("There are no project files in this folder.", restore())
+        saveAs("Night drive.riffforge"); assertEquals("The projects in this folder are here already.", restore())
+        // A newer copy of the same project, beside the old one, and a file that is something else.
+        Thread.sleep(20); app.runOnUiThread { vm.edit { it.copy(bpm = 87) } }; saveAs("Night drive (1).riffforge"); val newer = vm.project; assertNotEquals(p, newer)
+        File(folder, "Bad.riffforge").writeText("something else")
+        app.runOnUiThread { vm.deleteProject(id) }; until(10) { vm.currentProjectId != id && vm.projects.none { it.id == id } }
+        assertEquals("1 project is back in Projects. 1 file could not be read.", restore())
+        assertEquals(1, vm.projects.count { it.name == "Night drive" }); app.runOnUiThread { vm.openProject(id) }; settle(); assertEquals(newer, vm.project)
+    }
+
     private fun memory() = File("/proc/self/status").takeIf { it.exists() }?.readLines()?.first { it.startsWith("RssAnon") }?.filter { it.isDigit() }?.toLong()?.div(1024)
 
     @Test fun `an hour of audio plays without being held in memory`() {

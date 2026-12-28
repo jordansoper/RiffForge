@@ -5,6 +5,7 @@ import com.riffforge.model.unfrozen
 import com.riffforge.storage.decodeProject
 import com.riffforge.storage.encodeProject
 import com.riffforge.storage.readUpTo
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
@@ -35,6 +36,15 @@ object ProjectFile {
         zip.putNextEntry(ZipEntry(Index)); zip.write(json.encodeToString(Offer.serializer(), Offer(id, modified, app, encodeProject(sent), items)).encodeToByteArray()); zip.closeEntry()
         items.forEachIndexed { i, item -> zip.putNextEntry(ZipEntry("files/$i")); shelves.file(item.shelf, item.name).inputStream().use { it.copyTo(zip, 1 shl 16) }; zip.closeEntry() }
     }
+
+    /** Which project a file has, and when that last changed, or null if it is not a project file. Closes [from]. */
+    fun about(from: InputStream): Pair<String, Long>? = runCatching {
+        ZipInputStream(from.buffered(1 shl 16)).use { zip ->
+            if (zip.nextEntry?.name != Index) return null
+            json.decodeFromString(About.serializer(), zip.readUpTo(MaxIndex).decodeToString()).let { it.id to it.modified }
+        }
+    }.getOrNull()
+    @Serializable private class About(val id: String, val modified: Long)
 
     /** Puts the files in the libraries. If anything is wrong nothing stays there, and this throws with a readable message. Closes [from]. */
     fun read(from: InputStream, app: String, shelves: Shelves): Unpacked = ZipInputStream(from.buffered(1 shl 16)).use { zip ->

@@ -79,6 +79,9 @@ class ProjectStore(private val home: File, private val now: () -> Long = System:
         }
     }
 
+    /** As it is on disk, for copying. Unlike [load] this never moves the file, nor gets in the way of a save. */
+    fun peek(id: String): Project? = runCatching { decodeProject(file(id).readText()) }.getOrNull()
+
     fun modified(id: String) = file(id).lastModified()
 
     /** Leaves the file alone if nothing has changed, so that its time says when something last did. False if it could not be written. [modified] is for a project that was changed elsewhere. */

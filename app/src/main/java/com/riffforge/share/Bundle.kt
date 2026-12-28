@@ -44,6 +44,9 @@ class Shelves(private val audio: AudioLibrary, private val captures: CaptureLibr
     fun file(s: Shelf, name: String) = File(dir(s), name)
     val space get() = audio.dir.usableSpace
 
+    /** How much the files of a project take up. */
+    fun size(p: Project) = (p.audioFiles().map { Shelf.Audio to it } + p.captureFiles()).sumOf { (s, n) -> file(s, n).length() }
+
     /** What the project needs, apart from files that are missing here too. Reads all of them. */
     fun pack(p: Project): List<Item> = (p.audioFiles().map { Shelf.Audio to it } + p.captureFiles()).mapNotNull { (s, n) ->
         file(s, n).takeIf { it.isFile }?.let { Item(s, n, it.length(), sha(it)) }

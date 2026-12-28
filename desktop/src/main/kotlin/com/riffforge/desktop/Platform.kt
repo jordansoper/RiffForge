@@ -123,6 +123,11 @@ class Host {
         try { files.forEach { f -> f.copyTo(File(folder, f.name)); f.delete() } } catch (e: Exception) { folder.deleteRecursively(); throw e }
     }
 
+    /** The project files in a folder the user chose. */
+    fun projectsIn(tree: FileRef): List<FileRef> = tree.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(com.riffforge.share.ProjectEnding, true) }
+    /** Not needed: projects stay in the user's own folder when the program is uninstalled. */
+    val outside: com.riffforge.share.Outside? = null
+
     /** Decodes a sound file into [out]. Slow. Throws with a readable message. */
     fun decode(ref: FileRef, out: WavFile) {
         if (!ref.canRead()) throw IOException("The file could not be opened.")
@@ -270,7 +275,7 @@ fun rememberSave(kind: FileKind, onChosen: (FileRef) -> Unit): (String) -> Unit 
 }
 
 @Composable
-fun rememberFolder(onChosen: (FileRef) -> Unit): () -> Unit {
+fun rememberFolder(from: String? = null, onChosen: (FileRef) -> Unit): () -> Unit {
     val then by rememberUpdatedState(onChosen)
     return { SwingUtilities.invokeLater { askFolder()?.let { then(it) } } }
 }

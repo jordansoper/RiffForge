@@ -25,6 +25,7 @@ import com.riffforge.platform.logError
 import com.riffforge.share.Desk
 import com.riffforge.share.Nearby
 import com.riffforge.share.ProjectEnding
+import com.riffforge.share.Copies
 import com.riffforge.share.ProjectFile
 import com.riffforge.share.isProjectId
 import com.riffforge.share.Peer
@@ -57,7 +58,9 @@ import com.riffforge.storage.SynthLibrary
 import com.riffforge.storage.TuningLibrary
 import com.riffforge.storage.readUpTo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -311,7 +314,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     // --- Projects -----------------------------------------------------------------------
 
-    fun listProjects() { saveNow(); viewModelScope.launch { projects = withContext(Dispatchers.IO) { store.list() } } }
+    fun listProjects() { saveNow(); viewModelScope.launch { projects = withContext(Dispatchers.IO) { store.list() }; copyOut() } }
     val currentProjectId get() = projectId
 
     private fun show(id: String, p: Project) {
@@ -379,7 +382,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         saveJob?.cancel()
         viewModelScope.launch {
             val next = withContext(Dispatchers.IO) {
-                store.delete(id).forEach { File(audio.dir, it).delete() }
+                val unused = store.delete(id); copies?.forget(id); unused.forEach { File(audio.dir, it).delete() }
                 store.list()
             }
             if (id == projectId) {
@@ -488,6 +491,70 @@ class DawViewModel(private val host: Host) : ViewModel() {
             at
         }
     }
+
+    // --- Copies outside the app ----------------------------------------------------------
+
+    /** Null where uninstalling the app leaves its projects alone. */
+    private val copies = host.outside?.let { Copies(File(host.files, "copies.json"), it, shelves, host.version) }
+    val copiesIn get() = copies?.where
+    /** How the copies are: being made, all there, or what is wrong. */
+    var copying by mutableStateOf(false); private set
+    var copyTrouble by mutableStateOf<String?>(null); private set
+    /** Goes on after the screen is closed, for as long as Android lets it. */
+    private val copier = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var copyAgain = false
+
+    /** Copies every project that has changed since it last was. Those with no tracks have nothing to lose. */
+    fun copyOut() {
+        val copies = copies ?: return
+        if (copying) { copyAgain = true; return }
+        copying = true
+        copier.launch {
+            do {
+                copyAgain = false
+                copyTrouble = withContext(Dispatchers.IO) {
+                    var trouble: String? = null
+                    store.list().forEach { e ->
+                        try { copies.keep(e.id, store.modified(e.id)) { store.peek(e.id)?.takeIf { it.tracks.isNotEmpty() } } }
+                        catch (x: Exception) { logError("A project could not be copied", x); trouble = "“${e.name}” could not be copied to ${copies.where}. ${(x as? ShareException)?.message.orEmpty()}".trim() }
+                    }
+                    trouble
+                }
+            } while (copyAgain)
+            copying = false
+        }
+    }
+
+    /** Brings back the projects in a folder, unless they are here and as new. What a newer one replaces becomes a version. */
+    fun restoreFrom(tree: FileRef) {
+        if (filing != null || busy) return
+        filing = "Restoring projects"
+        viewModelScope.launch {
+            saveNow()
+            message = withContext(Dispatchers.IO) {
+                try {
+                    val found = host.projectsIn(tree).map { ref -> ref to runCatching { ProjectFile.about(host.read(ref)) }.getOrNull() }
+                    var back = 0; var bad = found.count { it.second == null }
+                    // A folder may have several copies of a project, from before and after the app was installed again.
+                    val newest = found.filter { it.second != null }.groupBy { it.second!!.first }.values.map { l -> l.sortedByDescending { it.second!!.second } }
+                    for (l in newest) {
+                        val (id, at) = l[0].second!!
+                        if (isProjectId(id) && store.modified(id) >= at) continue
+                        try { val u = ProjectFile.read(host.read(l[0].first), host.version, shelves); shareDesk.place(id.takeIf(::isProjectId), u.project, u.modified); back++ }
+                        catch (e: Exception) { logError("A project could not be restored", e); bad++ }
+                    }
+                    listOfNotNull(
+                        if (found.isEmpty()) "There are no project files in this folder." else if (back == 0 && bad == 0) "The projects in this folder are here already." else null,
+                        if (back > 0) "$back project${if (back == 1) " is" else "s are"} back in Projects." else null,
+                        if (bad > 0) "$bad file${if (bad == 1) "" else "s"} could not be read." else null,
+                    ).joinToString(" ")
+                } catch (e: Exception) { logError("A folder could not be read", e); "The folder could not be read." }
+            }
+            filing = null
+            listProjects()
+        }
+    }
+
     val nearby = Nearby(java.util.UUID.randomUUID().toString(), host.deviceName, host.system, host.version, shelves, shareDesk)
     private var multicast: AutoCloseable? = null
     /** Whether the user has turned sharing on. It then is on whenever the app is open. */
