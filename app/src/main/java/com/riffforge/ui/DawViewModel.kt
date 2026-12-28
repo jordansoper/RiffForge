@@ -356,7 +356,15 @@ class DawViewModel(private val host: Host) : ViewModel() {
     }
 
     fun newDemo() = newProject(demoProject())
-    fun renameProject(name: String) { edit { it.copy(name = name) }; listProjects() }
+    /** One that is not open keeps its place in the list, which goes by when each was last changed. */
+    fun renameProject(name: String, id: String = projectId) {
+        if (id == projectId) edit { it.copy(name = name) }
+        else {
+            val modified = store.modified(id); val p = store.load(id)
+            if (p == null || !store.save(id, p.copy(name = name), modified)) message = "This project could not be renamed."
+        }
+        listProjects()
+    }
     fun duplicateProject() = newProject(project.copy(name = "${project.name} copy"))
 
     /** Also deletes recordings and imported audio that nothing else uses. */

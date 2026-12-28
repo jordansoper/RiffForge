@@ -21,11 +21,10 @@ import com.riffforge.model.*
 import com.riffforge.storage.ProjectEntry
 import com.riffforge.ui.theme.Studio
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<ProjectEntry?>(null) }
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<ProjectEntry?>(null) }
     val pickMidi = rememberOpen(FileKind.Midi) { onClose(); vm.importMidiFile(it) }
     val pickFile = rememberOpen(FileKind.Project) { onClose(); vm.openProjectFile(it) }
     var fromTemplate by remember { mutableStateOf(false) }
@@ -35,15 +34,18 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
         onClose, title = { Text("Projects") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp)
-                    TextToggle("New from template", "New project from a template", false, { fromTemplate = true }, height = 36.dp)
-                    TextToggle("New from demo", "New project from the demo", false, { onClose(); vm.newDemo() }, height = 36.dp)
-                    TextToggle("Import MIDI", "Import a MIDI file as a new project", false, { pickMidi() }, height = 36.dp)
-                    TextToggle("Open file", "Open a project file", false, { pickFile() }, height = 36.dp)
-                    TextToggle("Save as template", "Save this project as a template", false, { asTemplate = true }, height = 36.dp)
-                    TextToggle("Duplicate", "Duplicate this project", false, { onClose(); vm.duplicateProject() }, height = 36.dp)
-                    TextToggle("Rename", "Rename this project", false, { renaming = true }, height = 36.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextToggle("New", "New project", false, { onClose(); vm.newProject() }, height = 36.dp, padding = 12.dp)
+                    Box {
+                        var open by remember { mutableStateOf(false) }
+                        TextToggle("New from ▾", "New project from", false, { open = true }, height = 36.dp, padding = 12.dp)
+                        DropdownMenu(open, { open = false }) {
+                            MenuItem("Template…") { open = false; fromTemplate = true }
+                            MenuItem("Demo song") { open = false; onClose(); vm.newDemo() }
+                            MenuItem("MIDI file…") { open = false; pickMidi() }
+                        }
+                    }
+                    TextToggle("Open file", "Open a project file", false, { pickFile() }, height = 36.dp, padding = 12.dp)
                 }
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(vm.projects, { it.id }) { p ->
@@ -51,12 +53,21 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (open) Studio.Accent.copy(alpha = 0.25f) else Studio.Panel)
                                 .clickable { onClose(); vm.openProject(p.id) }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(p.name, color = Studio.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(if (open) "Open now" else timeAgo(p.modified), style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
                             }
+                            if (open) Box {
+                                var more by remember { mutableStateOf(false) }
+                                StudioButton(R.drawable.ic_more, "More for this project", { more = true }, size = 36.dp)
+                                DropdownMenu(more, { more = false }) {
+                                    MenuItem("Duplicate") { more = false; onClose(); vm.duplicateProject() }
+                                    MenuItem("Save as template…") { more = false; asTemplate = true }
+                                }
+                            }
+                            StudioButton(R.drawable.ic_pencil, "Rename ${p.name}", { renaming = p }, size = 36.dp)
                             StudioButton(R.drawable.ic_delete, "Delete ${p.name}", { deleting = p }, size = 36.dp)
                         }
                     }
@@ -67,7 +78,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     )
     if (fromTemplate) TemplatesDialog(vm, { fromTemplate = false }) { fromTemplate = false; onClose() }
     if (asTemplate) SaveTemplateDialog(vm) { asTemplate = false }
-    if (renaming) NameDialog("Rename project", vm.project.name, { renaming = false }, onDone = vm::renameProject)
+    renaming?.let { p -> NameDialog("Rename project", p.name, { renaming = null }) { vm.renameProject(it, p.id) } }
     deleting?.let { p ->
         AlertDialog(
             { deleting = null }, title = { Text("Delete “${p.name}”?") },
