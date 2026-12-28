@@ -19,7 +19,9 @@ private val ControlTips: Map<String, String> = mapOf(
     "Mixer page" to "Levels, panning and sends", "Plug-ins page" to "Sound and effects of the track", "Add bus" to "Add a bus for shared effects", "Punch range" to "Set where recording starts and stops",
     // Playing and techniques.
     "Octave down" to "An octave lower", "Octave up" to "An octave higher", "Power chord" to "Add the fifth and octave", "Rake" to "Rake across muted strings first", "Let ring" to "Let notes ring on",
-    "Latch" to "Keep the chord going when you let go", "Arpeggiator" to "Play chords one note at a time", "More techniques" to "Bends, slides, vibrato and more", "Trill speed" to "How fast it trills", "Clear techniques" to "Play the note plainly again",
+    "Latch" to "Keep the chord going when you let go", "Arpeggiator" to "Play chords one note at a time", "Edit favourites" to "Choose which have their own button", "Instrument setup" to "Fretboard or keys, tuning and wheels",
+    "Attack techniques" to "How the note is struck", "Pitch techniques" to "Bends, vibrato, whammy and trills", "Slides techniques" to "Slide into or out of the note", "Strum techniques" to "Picking, strumming and ringing",
+    "Trill speed" to "How fast it trills", "Clear techniques" to "Play the note plainly again",
     "All notes off" to "Silence notes that hang", "Add samples" to "Add recordings to play", "Pitch and mod wheels" to "Show the pitch and mod wheels", "Fretboard" to "Play on a fretboard", "Edit pads" to "Change what each pad plays",
     "Write notes into regions" to "Turn what you hear into notes", "Draw tool" to "Add notes by tapping", "Select tool" to "Select notes", "Erase tool" to "Delete notes by tapping", "Notes of other tracks" to "Show notes of other tracks behind",
     "Hide colours" to "Close the colours", "Edit notes" to "Change the selected notes", "Flex mode" to "How the audio is stretched", "Tune notes" to "Pull notes into tune", "Edit audio" to "Change the audio",
@@ -42,7 +44,7 @@ private val PlainTips = listOf(
     "Snap " to "What notes snap to", "Tempo " to "Change the tempo", "Time signature " to "Change the time signature", "Pattern swing" to "Delay every other step", "Lane: " to "What the lane below shows",
     "Bend: " to "Bend the string", "By: " to "How far it bends", "Vibrato: " to "Shake the note", "Slide in: " to "Slide up or down to it", "Slide out: " to "Slide away at the end", "Whammy: " to "Use the tremolo bar",
     "Stroke: " to "Pick downwards or upwards", "Mute: " to "How firmly it is muted", "Tremolo: " to "Pick it again and again", "Trill: " to "Switch quickly between two frets", "Strum: " to "How quickly the strings follow",
-    "Tuning: " to "Change the tuning or number of strings",
+    "Favourite: " to "Give it a button of its own", "Tuning: " to "Change the tuning or number of strings",
 )
 
 /** What a setting of a plug-in, synthesizer or player does. [of] is whose it is, where the same name means different things. */

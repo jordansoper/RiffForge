@@ -39,11 +39,9 @@ fun PlaySurface(vm: DawViewModel, modifier: Modifier = Modifier) {
         track.instrument == Instrument.Sampler && track.sampleZones.isEmpty() -> SamplerHint(vm, track, modifier)
         track.instrument.isKit -> DrumPads(vm, track, modifier)
         track.instrument.isStringed -> {
-            var keys by rememberSaveable { mutableStateOf(false) }
-            val switch = @Composable { TextToggle(if (keys) "Fretboard" else "Keyboard", "Switch to ${if (keys) "fretboard" else "keyboard"}", false, { keys = !keys }, height = 36.dp) }
-            if (keys) Keyboard(vm, track, modifier, switch) else Fretboard(vm, track, modifier, switch)
+            if (vm.playKeys) Keyboard(vm, track, modifier) else Fretboard(vm, track, modifier)
         }
-        else -> Keyboard(vm, track, modifier) {}
+        else -> Keyboard(vm, track, modifier)
     }
 }
 
@@ -110,7 +108,7 @@ internal fun KeepButton(vm: DawViewModel) {
 private val WhiteSteps = intArrayOf(0, 2, 4, 5, 7, 9, 11)
 
 @Composable
-private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: @Composable () -> Unit) {
+private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier) {
     var octave by rememberSaveable(track.instrument) {
         mutableIntStateOf(track.instrument.let { if (it.isBass) 1 else if (it.isStringed) 2 else it.middle / 12 - 2 })
     }
@@ -120,15 +118,12 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
             KeepButton(vm)
-            extra()
+            if (track.instrument.isStringed && !LocalToolsAbove.current) SetupMenu(vm, track)
             TextToggle("Oct −", "Octave down", false, { octave = max(0, octave - 1) }, height = 36.dp)
             Text("C$octave", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge)
             TextToggle("Oct +", "Octave up", false, { octave = minOf(7, octave + 1) }, height = 36.dp)
-            ArpButton(vm, track)
-            WheelButtons(vm, track)
-            if (track.instrument.isStringed) ArticulationButtons(vm, track)
+            if (track.instrument.isStringed) StringTools(vm, track) else { ArpButton(vm, track); WheelButtons(vm, track) }
         }
-        TechniqueBar(vm, track)
         BesideWheels(vm, track) { BoxWithConstraints(Modifier.fillMaxSize()) {
             // Keys stay wide enough for fingertips: more screen means more octaves, not fatter keys.
             val whites = (maxWidth / 46.dp).toInt().coerceIn(8, 29)
@@ -174,10 +169,18 @@ private fun Keyboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: 
     }
 }
 
+/** The techniques, and what the row of pages has no room for. */
+@Composable
+private fun StringTools(vm: DawViewModel, track: Track) {
+    TechniqueButtons(vm, track)
+    if (!LocalToolsAbove.current) PlayModes(vm, track)
+    ClearTechniques(vm)
+}
+
 // --- Fretboard -------------------------------------------------------------------------------------
 
 @Composable
-private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra: @Composable () -> Unit) {
+private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier) {
     val bass = track.instrument.isBass
     val chord = vm.powerChord && !bass
     val strings = track.strings
@@ -187,14 +190,9 @@ private fun Fretboard(vm: DawViewModel, track: Track, modifier: Modifier, extra:
     Column(modifier.background(Studio.Window)) {
         SurfaceBar {
             KeepButton(vm)
-            extra()
-            TuningMenu(vm, track)
-            ArticulationButtons(vm, track)
-            ArpButton(vm, track)
-            WheelButtons(vm, track)
-            if (!bass) TextToggle("Power chord", "Power chord", chord, { vm.powerChord = !vm.powerChord }, height = 36.dp)
+            if (!LocalToolsAbove.current) SetupMenu(vm, track)
+            StringTools(vm, track)
         }
-        TechniqueBar(vm, track)
         BesideWheels(vm, track) { BoxWithConstraints(Modifier.fillMaxSize()) {
             val frets = (maxWidth / 54.dp).toInt().coerceIn(6, 17)  // includes the open-string column
             val locate = remember(strings, frets, chord) {

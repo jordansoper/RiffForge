@@ -170,7 +170,10 @@ class DawViewModel(private val host: Host) : ViewModel() {
     var articulation by mutableStateOf(Articulation.Open)
     var expression by mutableStateOf(Expression())
     val newExpression get() = if (track?.instrument?.isStringed == true) expression.written else Expression()
-    var showTechniques by mutableStateOf(false)
+    private val favouritesFile = SettingsFile(File(host.files, "techniques.json"), FavouriteSkills.serializer(), FavouriteSkills())
+    /** The techniques with a button of their own, in every project. */
+    var favourites by mutableStateOf(favouritesFile.load()); private set
+    fun toggleFavourite(s: Skill) { favourites = favourites.toggled(s); if (!favouritesFile.save(favourites)) message = "This could not be saved." }
     var metronome by mutableStateOf(true); private set
     var countIn by mutableStateOf(true)
     private val clickFile = SettingsFile(File(host.files, "click.json"), Click.serializer(), Click())
@@ -181,6 +184,8 @@ class DawViewModel(private val host: Host) : ViewModel() {
     /** Where the next typed fret goes. */
     var tabCursor by mutableStateOf(TabCursor(0, 0.0))
     var powerChord by mutableStateOf(false)
+    /** An instrument with strings is played on keys instead of a fretboard. */
+    var playKeys by mutableStateOf(false)
     private var recordingNow by mutableStateOf(false)
     var recording: Boolean get() = recordingNow; private set(on) { recordingNow = on; clickNow() }
     /** True between asking for an audio take and it starting or being saved. */
@@ -1475,6 +1480,11 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun chooseArticulation(a: Articulation) {
         articulation = a
         changeNotes { it.copy(articulation = a) }
+    }
+
+    /** Makes the selected notes plain ones, or else what is entered next. */
+    fun clearTechniques() {
+        if (shownNote == null) { articulation = Articulation.Open; changeExpression { Expression() } } else changeNotes { it.copy(articulation = Articulation.Open, expression = Expression()) }
     }
 
     /** Changes the selected notes, each keeping its other techniques, or else what new notes get. */

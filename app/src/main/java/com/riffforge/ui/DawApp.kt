@@ -74,6 +74,7 @@ private fun EditorPane(vm: DawViewModel, modifier: Modifier = Modifier) = Box(mo
 private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxSize()) {
     var top by rememberSaveable { mutableFloatStateOf(0.44f) }
     val total = constraints.maxHeight.toFloat()
+    val strings = vm.track?.takeIf { it.instrument.isStringed && vm.pane == Pane.Play && LocalRoomy.current }
     Column {
         if (vm.gridShown) LoopGrid(vm, compact = false, onOpenCell = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
         else ArrangeView(vm, compact = false, onOpenRegion = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
@@ -87,9 +88,11 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
                     .pointerInput(total) { detectVerticalDragGestures { c, dy -> c.consume(); top = (top + dy / total).coerceIn(0.2f, 0.75f) } },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(44.dp, 5.dp).background(Color(0xFF6A6A70), RoundedCornerShape(3.dp))) }
-            Text(vm.track?.name.orEmpty() + (vm.cell?.let { c -> vm.project.scenes.find { it.id == c.scene }?.let { " · ${it.name}" } } ?: ""), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
+            val name = vm.track?.name.orEmpty() + (vm.cell?.let { c -> vm.project.scenes.find { it.id == c.scene }?.let { " · ${it.name}" } } ?: "")
+            if (strings != null) { PlayModes(vm, strings); SetupMenu(vm, strings, name) }
+            else Text(name, style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
         }
-        EditorPane(vm, Modifier.weight(1f - top))
+        CompositionLocalProvider(LocalToolsAbove provides (strings != null)) { EditorPane(vm, Modifier.weight(1f - top)) }
     }
 }
 
