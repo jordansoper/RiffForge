@@ -73,8 +73,8 @@ class StackViewsTest : AppTest() {
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, tracks go in folders`() = folders("folded")
 
     private fun external(size: String) {
-        tap("External MIDI")
-        app.onNodeWithText("Plug-ins: empty channel strip").assertDoesNotExist()
+        tap("MIDI: External MIDI")
+        app.onNodeWithContentDescription("Choose instrument").assertDoesNotExist()
         tap("MIDI channel"); press("Channel 3")
         picture("$size-external-dialog", app.onNode(isDialog()))
         press("Create")

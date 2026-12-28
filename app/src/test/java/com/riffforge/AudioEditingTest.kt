@@ -79,7 +79,7 @@ class AudioEditingTest : AppTest() {
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, a passage is recorded over`() = punch("folded")
 
     private fun several(size: String) {
-        tap("Family Keys"); press("Create"); val keys = vm.track!!.id
+        instrument("Keys", "Grand Piano"); press("Create"); val keys = vm.track!!.id
         vm.edit { p -> p.addTrack(Instrument.Audio, "Voice").addTrack(Instrument.Audio, "Guitar").addTrack(Instrument.Audio, "Other") }; settle()
         val (voice, guitar, other) = vm.project.tracks.filter { it.instrument == Instrument.Audio }.map { it.id }
         vm.setTrack(null, guitar) { it.copy(input = AudioInput(2, true)) }
@@ -110,7 +110,7 @@ class AudioEditingTest : AppTest() {
     @Test @Config(qualifiers = "w384dp-h832dp-xhdpi") fun `folded, several tracks are recorded at once`() = several("folded")
 
     @Test fun `notes outside the punch range are not kept`() {
-        tap("Family Keys"); press("Create"); val t = vm.track!!
+        instrument("Keys", "Grand Piano"); press("Create"); val t = vm.track!!
         vm.edit { p -> p.addNote(t.id, Note(0, 0.0, 16.0, 40, 0.5f)).copy(punchOn = true, punchStart = 4.0, punchEnd = 8.0) }
         vm.toggleMidiTakes(); vm.countIn = false; vm.toggleRecord(); SilentEngine.playing = true
         for (b in listOf(1, 5, 7, 9)) { SilentEngine.position = b.toDouble(); settle(); vm.noteOn(vm.track!!, 60 + b, 0.8f, Articulation.Open); SilentEngine.position = b + 1.5; settle(); vm.noteOff(vm.track!!, 60 + b) }
@@ -129,7 +129,7 @@ class AudioEditingTest : AppTest() {
             authority = "test.folder"; exported = true; grantUriPermissions = true
             readPermission = "android.permission.MANAGE_DOCUMENTS"; writePermission = readPermission
         })
-        tap("Family Keys"); press("Create"); tap("Add track"); tap("Family Strings"); press("Create")
+        instrument("Keys", "Grand Piano"); press("Create"); tap("Add track"); instrument("Strings", "String Section"); press("Create")
         vm.edit { p -> p.tracks.fold(p) { q, t -> q.addNote(t.id, Note(0, 0.0, 1.0, 40, 0.5f)) } }
         tap("Project menu"); press("Export audio"); tap("Export every track"); tap("32-bit")
         picture("$size-stems", app.onNode(isDialog()))

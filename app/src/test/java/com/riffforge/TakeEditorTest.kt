@@ -16,7 +16,7 @@ class TakeEditorTest : AppTest() {
 
     /** Records three passes of a two-bar cycle on a piano track, through the real transport code. */
     private fun record() {
-        tap("Family Keys"); press("Create")
+        instrument("Keys", "Grand Piano"); press("Create")
         vm.edit { it.copy(loopOn = true, loopStart = 0.0, loopEnd = 8.0) }
         vm.toggleRecord(); SilentEngine.playing = true
         listOf(60, 64, 67).forEach { p -> for (b in 0 until 8 step 2) play(p + b / 2, b.toDouble(), b + 1.5) }
@@ -57,7 +57,7 @@ class TakeEditorTest : AppTest() {
     }
 
     @Test fun `a hi-hat recorded over a kick and snare is added to them`() {
-        tap("Family Keys"); press("Create"); vm.countIn = false
+        instrument("Keys", "Grand Piano"); press("Create"); vm.countIn = false
         fun pass(vararg pitches: Int) {
             at(0.0); vm.toggleRecord(); SilentEngine.playing = true
             pitches.forEachIndexed { i, p -> play(p, i.toDouble(), i + 0.5) }
@@ -71,7 +71,7 @@ class TakeEditorTest : AppTest() {
         vm.undo(); assertEquals("the second recording is one step", beat, folder)
     }
     private fun browse(size: String) {
-        tap("Family Strings"); tap("Pizzicato Strings"); press("Create")
+        instrument("Strings", "Pizzicato Strings"); press("Create")
         tap("Pizzicato Strings options"); press("Change sound…")
         app.onNodeWithContentDescription("Use Pizzicato Strings").assertIsSelected()
         tap("Use Hall Strings")
