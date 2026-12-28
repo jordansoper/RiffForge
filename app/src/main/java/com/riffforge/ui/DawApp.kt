@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.riffforge.ui.theme.Studio
 
@@ -29,8 +30,10 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
     val narrow = window.first < 600.dp
 
     LaunchedEffect(vm) { while (true) withFrameNanos { vm.live.poll(); vm.tick() } }
-    OnLeave { if (vm.recording || vm.performing || vm.cellTake != null) vm.stop(); vm.saveNow() }
+    OnLeave { if (vm.recording || vm.performing || vm.cellTake != null) vm.stop(); vm.saveNow(); vm.copyOut() }
     WhileShown(vm::meet, vm::part)
+    // While it is open too, but not over the sound.
+    LaunchedEffect(vm) { while (true) { if (!vm.live.playing && !vm.recording && !vm.busy) vm.copyOut(); delay(300_000) } }
     val toast = rememberToast()
     LaunchedEffect(vm.message) { vm.message?.let { toast(it); vm.message = null } }
 
@@ -74,6 +77,7 @@ private fun EditorPane(vm: DawViewModel, modifier: Modifier = Modifier) = Box(mo
 private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillMaxSize()) {
     var top by rememberSaveable { mutableFloatStateOf(0.44f) }
     val total = constraints.maxHeight.toFloat()
+    val strings = vm.track?.takeIf { it.instrument.isStringed && vm.pane == Pane.Play && LocalRoomy.current }
     Column {
         if (vm.gridShown) LoopGrid(vm, compact = false, onOpenCell = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
         else ArrangeView(vm, compact = false, onOpenRegion = { vm.pane = Pane.Roll }, modifier = Modifier.weight(top))
@@ -87,9 +91,11 @@ private fun SplitWorkspace(vm: DawViewModel) = BoxWithConstraints(Modifier.fillM
                     .pointerInput(total) { detectVerticalDragGestures { c, dy -> c.consume(); top = (top + dy / total).coerceIn(0.2f, 0.75f) } },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(44.dp, 5.dp).background(Color(0xFF6A6A70), RoundedCornerShape(3.dp))) }
-            Text(vm.track?.name.orEmpty() + (vm.cell?.let { c -> vm.project.scenes.find { it.id == c.scene }?.let { " · ${it.name}" } } ?: ""), style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
+            val name = vm.track?.name.orEmpty() + (vm.cell?.let { c -> vm.project.scenes.find { it.id == c.scene }?.let { " · ${it.name}" } } ?: "")
+            if (strings != null) { PlayModes(vm, strings); SetupMenu(vm, strings, name) }
+            else Text(name, style = MaterialTheme.typography.labelLarge, color = Studio.Dim, maxLines = 1)
         }
-        EditorPane(vm, Modifier.weight(1f - top))
+        CompositionLocalProvider(LocalToolsAbove provides (strings != null)) { EditorPane(vm, Modifier.weight(1f - top)) }
     }
 }
 

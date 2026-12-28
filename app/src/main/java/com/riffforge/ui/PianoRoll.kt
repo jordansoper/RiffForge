@@ -172,12 +172,12 @@ fun EditorToolbar(vm: DawViewModel, track: Track, extra: @Composable RowScope.()
         }
         if (track.instrument.isStringed) {
             Spacer(Modifier.width(4.dp))
-            ArticulationButtons(vm, track)
+            TechniqueButtons(vm, track)
+            ClearTechniques(vm)
         }
         if (vm.notes.isNotEmpty()) StudioButton(R.drawable.ic_delete, "Delete selected notes", { vm.deleteNotes() }, size = 36.dp)
         extra()
     }
-    TechniqueBar(vm, track)
 }
 
 /** The time axis both note editors share. */

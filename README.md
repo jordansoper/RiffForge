@@ -2,7 +2,7 @@
 
 A music studio that works the way Logic Pro does, for Android foldables, Windows, macOS and Linux. Kotlin/Compose UI, and a C++20 engine on Oboe on Android and miniaudio elsewhere.
 
-**Status: 0.11.1.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 37 plug-ins with up to eight per channel, CLAP, VST3 and Audio Unit plug-ins on computers, a library of loops, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 51 instruments and a browser of ready-made sounds. 43 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app uses the network only to share projects with devices nearby, once you turn that on; it asks for the microphone only when you record or listen to an input.
+**Status: 0.12.0.** Beta. For Android, Windows, macOS and Linux. Multiple projects, regions, Live Loops, track stacks, external MIDI tracks, take folders with swipe comping, fades and crossfades, punch recording, Flex Time and Flex Pitch, session players, step sequencer, chord track, a chords page with patterns to play them, a beats page with drum beats and fills in 12 time signatures, piano roll, guitar and bass tab, playable keyboard, fretboard and drum pads, MIDI keyboards, note and audio recording, tempo and time signature changes, sections, pitch bend and mod wheels, automation that can be recorded by moving the faders, swing and humanize, mixer with four buses, sends and sidechain, 37 plug-ins with up to eight per channel, CLAP, VST3 and Audio Unit plug-ins on computers, a library of loops, an arpeggiator, an editable synthesizer, a sampler with zones, loops and slicing, Neural Amp Modeler captures and cabinet IRs, MIDI import and export, and WAV export of the mix or its stems. There are 51 instruments and a browser of ready-made sounds. 43 of them play recordings of real instruments (see [Instruments](#instruments)); the synths, drum machine and drawbar organ are synthesised, and the sampler plays your own files. The app uses the network only to share projects with devices nearby, once you turn that on; it asks for the microphone only when you record or listen to an input.
 
 Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 
@@ -47,8 +47,10 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Colours:** *Colour…* in the menu of a track, bus or stack. Regions without a colour of their own follow it.
 - **Sounds:** the browser searches names, instruments and plug-ins in all families. ☆ keeps a sound under *Favourites*. *Save this sound…* keeps the instrument and plug-ins of the track under *My sounds*. A sampler's cannot be saved, as its recordings belong to the project.
 - **Plug-ins:** *Settings > Save these settings…* keeps those of one plug-in, and *Presets > Save this chain…* all of a channel, for every project. A compressor's sidechain is not saved with them.
-- **Templates:** *Projects > New from template* has five to start from, and your own. *Save as template* keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
+- **Templates:** *Projects > New from > Template…* has five to start from, and your own. *Save as template…*, in the ⋯ menu of the open project there, keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
 - **One file:** *Save as a file…* in the project menu puts the project and everything it uses in a `.riffforge` file, to keep or send. *Projects > Open file* opens it on any device, beside the projects there. It is a zip file; see `share/ProjectFile.kt`.
+
+- **On Android, copies outside the app.** Android deletes an app's own files when it is uninstalled, so every project is also kept as such a file in `Documents/RiffForge`. That is done when you leave the app, every five minutes while nothing plays, and when you open *Projects*, which says if a copy could not be made. After installing the app again, *Projects > Restore…* brings them back from that folder. Deleting a project deletes its copy. Versions, templates, *My sounds* and settings are not copied, and the copies take up as much space as the projects.
 
 ## Sharing projects between devices
 
@@ -104,7 +106,8 @@ VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Wheels and recorded automation
 
-- **Fretboard:** each string sounds one note, that of the highest finger on it, so a second finger hammers on and lifting it pulls off. *More > Trill* trills between two fingers on a string, or a set number of frets above one, at 2 to 30 notes a second or in time with the song.
+- **Fretboard:** each string sounds one note, that of the highest finger on it, so a second finger hammers on and lifting it pulls off. *Pitch > Trill* trills between two fingers on a string, or a set number of frets above one, at 2 to 30 notes a second or in time with the song.
+- **Techniques:** your favourites have a button each, and the rest are in the *Attack*, *Pitch*, *Slides* and *Strum* menus beside them. *Edit favourites* in any of these menus chooses which get a button. They are the same in every project, and in the editor.
 - **Wheels:** pitch bend and mod wheel are beside the keyboard and the fretboard (*Wheels* turns them on when folded). Bend springs back; its range is set per track, from 1 to 24 semitones. A MIDI keyboard's bend, mod wheel, expression pedal and channel pressure do the same. Mod wheel and pressure add vibrato, expression is volume before the plug-ins. Drum kits ignore bend.
 - **Recording:** moves are recorded into the region with the notes, and each take keeps its own. A pass with no notes adds its moves to the regions already there. External MIDI tracks also record and send other controllers.
 - **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.
@@ -200,14 +203,14 @@ app/src/main/
 
 ## New tracks
 
-New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+New projects are empty and open the New Track dialog: choose MIDI, Pattern, Session Player or Audio, then what plays or records it, then the instrument, and its tuning if it has one. A new track has no plug-ins, so an electric guitar sounds direct until it gets an amp on the Plug-ins page. *New from > Demo song* in Projects opens a finished song.
 
 ## Take folders
 
-Recording round the cycle, or over a region, makes a take folder: a region that holds each pass whole, and a comp that says which is heard when. Swipe across a take in the editor to use that part, drag a join to move it, or tap a name for the whole take.
+Recording audio round the cycle, or over a region, makes a take folder: a region that holds each pass whole, and a comp that says which is heard when. Swipe across a take in the editor to use that part, drag a join to move it, or tap a name for the whole take.
 
 - One audio recording runs on through every pass, and takes are stretches of that file. They play as separate clips with a 4 ms fade at each join.
-- MIDI recordings make takes too, unless "Record MIDI as takes" is off in the project menu. Then passes are added together, which suits building up a drum beat.
+- MIDI recorded over a region is added to it, and so is every pass of the cycle: record the kick and snare, then the hi-hat on top. Turn on "Record MIDI as takes" in the project menu to make takes of MIDI too.
 - A track's regions are silent while it is being recorded over.
 - Editing the notes of a comp edits the takes they came from.
 - "Flatten" replaces a folder with its comp. "Unpack" puts each take on a muted track of its own.
@@ -318,7 +321,7 @@ Rest the mouse on a control for half a second to see what it does and its shortc
 
 ## Tunings
 
-Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. A track's tuning and number of strings can be changed at any time: hold or right-click the track and choose *Tuning and strings…*, or use the tuning button on the Tab and Play pages. If it has notes you are asked whether to **transpose** them (same frets, so the part moves with the strings) or **keep** them (same sound, new frets), and told how many would no longer fit. Tunings you make are offered in every project, and each track keeps its own copy.
+Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. A track's tuning and number of strings can be changed at any time: hold or right-click the track and choose *Tuning and strings…*, or use the tuning button on the Tab page, or the menu with the track's name on the Play page. If it has notes you are asked whether to **transpose** them (same frets, so the part moves with the strings) or **keep** them (same sound, new frets), and told how many would no longer fit. Tunings you make are offered in every project, and each track keeps its own copy.
 
 ## Instruments
 

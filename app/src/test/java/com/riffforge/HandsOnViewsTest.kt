@@ -14,7 +14,7 @@ import org.robolectric.shadows.ShadowLooper
 abstract class HandsOnViews(private val size: String) : AppTest() {
     private fun wait(until: () -> Boolean) {
         val end = System.currentTimeMillis() + 10_000
-        while (!until()) { check(System.currentTimeMillis() < end) { "Nothing happened." }; Thread.sleep(10); ShadowLooper.idleMainLooper(); settle() }
+        while (!until()) { check(System.currentTimeMillis() < end) { "Nothing happened." }; Thread.sleep(10); ShadowLooper.idleMainLooper(10, java.util.concurrent.TimeUnit.MILLISECONDS); settle() }  // what waits by the clock needs it to go on
         settle()
     }
     private val dialog get() = app.onNode(isDialog())

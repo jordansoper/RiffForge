@@ -199,20 +199,23 @@ class GuestTest {
         fun picture(name: String) = File(System.getProperty("riffforge.pictures")).run { mkdirs(); ImageIO.write(onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().size - 1] }.captureToImage().toAwtImage(), "png", File(this, "$name-$where.png")) }
         System.setProperty("riffforge.emulated", "yes")
         try {
-            found(); ui { vm.edit { it.copy(tracks = emptyList()) } }; var open by mutableStateOf(true)
+            val gain = of(PluginFormat.Clap, false); ui { vm.edit { it.copy(tracks = emptyList()) } }; var open by mutableStateOf(true)
             setContent { RiffForgeTheme { PluginView(vm); if (open) NewTrackDialog(vm) { open = false }; if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }; vm.pluginList?.let { PluginBrowser(vm, it) { vm.pluginList = null } } } }
             fun tap(about: String, which: Int = 0) { onAllNodesWithContentDescription(about)[which].performScrollTo().performClick(); waitForIdle() }
-            waitForIdle(); picture("kinds-native"); onNodeWithContentDescription("Family Drums").assertExists()
-            tap("Kind Emulated (Windows)"); until("scan") { Guests.scanning.value == null }; waitForIdle()
-            onNodeWithContentDescription("Family Drums").assertDoesNotExist(); onNodeWithContentDescription("Use Test Gain, CLAP").assertDoesNotExist()
-            tap("Use Test Tone, CLAP"); tap("Plug-in Reverb"); tap("Kind Emulated (Windows)", 1); tap("Use Test Gain, CLAP"); until("scan") { Guests.scanning.value == null }; waitForIdle(); picture("kinds-emulated")
+            waitForIdle(); tap("Choose instrument"); picture("kinds-native"); onNodeWithText("Guitars").assertExists()
+            onNodeWithContentDescription("Kind Emulated (Windows)").performClick(); until("scan") { Guests.scanning.value == null }; waitForIdle(); picture("kinds-emulated")
+            onNodeWithText("Guitars").assertDoesNotExist(); onNodeWithText("Test Gain").assertDoesNotExist()
+            onNodeWithText("Test Tone").performClick(); waitForIdle(); onNodeWithText("Test Tone ▾").assertExists(); picture("kinds-chosen")
+            // Each choice keeps its own, and only some players can play one.
+            tap("Session Player: Bass Player"); tap("Choose instrument"); onNodeWithContentDescription("Kind Native").assertDoesNotExist(); onAllNodesWithText(Instrument.Bass.label).onLast().performClick(); waitForIdle()
+            tap("MIDI: Software Instrument"); onNodeWithText("Test Tone ▾").assertExists()
             onNodeWithText("Create").performClick(); waitForIdle()
-            val t = vm.project.tracks.single(); assertEquals("Test Tone", t.name); assertEquals("Test Tone", t.player!!.label); assertNull(vm.pluginList)
-            assertEquals(listOf("Test Tone", "Reverb", "Test Gain"), t.effects.map { it.label }); assertEquals(3, t.effects.map { it.type }.toSet().size)
+            val t = vm.project.tracks.single(); assertEquals("Test Tone", t.name); assertEquals("Test Tone", t.player!!.label); assertNull(vm.pluginList); assertEquals(1, t.effects.size)
+            ui { vm.addPlugin(gain, false) }; waitForIdle()
             // The menu that adds an effect has both kinds too, and so do the sounds.
             tap("Add plug-in"); waitForIdle(); onNodeWithText("Dynamics").assertExists(); picture("kinds-menu")
             onNodeWithContentDescription("Kind Emulated (Windows)").performClick(); until("scan") { Guests.scanning.value == null }; waitForIdle(); onNodeWithText("Dynamics").assertDoesNotExist(); picture("kinds-menu-emulated")
-            onAllNodesWithText("Test Gain").onLast().performClick(); waitForIdle(); assertEquals(4, vm.project.tracks.single().effects.size)
+            onAllNodesWithText("Test Gain").onLast().performClick(); waitForIdle(); assertEquals(3, vm.project.tracks.single().effects.size)
             tap("Change sound"); onNodeWithContentDescription("Kind Emulated (Windows)").performClick(); waitForIdle(); assertEquals(true, vm.pluginList); picture("kinds-instruments")
             onNodeWithContentDescription("Kind Native").performClick(); waitForIdle(); assertTrue(vm.browsing); assertNull(vm.pluginList)
             ui { vm.edit { it.copy(tracks = emptyList()) } }

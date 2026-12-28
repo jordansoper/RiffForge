@@ -60,27 +60,20 @@ internal fun rememberGuests(plays: Boolean): List<FoundPlugin> {
     return remember(list, plays) { list.all().filter { it.plays == plays } }
 }
 
-/** Some of them to choose from at once, the way to the rest, and what to do when there are none. An installer's windows are under any dialog, so [onLeave] closes this one. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The first of them in a menu, those that play or the rest. */
 @Composable
-internal fun GuestChoice(found: List<FoundPlugin>, plays: Boolean, chosen: (FoundPlugin) -> Boolean, onLeave: () -> Unit, onChoose: (FoundPlugin) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    val scanning by Guests.scanning.collectAsState(); val list by Guests.list.collectAsState()
-    var all by remember { mutableStateOf(false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        (if (all) found else found.filterIndexed { i, f -> i < FirstShown || chosen(f) }).forEach { f ->
-            // Many come in more than one format.
-            val label = if (found.count { it.name == f.name } > 1) "${f.name} · ${f.format.label}" else f.name
-            key(f.format, f.id, f.name) { TextToggle(label, "Use ${f.name}, ${f.format.label}", chosen(f), { onChoose(f) }, height = 40.dp, padding = 12.dp, active = GuestColor) }
-        }
-        if (!all && found.size > FirstShown) TextToggle("All ${found.size}…", "Show all ${found.size}", false, { all = true }, height = 40.dp, padding = 12.dp)
-        val manage = PluginPrograms.manage
-        if (manage != null) TextToggle("Add or install…", "Add or install Windows plug-ins", false, { onLeave(); manage() }, height = 40.dp, padding = 12.dp)
-        else if (!list.scanned) TextToggle("Look for them", "Look for plug-ins", false, { Guests.scan() }, height = 40.dp, padding = 12.dp)
+internal fun GuestItems(plays: Boolean, onChoose: (FoundPlugin) -> Unit) {
+    val found = rememberGuests(plays); val scanning by Guests.scanning.collectAsState(); val list by Guests.list.collectAsState()
+    Text(AboutGuests, Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 4.dp), color = Studio.Dim, style = MaterialTheme.typography.bodySmall)
+    found.take(FirstShown).forEach { f -> DropdownMenuItem({ Text(f.name) }, { onChoose(f) }, trailingIcon = { Text(f.format.label, color = Studio.Dim, style = MaterialTheme.typography.labelMedium) }) }
+    if (found.isEmpty()) {
+        if (scanning == null && !list.scanned) DropdownMenuItem({ Text("Look for them") }, { Guests.scan() })
+        else DropdownMenuItem({ Text(if (scanning != null) "Looking…" else "None is installed yet") }, {}, enabled = false)
     }
-    Hint(if (scanning != null) "Looking… $scanning" else if (found.isEmpty() && list.scanned) "No ${if (plays) "instrument" else "effect"} is installed yet. $AboutGuests" else AboutGuests)
+    HorizontalDivider()
 }
-/** So many are shown before the player asks for all. */
-private const val FirstShown = 12
+/** More than these are found by name. */
+private const val FirstShown = 20
 
 /** For a track whose instrument is a plug-in, when it has none. */
 @Composable

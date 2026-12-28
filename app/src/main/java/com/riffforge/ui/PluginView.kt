@@ -110,7 +110,7 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
             if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.patchOpen = false; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
             if (Guests.here && track.freeHosted() != null) {
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Worlds(native) { native = it } }
-                if (!native) { GuestItems(vm) { open = false }; return@DropdownMenu }
+                if (!native) { GuestItems(false) { open = false; vm.addPlugin(it, false) }; DropdownMenuItem({ Text("Search all and add more…") }, { open = false; vm.pluginList = false }); return@DropdownMenu }
             }
             EffectKind.entries.forEach { kind -> val group = missing.filter { it.kind == kind }; if (group.isNotEmpty()) {
             Text(kind.label, Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
@@ -118,16 +118,6 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
             } }
         }
     }
-}
-
-/** The effects from other makers, in the menu that adds them. */
-@Composable
-private fun GuestItems(vm: DawViewModel, onClose: () -> Unit) {
-    val found = rememberGuests(false); val scanning by Guests.scanning.collectAsState()
-    found.take(20).forEach { f -> DropdownMenuItem({ Text(f.name) }, { onClose(); vm.addPlugin(f, false) }, trailingIcon = { Text(f.format.label, color = Studio.Dim, style = MaterialTheme.typography.labelMedium) }) }
-    if (found.isEmpty()) DropdownMenuItem({ Text(if (scanning != null) "Looking…" else "None found yet") }, {}, enabled = false)
-    HorizontalDivider()
-    DropdownMenuItem({ Text("Search all and add more…") }, { onClose(); vm.pluginList = false })
 }
 
 @Composable

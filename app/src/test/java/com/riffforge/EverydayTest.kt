@@ -113,4 +113,36 @@ class EverydayTest {
         assertTrue("damaged" in says(again { n, b -> if (n == "files/0") b.also { it[500] = (it[500] + 1).toByte() } else b }))
         assertTrue("damaged" in says(again { n, b -> if (n == "files/0") b + b else b }))
     }
+
+    // --- Copies outside the app ------------------------------------------------------------------
+
+    private inner class Drawer : Outside {
+        val files = LinkedHashMap<String, Pair<String, ByteArray>>(); var made = 0; var full = false
+        override val where = "Documents/RiffForge"
+        override fun put(name: String, old: String?, write: (java.io.OutputStream) -> Unit): String {
+            val out = ByteArrayOutputStream(); write(out); if (full) throw java.io.IOException("No space")
+            files.remove(old); return "${++made}".also { files[it] = name to out.toByteArray() }
+        }
+        override fun has(ref: String) = ref in files
+        override fun delete(ref: String) { files.remove(ref) }
+    }
+
+    @Test fun `every project has one copy, as new as itself`() {
+        val here = Here("a"); packed(here); val out = Drawer(); val book = File(here.home, "copies.json")
+        fun copies() = Copies(book, out, here.shelves, "1.0")
+        copies().keep("p7", 1000) { song() }
+        assertEquals("Song.riffforge", out.files.values.single().first); assertTrue(copies().holds("p7", 1000)); assertFalse(copies().holds("p7", 2000))
+        copies().keep("p7", 1000) { fail("it is there already"); null }
+        // Renamed: the new one takes the old one's place.
+        copies().keep("p7", 2000) { song().copy(name = "Tune") }; assertEquals(listOf("Tune.riffforge"), out.files.values.map { it.first })
+        // One that fails leaves the last, and is tried again.
+        out.full = true; assertNotNull(runCatching { copies().keep("p7", 3000) { song() } }.exceptionOrNull()); assertEquals(listOf("Tune.riffforge"), out.files.values.map { it.first })
+        out.full = false; assertFalse(copies().holds("p7", 3000)); copies().keep("p7", 3000) { song() }; assertEquals(1, out.files.size)
+        // One that the user has deleted is made again, and there is none of an empty project.
+        out.files.clear(); copies().keep("p7", 3000) { song() }; assertEquals(1, out.files.size); copies().keep("p8", 1) { null }; assertEquals(1, out.files.size)
+        // It can be opened where nothing else is left.
+        val bytes = out.files.values.single().second; assertEquals("p7" to 3000L, ProjectFile.about(ByteArrayInputStream(bytes))); assertNull(ProjectFile.about(ByteArrayInputStream(ByteArray(9))))
+        val to = Here("b"); assertEquals("Song", ProjectFile.read(ByteArrayInputStream(bytes), "1.0", to.shelves).project.name); assertEquals(listOf("a.wav", "b.wav", "amp.nam"), to.files())
+        copies().forget("p7"); assertEquals(0, out.files.size); copies().forget("p7")
+    }
 }
