@@ -52,7 +52,7 @@ class FretboardTest : AppTest() {
         guitar()
         neck.performTouchInput { down(0, at(0, 2)); up(0) }; settle()
         assertEquals(listOf(open + 2), SilentEngine.lifted.toList()); SilentEngine.lifted.clear()
-        tap("More techniques"); tap("Let ring")
+        tap("Strum techniques"); tap("Let ring")
         neck.performTouchInput { down(0, at(0, 2)); up(0) }; settle(); neck.performTouchInput { down(0, at(1, 2)) }; settle()
         assertTrue(SilentEngine.lifted.isEmpty())
         // Turned off, what rings by itself ends, and what is held goes on until it is lifted.
@@ -67,7 +67,7 @@ class FretboardTest : AppTest() {
 
     @Test fun `two fingers trill at the speed that is set`() {
         guitar()
-        tap("More techniques"); tap("Trill: None"); tap("Two fingers")
+        tap("Pitch techniques"); tap("Trill: Two fingers")
         tap("Trill speed"); picture("trill-speed")
         app.onNodeWithContentDescription("Notes a second").performSemanticsAction(SemanticsActions.SetProgress) { it(20f) }; settle(); tap("Set")
         assertEquals(20f, vm.expression.trillSpeed, 0f)

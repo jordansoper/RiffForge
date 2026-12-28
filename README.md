@@ -104,7 +104,8 @@ VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Wheels and recorded automation
 
-- **Fretboard:** each string sounds one note, that of the highest finger on it, so a second finger hammers on and lifting it pulls off. *More > Trill* trills between two fingers on a string, or a set number of frets above one, at 2 to 30 notes a second or in time with the song.
+- **Fretboard:** each string sounds one note, that of the highest finger on it, so a second finger hammers on and lifting it pulls off. *Pitch > Trill* trills between two fingers on a string, or a set number of frets above one, at 2 to 30 notes a second or in time with the song.
+- **Techniques:** your favourites have a button each, and the rest are in the *Attack*, *Pitch*, *Slides* and *Strum* menus beside them. *Edit favourites* in any of these menus chooses which get a button. They are the same in every project, and in the editor.
 - **Wheels:** pitch bend and mod wheel are beside the keyboard and the fretboard (*Wheels* turns them on when folded). Bend springs back; its range is set per track, from 1 to 24 semitones. A MIDI keyboard's bend, mod wheel, expression pedal and channel pressure do the same. Mod wheel and pressure add vibrato, expression is volume before the plug-ins. Drum kits ignore bend.
 - **Recording:** moves are recorded into the region with the notes, and each take keeps its own. A pass with no notes adds its moves to the regions already there. External MIDI tracks also record and send other controllers.
 - **Editing:** tap *Velocity* under the piano roll to choose another lane. Draw a curve, tap to add or remove a point, or drag one.
@@ -318,7 +319,7 @@ Rest the mouse on a control for half a second to see what it does and its shortc
 
 ## Tunings
 
-Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. A track's tuning and number of strings can be changed at any time: hold or right-click the track and choose *Tuning and strings…*, or use the tuning button on the Tab and Play pages. If it has notes you are asked whether to **transpose** them (same frets, so the part moves with the strings) or **keep** them (same sound, new frets), and told how many would no longer fit. Tunings you make are offered in every project, and each track keeps its own copy.
+Besides the presets, guitars and basses can have 3 to 10 strings at any pitch from E0 to C6. A track's tuning and number of strings can be changed at any time: hold or right-click the track and choose *Tuning and strings…*, or use the tuning button on the Tab page, or the menu with the track's name on the Play page. If it has notes you are asked whether to **transpose** them (same frets, so the part moves with the strings) or **keep** them (same sound, new frets), and told how many would no longer fit. Tunings you make are offered in every project, and each track keeps its own copy.
 
 ## Instruments
 
