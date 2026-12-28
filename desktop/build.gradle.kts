@@ -120,14 +120,14 @@ compose.desktop.application {
 tasks.matching { it.name.startsWith("prepareAppResources") || it.name == "run" }.configureEach { dependsOn(gather) }
 // The Mac app says its real version. What is signed has changed then, so it is signed again, as it was.
 if ("mac" in os) tasks.withType<AbstractJPackageTask>().matching { it.targetFormat == TargetFormat.AppImage }.configureEach {
-    val version = appVersion; val app = destinationDir.map { it.dir("RiffForge.app").asFile.path }
+    val version = appVersion; val out = destinationDir
     inputs.property("shownVersion", version)
     doLast {
-        val plist = "${app.get()}/Contents/Info.plist"
+        val app = out.get().dir("RiffForge.app").asFile.path; val plist = "$app/Contents/Info.plist"
         listOf(
             listOf("plutil", "-replace", "CFBundleShortVersionString", "-string", version, plist),
             listOf("plutil", "-replace", "CFBundleVersion", "-string", version, plist),
-            listOf("codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime", app.get()),
+            listOf("codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime", app),
         ).forEach { check(ProcessBuilder(it).inheritIO().start().waitFor() == 0) { "Failed: $it" } }
     }
 }
