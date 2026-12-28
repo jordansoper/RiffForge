@@ -1,5 +1,6 @@
 import java.time.Duration
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -106,7 +107,7 @@ compose.desktop.application {
         macOS {
             iconFile = file("icons/icon.icns")
             bundleID = "com.riffforge"
-            packageVersion = appVersion.replace(Regex("^0\\."), "1.") // Apple's tools refuse a version that begins with 0
+            packageVersion = appVersion.replace(Regex("^0\\."), "1.") // Java's packager refuses a version that begins with 0: put right below
             infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>RiffForge records your voice and instruments on audio tracks.</string><key>NSLocalNetworkUsageDescription</key><string>RiffForge shares projects with your other devices on the same network.</string>" }
         }
         linux {
@@ -117,3 +118,16 @@ compose.desktop.application {
     }
 }
 tasks.matching { it.name.startsWith("prepareAppResources") || it.name == "run" }.configureEach { dependsOn(gather) }
+// The Mac app says its real version. What is signed has changed then, so it is signed again, as it was.
+if ("mac" in os) tasks.withType<AbstractJPackageTask>().matching { it.targetFormat == TargetFormat.AppImage }.configureEach {
+    val version = appVersion; val app = destinationDir.map { it.dir("RiffForge.app").asFile.path }
+    inputs.property("shownVersion", version)
+    doLast {
+        val plist = "${app.get()}/Contents/Info.plist"
+        listOf(
+            listOf("plutil", "-replace", "CFBundleShortVersionString", "-string", version, plist),
+            listOf("plutil", "-replace", "CFBundleVersion", "-string", version, plist),
+            listOf("codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags,runtime", app.get()),
+        ).forEach { check(ProcessBuilder(it).inheritIO().start().waitFor() == 0) { "Failed: $it" } }
+    }
+}

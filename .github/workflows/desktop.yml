@@ -35,6 +35,15 @@ jobs:
         run: ./gradlew :desktop:test --no-configuration-cache --stacktrace
       - name: Package
         run: ./gradlew :desktop:createDistributable :desktop:${{ matrix.task }} --no-configuration-cache
+      - name: The Mac app's version and signature
+        if: runner.os == 'macOS'
+        run: |
+          version=$(sed -n 's/^riffforge.version=//p' gradle.properties); PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" desktop/build/compose/binaries/main/dmg/*.dmg < <(yes)
+          for app in desktop/build/compose/binaries/main/app/RiffForge.app "$RUNNER_TEMP/dmg/RiffForge.app"; do
+            for key in CFBundleShortVersionString CFBundleVersion; do shown=$(plutil -extract $key raw "$app/Contents/Info.plist"); echo "$key $shown"; [ "$shown" = "$version" ]; done
+            codesign --verify --deep --strict --verbose=2 "$app"; codesign -d --entitlements - "$app"
+          done
+          hdiutil detach "$RUNNER_TEMP/dmg"
       - name: Start it
         run: |
           cd desktop/build/compose/binaries/main/app
