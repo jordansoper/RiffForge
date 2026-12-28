@@ -532,23 +532,23 @@ class DawViewModel(private val host: Host) : ViewModel() {
 
     // --- Tracks and regions ----------------------------------------------------------------
 
-    /** [chords] writes a chord track along the first region, for players that need one. */
+    /** [chords] writes a chord track along the first region, for players that need one. [player] is the plug-in that plays them, for [Instrument.Plugin]. */
     fun addTracks(
         count: Int, i: Instrument, name: String?, effects: List<EffectSlot>, tuning: Tuning, output: Int?,
-        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null, midiOut: MidiOut = MidiOut(), into: Long? = null,
+        kind: RegionKind = RegionKind.Midi, chords: Pair<Progression, Int>? = null, midiOut: MidiOut = MidiOut(), into: Long? = null, player: Hosted? = null,
     ) {
         val before = project.tracks.size; val old = project.tracks.map { it.id }.toSet()
         edit { p ->
             val with = (1..count).fold(p) { q, _ -> q.addTrack(i, name, effects, tuning.name, output) }.let { q -> if (chords == null) q else q.writeProgression(chords.first, chords.second, 0, 8) }
             with.tracks.drop(before).fold(with) { q, t ->
-                val set = q.updateTrack(t.id) { it.copy(regionKind = kind, midiOut = midiOut, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }) }
+                val set = q.updateTrack(t.id) { it.copy(regionKind = kind, midiOut = midiOut, customTuning = tuning.takeIf { i.isStringed && it !in t.tunings }).let { n -> if (player == null) n else n.playedBy(player) } }
                 if (kind == RegionKind.Midi) set else set.addRegion(t.id, 0, kind)
             }.let { q -> if (q.stack(into) == null) q else q.tracks.drop(before).fold(q.updateStack(into!!) { it.copy(open = true) }) { r, t -> r.moveToStack(t.id, into) } }
         }
         if (chords != null) showChords = true
         project.tracks.firstOrNull { it.id !in old }?.let { selectTrack(it.id); regionId = it.regions.firstOrNull()?.id }
         if (kind != RegionKind.Midi) pane = Pane.Roll else if (effects.isNotEmpty() || i.isPatched || i == Instrument.ExternalMidi || i == Instrument.Plugin) pane = Pane.Plugins
-        if (i == Instrument.Plugin && Guests.here) pluginList = true
+        if (i == Instrument.Plugin && player == null && Guests.here) pluginList = true
     }
 
     // --- The player's own sounds, chains and settings, and favourites -----------------------------------

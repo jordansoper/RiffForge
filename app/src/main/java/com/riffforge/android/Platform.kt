@@ -120,6 +120,10 @@ class Host(internal val context: Context) {
 /** Runs plug-ins from other makers: those for Windows, in Wine, and only in RiffForge-fex. The app itself has none of this. */
 object PluginPrograms {
     val file: File? get() = Wine.loader
+    /** Whether they are for another system and processor than this device's, and so run in an emulator. */
+    val emulated get() = file != null
+    /** Shows the page where they are added and installed, where the app has one. */
+    val manage: (() -> Unit)? get() = if (file == null) null else { { FexTest.shown = true } }
     /** Whether a plug-in's own window can be shown. */
     val windows get() = WineScreen.path != null
     val formats get() = if (file == null) emptyList() else listOf(PluginFormat.Clap, PluginFormat.Vst3)

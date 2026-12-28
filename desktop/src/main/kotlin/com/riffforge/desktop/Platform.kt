@@ -188,6 +188,10 @@ object PluginPrograms {
     /** Takes a plug-in, or looks into a file of them. Null where none can run. */
     val file: File? by lazy { runnable(File(resources, if (onWindows) "riffforge-plugin.exe" else "riffforge-plugin"), Host.instance.files) }
 
+    /** None is here: those for another system or processor do not run on a computer. */
+    val emulated get() = System.getProperty("riffforge.emulated") != null  // for tests
+    val manage: (() -> Unit)? = null
+
     /** Packages lose the mark that a file may be run, and an installed one cannot be given it back: then a copy in [own] is run. */
     internal fun runnable(f: File, own: File): File? = when {
         !f.isFile -> null

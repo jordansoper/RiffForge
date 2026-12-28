@@ -27,6 +27,7 @@ import com.riffforge.model.*
 import com.riffforge.platform.PluginPrograms
 import com.riffforge.platform.rememberFolder
 import com.riffforge.storage.FoundPlugin
+import com.riffforge.storage.PluginList
 import com.riffforge.ui.theme.Studio
 import java.io.File
 import kotlin.math.roundToInt
@@ -34,6 +35,52 @@ import kotlin.math.roundToInt
 private val Whole = ParamRange(0f, 1f, 0f)
 /** More than these are found by name. */
 private const val MostShown = 60
+
+/** RiffForge's own on the one hand, and those from other makers on the other, by what sets them apart on this device. */
+internal val NativeName get() = if (PluginPrograms.emulated) "Native" else "Built in"
+internal val GuestName get() = if (PluginPrograms.emulated) "Emulated (Windows)" else "Other makers"
+private val AboutGuests get() = if (PluginPrograms.emulated) "Windows plug-ins, run by an emulator. They need more of the processor than native ones." else "Plug-ins that are installed on this computer."
+
+/** Chooses between the two. */
+@Composable
+internal fun Worlds(native: Boolean, onChoose: (Boolean) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    TextToggle(NativeName, "Kind $NativeName", native, { onChoose(true) }, height = 36.dp, padding = 12.dp)
+    TextToggle(GuestName, "Kind $GuestName", !native, { onChoose(false) }, height = 36.dp, padding = 12.dp, active = GuestColor)
+}
+
+internal val GuestColor = Color(0xFFFFB74D)
+
+private fun PluginList.all() = files.flatMap { it.found }.distinctBy { Triple(it.format, it.id, it.name) }.sortedWith(compareBy({ it.name.lowercase() }, { it.format }))
+
+/** Those that play, or the rest. Looks for new ones, but on a computer only once the player has asked for any: the first time takes long. */
+@Composable
+internal fun rememberGuests(plays: Boolean): List<FoundPlugin> {
+    val list by Guests.list.collectAsState()
+    LaunchedEffect(Unit) { if (PluginPrograms.emulated || list.scanned) Guests.scan() }
+    return remember(list, plays) { list.all().filter { it.plays == plays } }
+}
+
+/** Some of them to choose from at once, the way to the rest, and what to do when there are none. An installer's windows are under any dialog, so [onLeave] closes this one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GuestChoice(found: List<FoundPlugin>, plays: Boolean, chosen: (FoundPlugin) -> Boolean, onLeave: () -> Unit, onChoose: (FoundPlugin) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val scanning by Guests.scanning.collectAsState(); val list by Guests.list.collectAsState()
+    var all by remember { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (if (all) found else found.filterIndexed { i, f -> i < FirstShown || chosen(f) }).forEach { f ->
+            // Many come in more than one format.
+            val label = if (found.count { it.name == f.name } > 1) "${f.name} · ${f.format.label}" else f.name
+            key(f.format, f.id, f.name) { TextToggle(label, "Use ${f.name}, ${f.format.label}", chosen(f), { onChoose(f) }, height = 40.dp, padding = 12.dp, active = GuestColor) }
+        }
+        if (!all && found.size > FirstShown) TextToggle("All ${found.size}…", "Show all ${found.size}", false, { all = true }, height = 40.dp, padding = 12.dp)
+        val manage = PluginPrograms.manage
+        if (manage != null) TextToggle("Add or install…", "Add or install Windows plug-ins", false, { onLeave(); manage() }, height = 40.dp, padding = 12.dp)
+        else if (!list.scanned) TextToggle("Look for them", "Look for plug-ins", false, { Guests.scan() }, height = 40.dp, padding = 12.dp)
+    }
+    Hint(if (scanning != null) "Looking… $scanning" else if (found.isEmpty() && list.scanned) "No ${if (plays) "instrument" else "effect"} is installed yet. $AboutGuests" else AboutGuests)
+}
+/** So many are shown before the player asks for all. */
+private const val FirstShown = 12
 
 /** For a track whose instrument is a plug-in, when it has none. */
 @Composable
@@ -48,7 +95,7 @@ internal fun NoPlayer(vm: DawViewModel) = Column(Modifier.fillMaxSize().padding(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColumnScope.GuestPanel(vm: DawViewModel, track: Track, slot: EffectSlot, h: Hosted) = Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), Arrangement.spacedBy(12.dp)) {
-    val about = listOf(h.maker, h.format.label).filter { it.isNotBlank() }.joinToString(" · ")
+    val about = listOf(h.maker, h.format.label, if (PluginPrograms.emulated) "Emulated" else "").filter { it.isNotBlank() }.joinToString(" · ")
     val live = Guests.live.collectAsState().value[Guests.Key(track.id, slot.type)]
     if (!Guests.here) { Away(about, h, "Plug-ins like this run on computers only."); return@Column }
     if (live == null) { Text(about, color = Studio.Dim); Text(if (track.frozen != null) "The track is frozen, so the plug-in rests. Unfreeze it to change this." else "Starting…", color = Studio.Text); return@Column }
@@ -134,23 +181,26 @@ internal fun PluginBrowser(vm: DawViewModel, plays: Boolean, onClose: () -> Unit
     var search by remember { mutableStateOf("") }
     var folders by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { Guests.scan() }  // it only looks into what is new
-    val all = remember(list) { list.files.flatMap { it.found }.distinctBy { Triple(it.format, it.id, it.name) }.sortedWith(compareBy({ it.name.lowercase() }, { it.format })) }
+    val all = remember(list) { list.all() }
     val words = search.trim().split(' ')
     val found = all.filter { f -> f.plays == plays && words.all { "${f.name} ${f.maker} ${f.kind} ${f.format.label}".contains(it, true) } }
     val failed = list.files.filter { it.error != null }
     AlertDialog(
-        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text(if (plays) "Plug-in instruments" else "Plug-ins from other makers") },
+        onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text(if (plays) "Instruments" else if (PluginPrograms.emulated) "Emulated effects" else "Effects from other makers") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (plays && vm.track?.instrument?.hasNotes == true) Worlds(false) { if (it) { onClose(); vm.browsing = true } }
                 OutlinedTextField(search, { search = it.take(40) }, Modifier.fillMaxWidth(), placeholder = { Text("Search by name, maker or kind") }, singleLine = true)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(found, { "${it.format} ${it.id} ${it.name}" }) { f -> PluginRow(f) { onClose(); vm.addPlugin(f, plays) } }
                 }
-                if (found.isEmpty() && scanning == null) Text(if (search.isNotBlank()) "None is called that." else "None was found on this computer. Install some, or choose the folder that they are in.", color = Studio.Dim)
+                if (found.isEmpty() && scanning == null) Text(if (search.isNotBlank()) "None is called that." else if (PluginPrograms.manage != null) "None is installed yet." else "None was found on this computer. Install some, or choose the folder that they are in.", color = Studio.Dim)
                 scanning?.let { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("Looking… $it", color = Studio.Dim, maxLines = 1) } }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextToggle("Look again", "Look into every plug-in again", false, { Guests.scan(all = true) }, height = 36.dp, padding = 10.dp)
-                    TextToggle("Folders…", "Folders of plug-ins", false, { folders = true }, height = 36.dp, padding = 10.dp)
+                    val manage = PluginPrograms.manage
+                    if (manage != null) TextToggle("Add or install…", "Add or install Windows plug-ins", false, { onClose(); manage() }, height = 36.dp, padding = 10.dp)
+                    else TextToggle("Folders…", "Folders of plug-ins", false, { folders = true }, height = 36.dp, padding = 10.dp)
                 }
                 if (failed.isNotEmpty()) Hint("${failed.size} could not be read: " + failed.take(4).joinToString("; ") { "${File(it.path).name} (${it.error})" } + if (failed.size > 4) "…" else "")
             }

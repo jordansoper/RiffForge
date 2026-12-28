@@ -1,5 +1,8 @@
 package com.riffforge
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
@@ -191,6 +194,32 @@ class GuestTest {
     }
     @Test fun folded() = pages("folded", Size(768f, 1664f))
     @Test fun unfolded() = pages("unfolded", Size(1680f, 1300f))
+
+    private fun choosing(where: String, size: Size) = runSkikoComposeUiTest(size, Density(2f)) {
+        fun picture(name: String) = File(System.getProperty("riffforge.pictures")).run { mkdirs(); ImageIO.write(onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().size - 1] }.captureToImage().toAwtImage(), "png", File(this, "$name-$where.png")) }
+        System.setProperty("riffforge.emulated", "yes")
+        try {
+            found(); ui { vm.edit { it.copy(tracks = emptyList()) } }; var open by mutableStateOf(true)
+            setContent { RiffForgeTheme { PluginView(vm); if (open) NewTrackDialog(vm) { open = false }; if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }; vm.pluginList?.let { PluginBrowser(vm, it) { vm.pluginList = null } } } }
+            fun tap(about: String, which: Int = 0) { onAllNodesWithContentDescription(about)[which].performScrollTo().performClick(); waitForIdle() }
+            waitForIdle(); picture("kinds-native"); onNodeWithContentDescription("Family Drums").assertExists()
+            tap("Kind Emulated (Windows)"); until("scan") { Guests.scanning.value == null }; waitForIdle()
+            onNodeWithContentDescription("Family Drums").assertDoesNotExist(); onNodeWithContentDescription("Use Test Gain, CLAP").assertDoesNotExist()
+            tap("Use Test Tone, CLAP"); tap("Plug-in Reverb"); tap("Kind Emulated (Windows)", 1); tap("Use Test Gain, CLAP"); until("scan") { Guests.scanning.value == null }; waitForIdle(); picture("kinds-emulated")
+            onNodeWithText("Create").performClick(); waitForIdle()
+            val t = vm.project.tracks.single(); assertEquals("Test Tone", t.name); assertEquals("Test Tone", t.player!!.label); assertNull(vm.pluginList)
+            assertEquals(listOf("Test Tone", "Reverb", "Test Gain"), t.effects.map { it.label }); assertEquals(3, t.effects.map { it.type }.toSet().size)
+            // The menu that adds an effect has both kinds too, and so do the sounds.
+            tap("Add plug-in"); waitForIdle(); onNodeWithText("Dynamics").assertExists(); picture("kinds-menu")
+            onNodeWithContentDescription("Kind Emulated (Windows)").performClick(); until("scan") { Guests.scanning.value == null }; waitForIdle(); onNodeWithText("Dynamics").assertDoesNotExist(); picture("kinds-menu-emulated")
+            onAllNodesWithText("Test Gain").onLast().performClick(); waitForIdle(); assertEquals(4, vm.project.tracks.single().effects.size)
+            tap("Change sound"); onNodeWithContentDescription("Kind Emulated (Windows)").performClick(); waitForIdle(); assertEquals(true, vm.pluginList); picture("kinds-instruments")
+            onNodeWithContentDescription("Kind Native").performClick(); waitForIdle(); assertTrue(vm.browsing); assertNull(vm.pluginList)
+            ui { vm.edit { it.copy(tracks = emptyList()) } }
+        } finally { System.clearProperty("riffforge.emulated") }
+    }
+    @Test fun `native and emulated are apart, folded`() = choosing("folded", Size(768f, 1664f))
+    @Test fun `native and emulated are apart, unfolded`() = choosing("unfolded", Size(1680f, 1900f))
 
     @Test fun `the program is there`() { assertNotNull(PluginPrograms.file) }
 }

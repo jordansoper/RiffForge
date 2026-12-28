@@ -103,17 +103,31 @@ private fun AddEffect(vm: DawViewModel, track: Track) {
     var open by remember { mutableStateOf(false) }
     val missing = if (track.effects.size >= MaxInserts) emptyList() else OwnTypes.filter { t -> track.effects.none { it.type == t } }
     val arp = track.instrument.hasNotes && track.arp == null
+    var native by remember { mutableStateOf(true) }
     Box {
         StudioButton(R.drawable.ic_add, "Add plug-in", { open = true }, enabled = missing.isNotEmpty() || arp)
         DropdownMenu(open, { open = false }) {
             if (arp) { DropdownMenuItem({ Text("Arpeggiator") }, { open = false; vm.arpOpen = true; vm.patchOpen = false; vm.setArp(track) { it } }); if (missing.isNotEmpty()) HorizontalDivider() }
-            if (Guests.here && track.freeHosted() != null) { DropdownMenuItem({ Text("From other makers…") }, { open = false; vm.pluginList = false }); HorizontalDivider() }
+            if (Guests.here && track.freeHosted() != null) {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Worlds(native) { native = it } }
+                if (!native) { GuestItems(vm) { open = false }; return@DropdownMenu }
+            }
             EffectKind.entries.forEach { kind -> val group = missing.filter { it.kind == kind }; if (group.isNotEmpty()) {
             Text(kind.label, Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp), style = MaterialTheme.typography.labelMedium, color = Studio.Dim)
             group.forEach { t -> DropdownMenuItem({ Text(t.label) }, { open = false; vm.effect = t; vm.arpOpen = false; vm.patchOpen = false; vm.setEffects(track.id) { it + newEffect(t) } }) }
             } }
         }
     }
+}
+
+/** The effects from other makers, in the menu that adds them. */
+@Composable
+private fun GuestItems(vm: DawViewModel, onClose: () -> Unit) {
+    val found = rememberGuests(false); val scanning by Guests.scanning.collectAsState()
+    found.take(20).forEach { f -> DropdownMenuItem({ Text(f.name) }, { onClose(); vm.addPlugin(f, false) }, trailingIcon = { Text(f.format.label, color = Studio.Dim, style = MaterialTheme.typography.labelMedium) }) }
+    if (found.isEmpty()) DropdownMenuItem({ Text(if (scanning != null) "Looking…" else "None found yet") }, {}, enabled = false)
+    HorizontalDivider()
+    DropdownMenuItem({ Text("Search all and add more…") }, { onClose(); vm.pluginList = false })
 }
 
 @Composable

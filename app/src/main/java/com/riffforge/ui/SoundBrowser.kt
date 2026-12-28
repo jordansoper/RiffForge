@@ -59,10 +59,10 @@ fun SoundBrowser(vm: DawViewModel, onClose: () -> Unit) {
         onClose, modifier = Modifier.wideDialog(), properties = WideDialog, title = { Text("Sound for ${track.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (Guests.here) Worlds(true) { if (!it) { onClose(); vm.pluginList = true } }
                 OutlinedTextField(search, { search = it.take(40) }, Modifier.fillMaxWidth(), placeholder = { Text("Search all sounds") }, singleLine = true,
                     trailingIcon = if (search.isEmpty()) null else { { TextButton({ search = "" }) { Text("Clear") } } })
-                if (Guests.here) TextToggle("Plug-in instruments…", "Instruments from other makers", false, { onClose(); vm.pluginList = true }, height = 36.dp, padding = 10.dp)
-                if (words.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (words.isEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     (listOf(Favourites, Mine) + SoundGroup.entries.map { it.label }).forEach { g -> TextToggle(g, "Sounds: ${g.removePrefix("★ ")}", group == g, { group = g }, height = 36.dp, padding = 10.dp) }
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

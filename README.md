@@ -84,7 +84,7 @@ Everything is encrypted between the two devices and goes through no server. The 
 
 On computers RiffForge runs CLAP and VST3 plug-ins, and Audio Units (AUv2) on a Mac, as effects and as instruments. Only plug-ins made for the computer's own processor run: on an Apple silicon Mac those that say Universal or Apple silicon.
 
-- **Finding them:** choose *From other makers…* in the *+* menu of the plug-ins page, or *Plug-in instruments…* among the sounds. The first time, RiffForge looks where installers put them; *Look again* repeats that, and *Folders…* adds places of your own.
+- **Finding them:** wherever plug-ins and instruments are chosen (a new track, the *+* menu of the plug-ins page, the sounds), *Built in* shows RiffForge's own and *Other makers* those. In RiffForge-fex they are called *Native* and *Emulated (Windows)*. The first time, RiffForge looks where installers put them; *Look again* repeats that, and *Folders…* adds places of your own.
 - **Their settings:** *Open its window* shows the plug-in's own window. Any of its parameters can also be put on one of 16 knobs in RiffForge, and those can be automated, moved by a MIDI controller and undone. What you change in the plug-in's window is saved with the project, but Undo does not reach it.
 - **When one crashes** it does not take RiffForge or your song along: each runs in a program of its own, `riffforge-plugin`. *Start it again* brings it back as it was last saved.
 - **Time:** a plug-in that sounds late is made up for, like RiffForge's own.

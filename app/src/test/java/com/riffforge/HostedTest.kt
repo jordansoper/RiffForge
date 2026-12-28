@@ -66,7 +66,7 @@ class HostedPageTest : AppTest() {
         assertTrue(app.onAllNodes(hasText("run on computers only", substring = true)).fetchSemanticsNodes().isNotEmpty()); picture("hosted")
         assertTrue(app.onAllNodes(hasText("The track is silent", substring = true)).fetchSemanticsNodes().isNotEmpty())
         tap("Big Verb"); assertTrue(app.onAllNodes(hasText("Sound goes past it unchanged", substring = true)).fetchSemanticsNodes().isNotEmpty())
-        tap("Add plug-in"); assertTrue(app.onAllNodes(hasText("From other makers…")).fetchSemanticsNodes().isEmpty())
+        tap("Add plug-in"); assertTrue(app.onAllNodes(hasText("Other makers")).fetchSemanticsNodes().isEmpty())
         assertEquals(listOf(synth, verb), vm.project.tracks[0].effects.map { it.hosted })
     }
 }

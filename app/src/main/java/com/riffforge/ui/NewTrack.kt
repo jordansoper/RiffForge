@@ -23,11 +23,12 @@ import androidx.compose.ui.unit.dp
 import com.riffforge.R
 import com.riffforge.audio.Guests
 import com.riffforge.model.*
+import com.riffforge.storage.FoundPlugin
 import com.riffforge.ui.theme.Studio
 
 /** Instruments by family. The last is for the player's own sounds. */
 private val Families: List<Pair<String, List<Instrument>>> get() =
-    SoundGroup.entries.map { g -> g.label to SoundLibrary.filter { it.group == g }.map { it.instrument }.distinct() } + ("Sampler" to listOf(Instrument.Sampler)) + (if (Guests.here) listOf("Plug-ins" to listOf(Instrument.Plugin)) else emptyList())
+    SoundGroup.entries.map { g -> g.label to SoundLibrary.filter { it.group == g }.map { it.instrument }.distinct() } + ("Sampler" to listOf(Instrument.Sampler))
 
 /** What to plug in, for an audio track. It only names the track and suits the presets offered. */
 private enum class Source(val label: String, val track: String) { Line("Mic or line", "Audio"), Guitar("Guitar or bass", "Guitar In") }
@@ -49,11 +50,14 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
     var key by remember { mutableIntStateOf(0) }
     var output by remember { mutableStateOf<Int?>(null) }
     var count by remember { mutableIntStateOf(1) }
+    var player by remember { mutableStateOf<FoundPlugin?>(null) }  // the plug-in from another maker that is to play it
+    var nativePlayers by remember { mutableStateOf(true) }
+    var nativeEffects by remember { mutableStateOf(true) }
     val into = remember { vm.project.stack(vm.addingInto) }
     val room = MaxTracks - vm.project.tracks.size
     val instrument = if (audio) Instrument.Audio else if (external) Instrument.ExternalMidi else midi
     // Knobs set for one instrument seldom suit another, so a new choice starts from an empty strip.
-    val choose = { change: () -> Unit -> change(); chain = emptyList(); tuning = midi.standardTuning; if (kind !in (if (external) Instrument.ExternalMidi else midi).kinds) kind = RegionKind.Midi }
+    val choose = { change: () -> Unit -> player = null; change(); chain = emptyList(); tuning = midi.standardTuning; if (kind !in (if (external) Instrument.ExternalMidi else midi).kinds) kind = RegionKind.Midi }
     AlertDialog(
         onClose, title = { Text(if (into == null) "New track" else "New track in ${into.name}") },
         text = {
@@ -69,10 +73,14 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                     DestinationChoice(midiOut.device) { midiOut = midiOut.copy(device = it) }
                     ChannelChoice(midiOut.channel) { midiOut = midiOut.copy(channel = it) }
                 } else {
-                    Section("Instrument") {
+                    if (Guests.here) Section("Instrument") {
+                        Worlds(nativePlayers) { n -> if (n != nativePlayers) { nativePlayers = n; choose { midi = if (n) Families[family].second[0] else Instrument.Plugin } } }
+                    }
+                    if (!nativePlayers) GuestChoice(rememberGuests(true), true, { it == player }, onClose) { f -> choose { midi = Instrument.Plugin; player = f } }
+                    else Section(if (Guests.here) "Family" else "Instrument") {
                         Families.forEachIndexed { i, (name, members) -> TextToggle(name, "Family $name", family == i, { family = i; choose { midi = members[0] } }, height = 36.dp, padding = 10.dp, active = Studio.Text) }
                     }
-                    Section(Families[family].first) { Families[family].second.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
+                    if (nativePlayers) Section(Families[family].first) { Families[family].second.forEach { i -> TextToggle(i.label, i.label, midi == i, { choose { midi = i } }, height = 40.dp, padding = 12.dp) } }
                 }
 
                 if (instrument.isStringed) Section("Tuning") { TuningChoice(vm, instrument.isBass, tuning) { tuning = it } }
@@ -85,10 +93,16 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
                 if (chords) Section("Chords to play") { ProgressionChoice(progression, key, { progression = it }, { key = it }) }
                 HorizontalDivider(color = Studio.Line)
                 if (!external) Section(if (chain.isEmpty()) "Plug-ins: empty channel strip" else "Plug-ins: " + chain.joinToString(" → ") { it.label }) {
-                    OwnTypes.sortedBy { it.kind }.forEach { t ->
+                    if (Guests.here) { Worlds(nativeEffects) { nativeEffects = it }; Spacer(Modifier.fillMaxWidth()) }
+                    val most = if (player == null) MaxInserts else MaxInserts - 1
+                    if (!nativeEffects) GuestChoice(rememberGuests(false), false, { f -> chain.any { f.hosted.same(it.hosted) } }, onClose) { f ->
+                        val on = chain.any { f.hosted.same(it.hosted) }
+                        if (on) chain = chain.filter { !f.hosted.same(it.hosted) }
+                        else if (chain.size < most) chain = chain + EffectSlot(HostedTypes.first { t -> chain.none { it.type == t } }, hosted = f.hosted)
+                    } else OwnTypes.sortedBy { it.kind }.forEach { t ->
                         val on = chain.any { it.type == t }
                         TextToggle(t.label, "Plug-in ${t.label}", on, {
-                            if (on) chain = chain.filter { it.type != t } else if (chain.size < MaxInserts) chain = chain + newEffect(t)
+                            if (on) chain = chain.filter { it.type != t } else if (chain.size < most) chain = chain + newEffect(t)
                         }, height = 36.dp, padding = 10.dp)
                     }
                     val presets = ChainPresets.filter { instrument in it.instruments && (!audio || source == Source.Guitar) }
@@ -105,7 +119,7 @@ fun NewTrackDialog(vm: DawViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({ onClose(); vm.addTracks(count, instrument, source.track.takeIf { audio }, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && (kind == RegionKind.Player && instrument.player != Player.Drummer || kind == RegionKind.Chords) && vm.project.chords.isEmpty() }, midiOut, into?.id) }, enabled = room > 0) { Text("Create") }
+            TextButton({ onClose(); vm.addTracks(count, instrument, if (audio) source.track else player?.name, chain, tuning, output.takeIf { !external }, if (audio) RegionKind.Midi else kind, (progression to key).takeIf { !audio && (kind == RegionKind.Player && instrument.player != Player.Drummer || kind == RegionKind.Chords) && vm.project.chords.isEmpty() }, midiOut, into?.id, player?.hosted) }, enabled = room > 0) { Text("Create") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
