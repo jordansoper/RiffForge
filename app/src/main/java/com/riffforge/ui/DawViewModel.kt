@@ -49,6 +49,7 @@ import com.riffforge.storage.SavedSound
 import com.riffforge.storage.SavedTuning
 import com.riffforge.storage.SoundShelf
 import com.riffforge.storage.SoundShelfFile
+import com.riffforge.storage.LogicOpener
 import com.riffforge.storage.LoopShelf
 import com.riffforge.storage.LoopShelfFile
 import com.riffforge.storage.portable
@@ -466,6 +467,23 @@ class DawViewModel(private val host: Host) : ViewModel() {
             }
             filing = null
             id?.let { openProject(it) }
+        }
+    }
+
+    /** What came of opening a Logic project, until the user has read it. */
+    var fromLogic by mutableStateOf<LogicImport?>(null)
+
+    /** Makes a new project of one from Logic Pro: its folder, one that it is in, or a zip file of either. */
+    fun openLogic(ref: FileRef) {
+        if (filing != null || busy) return
+        filing = "Opening the Logic project"
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { LogicOpener(host, audio).open(ref) { filing = it } } }
+            filing = null
+            result.onSuccess { newProject(it.project); fromLogic = it }.onFailure {
+                logError("A Logic project could not be read", it)
+                message = (it as? LogicFormatException)?.message ?: if (it is OutOfMemoryError) "This Logic project is too large for this device." else "The Logic project could not be opened. ${(it as? IOException)?.message.orEmpty()}".trim()
+            }
         }
     }
 

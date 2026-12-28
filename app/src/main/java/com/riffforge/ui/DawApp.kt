@@ -50,6 +50,7 @@ fun DawApp(host: Host = rememberHost(), vm: DawViewModel = viewModel { DawViewMo
         NoteDialogs(vm)
         ExportProgress(vm)
         FilingProgress(vm)
+        LogicReport(vm)
         ShareDialogs(vm)
         if (vm.browsing) SoundBrowser(vm) { vm.browsing = false }
         vm.pluginList?.let { PluginBrowser(vm, it) { vm.pluginList = null } }

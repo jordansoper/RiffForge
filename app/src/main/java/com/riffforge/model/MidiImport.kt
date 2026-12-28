@@ -64,6 +64,10 @@ private fun instrumentFor(channel: Int, program: Int) = when {
     else -> Instrument.Piano
 }
 
+/** Standard tuning, or for music written below it the first one that reaches [low]. */
+internal fun Instrument.tuningFor(low: Int): String? =
+    if (isStringed) tunings.sortedBy { if (it.name == StandardTuning) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
+
 data class MidiImport(val project: Project, val skippedTracks: Int)
 
 /**
@@ -167,10 +171,7 @@ fun importMidi(data: ByteArray, name: String): MidiImport {
             moves.forEach { (tick, v) -> beat(tick).let { if (it < to) points.move(max(from, it), v) } }
             points.thinned().takeIf { p -> p.any { it.value != wheelRest(n) } }?.let { p -> Wheel(n, p.map { it.copy(beat = it.beat - from) }) }
         }
-        // Written below standard tuning? Take the first one that reaches.
-        val tunings = instrument.tunings
-        val low = notes.minOf { it.pitch }
-        val tuning = if (instrument.isStringed) tunings.sortedBy { if (it.name == StandardTuning) 0 else 1 }.firstOrNull { it.strings[0] <= low }?.name else null
+        val tuning = instrument.tuningFor(notes.minOf { it.pitch })
         Track(id++, slot, if (count == 1) base else "$base $count", instrument, gain = 0.5f, regions = listOf(Region(id++, from, to - from, notes, wheels = wheels)), tuning = tuning, bendRange = raw.bendRange)
     }
     val project = Project(

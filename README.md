@@ -49,8 +49,20 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Plug-ins:** *Settings > Save these settings…* keeps those of one plug-in, and *Presets > Save this chain…* all of a channel, for every project. A compressor's sidechain is not saved with them.
 - **Templates:** *Projects > New from > Template…* has five to start from, and your own. *Save as template…*, in the ⋯ menu of the open project there, keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
 - **One file:** *Save as a file…* in the project menu puts the project and everything it uses in a `.riffforge` file, to keep or send. *Projects > Open file* opens it on any device, beside the projects there. It is a zip file; see `share/ProjectFile.kt`.
+- **From Logic Pro:** *Projects > New from > Logic Pro project…* makes a new project of a `.logicx` project; see [Logic Pro projects](#logic-pro-projects).
 
 - **On Android, copies outside the app.** Android deletes an app's own files when it is uninstalled, so every project is also kept as such a file in `Documents/RiffForge`. That is done when you leave the app, every five minutes while nothing plays, and when you open *Projects*, which says if a copy could not be made. After installing the app again, *Projects > Restore…* brings them back from that folder. Deleting a project deletes its copy. Versions, templates, *My sounds* and settings are not copied, and the copies take up as much space as the projects.
+
+## Logic Pro projects
+
+*Projects > New from > Logic Pro project…* takes a `.logicx` project, the folder it is in, or a zip file of either. A `.logicx` project is a folder that macOS shows as one file: on Android, Windows and Linux choose it as a folder. If it was saved as a folder, with *Audio Files* beside it, choose the outer folder on Android. The Logic project is only read.
+
+- **Comes in:** track names and order, MIDI notes, audio regions with their trims, loops (written out), muted regions, tempo and time signature changes, markers, key, volume, pan, mute, solo, and the buses that tracks play into. A take folder comes in as what it plays.
+- **Does not:** Logic's instruments and plug-ins, sends, automation, fades, Flex, other takes, controllers such as pitch bend, and region settings such as transpose and gain. Drummer and pattern regions have to be converted to MIDI regions in Logic first. Tracks without regions are left out.
+- **Differs:** instruments are chosen by the names of the tracks. Tempos are rounded to whole numbers, so at 97.5 BPM a long recording drifts from the bars unless Flex is turned on.
+- After opening, a list says what was changed or missing in this project.
+
+Apple does not document the format. RiffForge reads it as [logic2ableton](https://github.com/Evilander/logic2ableton) (MIT licence) worked it out, from saves of Logic 10.6 and 11; other versions may open in part or not at all. The tests use files that were made for them, not by Logic. The code is in `model/LogicData.kt`, `model/LogicImport.kt` and `storage/LogicFiles.kt`.
 
 ## Sharing projects between devices
 
@@ -195,7 +207,7 @@ app/src/main/
 │   └── tests/
 └── java/com/riffforge/
     ├── audio/                NativeEngine (JNI), EngineLink and AudioController (project to engine sync), MIDI keyboards, clock (ClockFollower), external MIDI (MidiPlayer times it, MidiOutputs connects)
-    ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, effects and presets, demo song
+    ├── model/                Project, editing and tab operations, playing techniques, tempo and bar maps, MIDI import and export, Logic Pro import, effects and presets, demo song
     ├── share/                Sending projects to devices on the same network
     ├── storage/              Projects, audio library, capture library
     └── ui/                   ArrangeView, SongLane, AutomationView, PianoRoll, TakeEditor, FlexEditor, LoopGrid, SoundBrowser, TabEditor, PlaySurfaces, MixerView, PluginView, PatchPanel, SamplerZones, ControlBar

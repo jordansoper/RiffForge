@@ -90,11 +90,11 @@ class AudioLibrary(val dir: File) {
     private fun free(base: String) = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.wav" else "$base ($it).wav") }.first { !it.exists() }
 
     /** Decodes any audio format the device can play. Slow. Returns the library name; throws with a readable message. */
-    fun import(host: Host, ref: FileRef): String {
-        val base = safeName(host.name(ref)?.substringBeforeLast('.'), "Imported")
+    fun import(host: Host, ref: FileRef, name: String? = host.name(ref)): String {
+        val base = safeName(name?.substringBeforeLast('.'), "Imported")
         val part = File(dir, "$base.part")
         try {
-            WavFile(part).use { out -> host.decode(ref, out) }
+            WavFile(part).use { out -> if (!decodeApple(host.read(ref), out)) host.decode(ref, out) }
             val existing = list().find { sameContents(File(dir, it), part) }
             if (existing != null) return existing
             val file = free(base)
@@ -102,6 +102,9 @@ class AudioLibrary(val dir: File) {
             return file.name
         } finally { part.delete() }
     }
+
+    /** How long a library file is. */
+    fun seconds(name: String): Double = File(dir, name).let { f -> (f.length() - 44) / 4.0 / LibraryRate / (f.inputStream().use { it.readUpTo(24) }.getOrNull(22)?.toInt() ?: 1).coerceIn(1, 2) }
 
     private fun sameContents(a: File, b: File): Boolean {
         if (a.length() != b.length()) return false

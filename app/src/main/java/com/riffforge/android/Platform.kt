@@ -49,7 +49,7 @@ enum class FileKind(internal vararg val types: String) {
     Audio("audio/*", "application/ogg"), Wav("audio/x-wav"),
     Midi("audio/midi", "audio/x-midi", "audio/mid", "application/x-midi", "application/octet-stream"),
     // Neither format has a dependable MIME type; the library checks the contents.
-    Capture("*/*"), Impulse("*/*"), Project("application/octet-stream", "*/*"),
+    Capture("*/*"), Impulse("*/*"), Logic("*/*"), Project("application/octet-stream", "*/*"),
 }
 
 class Settings(context: Context) {
@@ -82,7 +82,7 @@ class Host(internal val context: Context) {
 
     // Files the user chose. All of these may throw.
     fun name(ref: FileRef): String? =
-        context.contentResolver.query(ref, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        if (ref.scheme == "file") ref.lastPathSegment else context.contentResolver.query(if (isFolder(ref)) document(ref) else ref, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
     fun read(ref: FileRef): InputStream = context.contentResolver.openInputStream(ref) ?: throw IOException("The file could not be opened.")
     fun write(ref: FileRef): OutputStream = context.contentResolver.openOutputStream(ref, "wt") ?: throw IOException("The file could not be opened.")
     fun delete(ref: FileRef) { DocumentsContract.deleteDocument(context.contentResolver, ref) }
@@ -101,6 +101,25 @@ class Host(internal val context: Context) {
             }
         } catch (e: Exception) { runCatching { DocumentsContract.deleteDocument(resolver, folder) }; throw e }
     }
+
+    // Looking around in a folder the user chose. What is in one is known by the tree it was found through.
+    private fun document(folder: FileRef) = if (DocumentsContract.isDocumentUri(context, folder)) folder else DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+    /** Of something chosen in a dialog. */
+    fun isFolder(ref: FileRef) = DocumentsContract.isTreeUri(ref)
+    /** Everything in a folder: name, file, and whether it is a folder itself. */
+    fun inside(folder: FileRef): List<Triple<String, FileRef, Boolean>> {
+        val at = document(folder); val found = ArrayList<Triple<String, FileRef, Boolean>>()
+        context.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getDocumentId(at)),
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null,
+        )?.use { while (it.moveToNext()) found += Triple(it.getString(1).orEmpty(), DocumentsContract.buildDocumentUriUsingTree(folder, it.getString(0)), it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) } ?: throw IOException("The folder could not be opened.")
+        return found
+    }
+    /** What is in the same folder as this one. Android shows only what is inside the folder that was chosen. */
+    fun beside(@Suppress("UNUSED_PARAMETER") folder: FileRef) = emptyList<Triple<String, FileRef, Boolean>>()
+    /** Null where files are not reached by a path. */
+    fun file(ref: FileRef): File? = ref.takeIf { it.scheme == "file" }?.path?.let(::File)
+    fun ref(file: File): FileRef = Uri.fromFile(file)
 
     /** The project files in a folder the user chose. */
     fun projectsIn(tree: FileRef): List<FileRef> {

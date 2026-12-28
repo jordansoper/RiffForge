@@ -6,6 +6,7 @@ Compared with Logic Pro, Ableton Live, Cubase, FL Studio, Pro Tools, Bitwig Stud
 
 ## Built since this list was made
 
+- Opening Logic Pro projects, in part
 - Projects between devices on the same network
 - Tracks dragged into place (*Move up* and *Move down* were there before) and colours for them
 - Search, favourites and your own sounds in the sound browser

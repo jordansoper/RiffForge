@@ -69,7 +69,7 @@ class AtomicFile(private val file: File) {
 
 /** What a file dialog is for, and the endings of such files. The first is given to one that is saved. */
 enum class FileKind(internal vararg val endings: String) {
-    Audio("wav", "mp3", "flac", "ogg", "aif", "aiff", "au"), Wav("wav"), Midi("mid", "midi"), Capture("nam"), Impulse("wav"), Project("riffforge"),
+    Audio("wav", "mp3", "flac", "ogg", "aif", "aiff", "au"), Wav("wav"), Midi("mid", "midi"), Capture("nam"), Impulse("wav"), Logic("logicx", "zip"), Project("riffforge"),
 }
 
 class Settings(private val file: File) {
@@ -122,6 +122,17 @@ class Host {
         if (!folder.mkdirs()) throw IOException("The folder could not be made.")
         try { files.forEach { f -> f.copyTo(File(folder, f.name)); f.delete() } } catch (e: Exception) { folder.deleteRecursively(); throw e }
     }
+
+    // Looking around in a folder the user chose.
+    /** macOS shows some folders, such as Logic's projects, as files. */
+    fun isFolder(ref: FileRef) = ref.isDirectory
+    /** Everything in a folder: name, file, and whether it is a folder itself. */
+    fun inside(folder: FileRef): List<Triple<String, FileRef, Boolean>> = (folder.listFiles() ?: throw IOException("The folder could not be opened.")).sorted().map { Triple(it.name, it, it.isDirectory) }
+    /** What is in the same folder as this one. */
+    fun beside(folder: FileRef) = folder.absoluteFile.parentFile?.listFiles().orEmpty().sorted().map { Triple(it.name, it, it.isDirectory) }
+    /** Null where files are not reached by a path. */
+    fun file(ref: FileRef): File? = ref
+    fun ref(file: File): FileRef = file
 
     /** The project files in a folder the user chose. */
     fun projectsIn(tree: FileRef): List<FileRef> = tree.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(com.riffforge.share.ProjectEnding, true) }

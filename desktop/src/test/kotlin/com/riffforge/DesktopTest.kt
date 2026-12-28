@@ -91,6 +91,20 @@ class DesktopTest {
         return out
     }
 
+    @Test fun logicProjectsOpen() {
+        show(); val before = vm.currentProjectId
+        fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle() }
+        tap("Project menu"); tap("Projects"); tap("New project from"); tap("Logic Pro project…"); picture("logic-choose")
+        app.onNodeWithText("Choose folder").assertExists(); tap("Cancel"); tap("Close")
+        app.runOnUiThread { vm.openLogic(NightSong.folder(File(home, "logic"))) }; until(20) { vm.filing == null && vm.fromLogic != null }; settle()
+        assertNotEquals(before, vm.currentProjectId); assertEquals(3, vm.project.tracks.size); assertEquals("Night", vm.project.name)
+        app.onNodeWithText("“Night” is open").assertExists(); app.onNodeWithText("Lost.wav", substring = true).assertExists(); picture("logic-report")
+        app.onNodeWithText("OK").performClick(); settle(); assertNull(vm.fromLogic); picture("logic-project")
+        val open = vm.currentProjectId
+        app.runOnUiThread { vm.openLogic(File(home, "nothing").apply { mkdirs() }) }; until(10) { vm.filing == null }; settle()
+        assertTrue("${said()}", "no Logic Pro project" in said()!!); assertEquals(open, vm.currentProjectId)
+    }
+
     @Test fun engineRunsAndTellsTheTime() {
         AudioController.start()
         val end = System.nanoTime() + 3_000_000_000L; while (AudioController.clock() == null && System.nanoTime() < end) Thread.sleep(20)

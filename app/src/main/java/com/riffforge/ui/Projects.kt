@@ -31,6 +31,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
     val pickFolder = rememberFolder(vm.copiesIn) { onClose(); vm.restoreFrom(it) }
     var fromTemplate by remember { mutableStateOf(false) }
     var asTemplate by remember { mutableStateOf(false) }
+    var logic by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.listProjects() }
     AlertDialog(
         onClose, title = { Text("Projects") },
@@ -45,6 +46,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
                             MenuItem("Template…") { open = false; fromTemplate = true }
                             MenuItem("Demo song") { open = false; onClose(); vm.newDemo() }
                             MenuItem("MIDI file…") { open = false; pickMidi() }
+                            MenuItem("Logic Pro project…") { open = false; logic = true }
                         }
                     }
                     TextToggle("Open file", "Open a project file", false, { pickFile() }, height = 36.dp, padding = 12.dp)
@@ -86,6 +88,7 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
+    if (logic) LogicDialog({ logic = false }) { logic = false; onClose(); vm.openLogic(it) }
     if (fromTemplate) TemplatesDialog(vm, { fromTemplate = false }) { fromTemplate = false; onClose() }
     if (asTemplate) SaveTemplateDialog(vm) { asTemplate = false }
     renaming?.let { p -> NameDialog("Rename project", p.name, { renaming = null }) { vm.renameProject(it, p.id) } }
@@ -97,6 +100,39 @@ fun ProjectsDialog(vm: DawViewModel, onClose: () -> Unit) {
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Logic's projects are folders, which only macOS shows as files, so there are two ways to choose one. */
+@Composable
+private fun LogicDialog(onClose: () -> Unit, onChosen: (FileRef) -> Unit) {
+    val file = rememberOpen(FileKind.Logic, onChosen); val folder = rememberFolder(null, onChosen)
+    AlertDialog(
+        onClose, title = { Text("Open a Logic Pro project") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tracks, MIDI and audio regions, tempo, time signatures, markers and mixer levels come into a new project. The Logic project stays as it is.")
+                Text("Choose a .logicx folder, the folder it is in, or a zip file of it. On a Mac, a .logicx project is chosen as a file.", style = MaterialTheme.typography.bodySmall, color = Studio.Dim)
+            }
+        },
+        confirmButton = { Row { TextButton({ file() }) { Text("Choose file") }; TextButton({ folder() }) { Text("Choose folder") } } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+/** What the user should know about a project that came from Logic. */
+@Composable
+fun LogicReport(vm: DawViewModel) {
+    val r = vm.fromLogic ?: return
+    AlertDialog(
+        { vm.fromLogic = null }, title = { Text("“${r.project.name}” is open") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Text("${r.project.tracks.size} track${if (r.project.tracks.size == 1) "" else "s"} came in from Logic Pro. Some things are different here:") }
+                items(r.notes) { Text("• $it", style = MaterialTheme.typography.bodySmall, color = Studio.Dim) }
+            }
+        },
+        confirmButton = { TextButton({ vm.fromLogic = null }) { Text("OK") } },
+    )
 }
 
 /** Starts a project from one of the app's templates or the player's own. */

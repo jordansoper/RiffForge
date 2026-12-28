@@ -95,6 +95,11 @@ JSON FOR MODERN C++
 https://github.com/nlohmann/json
 Copyright (c) 2013-2025 Niels Lohmann. MIT License, with the same terms as printed above.
 
+LOGIC2ABLETON
+The reader of Logic Pro projects follows its description of the format, and is in part a rewrite of its code.
+https://github.com/Evilander/logic2ableton
+Copyright (c) 2025 evilander. MIT License, with the same terms as printed above.
+
 SIGNALSMITH STRETCH AND SIGNALSMITH LINEAR
 https://github.com/Signalsmith-Audio/signalsmith-stretch
 Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd., Copyright (c) 2025 Signalsmith Audio. MIT License, with the same terms as printed above.
