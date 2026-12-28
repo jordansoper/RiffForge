@@ -47,7 +47,7 @@ Not built (see also [ROADMAP.md](ROADMAP.md), what other DAWs have):
 - **Colours:** *Colour…* in the menu of a track, bus or stack. Regions without a colour of their own follow it.
 - **Sounds:** the browser searches names, instruments and plug-ins in all families. ☆ keeps a sound under *Favourites*. *Save this sound…* keeps the instrument and plug-ins of the track under *My sounds*. A sampler's cannot be saved, as its recordings belong to the project.
 - **Plug-ins:** *Settings > Save these settings…* keeps those of one plug-in, and *Presets > Save this chain…* all of a channel, for every project. A compressor's sidechain is not saved with them.
-- **Templates:** *Projects > New from template* has five to start from, and your own. *Save as template* keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
+- **Templates:** *Projects > New from > Template…* has five to start from, and your own. *Save as template…*, in the ⋯ menu of the open project there, keeps tracks, sounds, mixer and tempo, and if you like what is in the tracks too.
 - **One file:** *Save as a file…* in the project menu puts the project and everything it uses in a `.riffforge` file, to keep or send. *Projects > Open file* opens it on any device, beside the projects there. It is a zip file; see `share/ProjectFile.kt`.
 
 ## Sharing projects between devices
@@ -200,7 +200,7 @@ app/src/main/
 
 ## New tracks
 
-New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+New projects are empty and open the New Track dialog: choose MIDI, Pattern, Session Player or Audio, then what plays or records it, then the instrument, and its tuning if it has one. A new track has no plug-ins, so an electric guitar sounds direct until it gets an amp on the Plug-ins page. *New from > Demo song* in Projects opens a finished song.
 
 ## Take folders
 

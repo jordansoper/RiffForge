@@ -110,6 +110,8 @@ abstract class AppTest {
     protected fun settle() = app.mainClock.advanceTimeBy(600)
     protected fun tap(text: String) { app.onNode(hasContentDescription(text) or hasText(text)).performSemanticsAction(SemanticsActions.OnClick); settle() }
     protected fun press(text: String) { app.onNodeWithText(text).performClick(); settle() }
+    /** Chooses one for a new track. */
+    protected fun instrument(family: String, name: String) { tap("Choose instrument"); tap(family); tap(name) }
     /** The rows of the menu that is open, which cannot be pictured, and whether all of it fits the screen without scrolling. */
     protected fun menuRows(): Pair<List<String>, Boolean> {
         val rows = app.onAllNodes(hasClickAction() and hasAnyAncestor(isPopup())).fetchSemanticsNodes()

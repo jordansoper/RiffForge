@@ -359,9 +359,9 @@ class DesktopTest {
         assertEquals(vm.kept, com.riffforge.storage.SoundShelfFile(File(host.files, "sounds.json")).load())
 
         // A template, and a project made from it.
-        tap("Project menu"); say("Projects"); picture("projects"); tap("Save this project as a template"); app.onNode(hasSetTextAction()).performTextReplacement("Trio"); settle(); picture("save-template"); say("Save")
+        tap("Project menu"); say("Projects"); picture("projects"); tap("More for this project"); say("Save as template…"); app.onNode(hasSetTextAction()).performTextReplacement("Trio"); settle(); picture("save-template"); say("Save")
         until(5) { vm.templates.any { it.name == "Trio" } }; val old = vm.currentProjectId
-        tap("New project from a template"); until(5) { vm.templates.isNotEmpty() }; settle(); picture("templates"); say("Trio")
+        tap("New project from"); say("Template…"); until(5) { vm.templates.isNotEmpty() }; settle(); picture("templates"); say("Trio")
         assertNotEquals(old, vm.currentProjectId); assertEquals(listOf(a, b, c), names()); assertEquals(8, vm.project.tracks[1].color)
     }
 
