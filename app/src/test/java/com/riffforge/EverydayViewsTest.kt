@@ -11,7 +11,7 @@ class EverydayViewsTest : AppTest() {
     private fun type(text: String) { app.onAllNodes(hasSetTextAction()).let { it[it.fetchSemanticsNodes().size - 1] }.performTextReplacement(text); settle() }
 
     private fun everyday(size: String) {
-        tap("Family Strings"); tap("Harp"); press("Create")
+        instrument("Strings", "Harp"); press("Create")
         app.runOnUiThread { vm.browsing = true }; settle()
         type("violin"); picture("$size-sound-search", app.onNode(isDialog())); tap("Use Chamber Violin"); tap("Add Chamber Violin to favourites")
         press("Clear"); tap("Sounds: Favourites"); app.onNodeWithContentDescription("Use Chamber Violin").assertIsSelected()

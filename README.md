@@ -200,7 +200,7 @@ app/src/main/
 
 ## New tracks
 
-New projects are empty and open the New Track dialog: choose software instrument or audio, then the instrument or input, then any plug-ins. A track has no plug-ins unless they are chosen there, so an electric guitar sounds direct until it gets an amp. "New from demo" in Projects opens a finished song.
+New projects are empty and open the New Track dialog: choose MIDI, Pattern, Session Player or Audio, then what plays or records it, then the instrument, and its tuning if it has one. A new track has no plug-ins, so an electric guitar sounds direct until it gets an amp on the Plug-ins page. "New from demo" in Projects opens a finished song.
 
 ## Take folders
 
