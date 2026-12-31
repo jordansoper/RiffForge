@@ -24,8 +24,13 @@ enum class Style(val label: String, val grid: Double = 0.5, val swing: Float = 0
     Pop("Pop"), Rock("Rock"), Ballad("Ballad"), Funk("Funk", 0.25), HipHop("Hip-Hop", 0.25, 0.4f), House("House", 0.25), Jazz("Jazz", swing = 1f), Metal("Metal")
 }
 enum class DrumPart(val label: String) { Kick("Kick"), Snare("Snare"), Cymbals("Cymbals"), Toms("Toms") }
-enum class Lead(val label: String, val pitch: Int) { Auto("Auto", 0), HiHat("Hi-hat", 42), Ride("Ride", 51), Crash("Crash", 57), Toms("Toms", 43) }
+enum class Lead(val label: String, val pitch: Int) { Auto("Auto", 0), HiHat("Hi-hat", 42), Ride("Ride", 51), Crash("Crash", 57), Toms("Toms", 43), China("China", 52) }
 enum class Hands(val label: String) { Style("Rhythm"), Broken("Broken chords"), Held("Held chords") }
+
+/** Where the snare falls, whatever the style. */
+enum class Backbeat(val label: String) { Style("From the style"), Normal("Normal"), HalfTime("Half-time"), DoubleTime("Double-time"), DBeat("D-beat"), Blast("Blast") }
+/** How often the cymbals are struck. */
+enum class Pulse(val label: String) { Style("Rhythm"), Quarter("1/4"), Eighth("1/8"), Sixteenth("1/16") }
 
 /** What a session player is asked for. Each player uses the parts that concern it. The same request always plays the same notes. */
 @Serializable
@@ -39,6 +44,14 @@ data class Session(
     val follow: Long? = null,
     val resting: Set<DrumPart> = emptySet(), val lead: Lead = Lead.Auto,
     val hands: Hands = Hands.Style, val leftHand: Boolean = true, val octave: Int = 0,
+    /** Other than [Backbeat.Style], the drummer also leans on the timing of whom it follows, and marks where they come in after a rest. */
+    val backbeat: Backbeat = Backbeat.Style, val pulse: Pulse = Pulse.Style,
+    /** How much of the rhythm that is followed the kick plays. The rest is the drummer's own. */
+    val lock: Float = 1f,
+    /** How uneven the playing is. At 1, by up to a fiftieth of a beat and a tenth of the strength. */
+    val human: Float = 0.5f,
+    /** What was heard in the recordings that are followed, by file; see Riff.kt. */
+    val heard: Map<String, List<HeardHit>> = emptyMap(),
 )
 
 /*
@@ -57,6 +70,15 @@ private val Grooves = mapOf(
     Style.House to Groove("0...0...0...0...0...0...0...0..7", "....0.......0...", ".......6.7......", "3.4.3.4.3.4.3.4.", "..0...0...0...0."),
     Style.Jazz to Groove("5.......7.........6.......7.....", "", "......4.....6....2........3...7.", "0...0.0.0...0.0."),
     Style.Metal to Groove("0727472707274727", "....0.......0...", "", "0.3.0.3.0.3.0.3."),
+)
+
+/** Instead of those, when the backbeat is chosen. In half-time the snare is on the middle beat of the bar, however many it has. */
+private val Backbeats = mapOf(
+    Backbeat.Normal to Groove("0.....5.0.2...7.", "....0.......0...", ".......7.7.....8", "0.0.0.0.0.0.0.0."),
+    Backbeat.HalfTime to Groove("0.....4...3...7.", "", ".....8.....6...7", "0.0.0.0.0.0.0.0."),
+    Backbeat.DoubleTime to Groove("0...0..60...0..4", "..0...0...0...0.", "", "0.0.0.0.0.0.0.0."),
+    Backbeat.DBeat to Groove("0.....0...0....7", "....0.......0...", "", "0.0.0.0.0.0.0.0."),
+    Backbeat.Blast to Groove("0.0.0.0.0.0.0.0.", ".0.0.0.0.0.0.0.0", "", "0.0.0.0.0.0.0.0."),
 )
 
 private val BassLines = mapOf(
@@ -92,11 +114,8 @@ private class Bar(val number: Int, val start: Double, val length: Double, val si
 
 private fun Project.barsIn(r: Region) = (bars.bar(r.start)..bars.bar(r.end - 1e-4)).map { b -> bars.barStart(b).let { Bar(b, it, bars.barLength(it), bars.signature(it)) } }
 
-/** Song times at which a track plays. From drums, only the kick counts. */
-private fun Project.rhythmOf(id: Long): List<Double>? = track(id)?.let { t ->
-    t.sounding.flatMap { r -> r.notes.filter { !it.muted && it.start < r.length && (!t.instrument.isKit || it.pitch in 35..36) }.map { r.start + it.start } }.sorted()
-        .fold(mutableListOf<Double>()) { l, b -> l.apply { if (isEmpty() || b - last() > 0.1) add(b) } }
-}
+/** Song times at which the followed track plays. */
+private fun Project.rhythmOf(s: Session): List<Double>? = s.follow?.let { riffOf(it, s.heard) }?.map { it.beat }
 
 private fun tier(c: Float) = if (c < 0.34f) 0 else if (c < 0.67f) 1 else 2
 
@@ -115,8 +134,8 @@ internal fun Project.perform(t: Track, r: Region, s: Session): List<Note> {
         val pair = s.style.grid * 2; val local = n.start - bar.start; val within = local % pair; val late = s.swing / 3
         val swung = if (!at || bar.compound || s.swing == 0f) n.start
             else bar.start + local - within + if (within < pair / 2) within * (1 + late) else pair / 2 * (1 + late) + (within - pair / 2) * (1 - late)
-        val start = swung + if (local < 1e-6) 0.0 else (random.nextDouble() - 0.5) * 0.02
-        n.copy(start = max(0.0, start - r.start), velocity = (n.velocity * (0.95f + random.nextFloat() * 0.1f)).coerceIn(0.05f, 1f)) to (swung > r.start - 1e-6 && swung < r.end - 0.02)
+        val start = swung + if (local < 1e-6) 0.0 else (random.nextDouble() - 0.5) * 0.04 * s.human
+        n.copy(start = max(0.0, start - r.start), velocity = (n.velocity * (1 - 0.1f * s.human + random.nextFloat() * 0.2f * s.human)).coerceIn(0.05f, 1f)) to (swung > r.start - 1e-6 && swung < r.end - 0.02)
     }.filter { it.second }.map { it.first }
 }
 
@@ -124,9 +143,12 @@ internal fun Project.perform(t: Track, r: Region, s: Session): List<Note> {
 private data class Played(val bar: Bar, val swings: Boolean, val note: Note)
 
 private fun Project.drums(r: Region, s: Session, bars: List<Bar>): List<Played> = buildList {
-    val g = Grooves.getValue(s.style)
+    val chosen = s.backbeat != Backbeat.Style
+    val g = Backbeats[s.backbeat] ?: Grooves.getValue(s.style)
     val loud = 0.45f + 0.55f * s.intensity
-    val follow = s.follow?.let(::rhythmOf)
+    val riff = s.follow?.let { riffOf(it, s.heard) }
+    /** How far from its place a hit of theirs may be and still belong to it. */
+    val reach = if (chosen) 0.06 else 0.01
     val lead = if (s.lead != Lead.Auto) s.lead else if (s.style == Style.Jazz) Lead.Ride else if (s.intensity > 0.85f && s.style in setOf(Style.Rock, Style.Metal)) Lead.Crash else Lead.HiHat
     // Each take leans on different optional hits, the same ones in every bar.
     fun wants(lane: Int, c: Char, step: Int) = c.isDigit() && (c == '0' || s.complexity * 9 >= c.digitToInt() + if (s.take == 0) 0 else Random(s.take * 997L + lane * 61 + step).nextInt(-2, 3))
@@ -137,35 +159,55 @@ private fun Project.drums(r: Region, s: Session, bars: List<Bar>): List<Played> 
     fun fills(b: Bar) = s.fills > 0.02f && !(DrumPart.Snare in s.resting && DrumPart.Toms in s.resting) &&
         (b.start + b.length > r.end - 0.01 || (b.number - bars[0].number + 1) % every == 0 || markers.any { abs(it.beat - b.start - b.length) < 0.01 })
 
+    // The whole kit goes where they strike, and not only the kick, or the two would flam.
+    fun lean(at: Double): Double? = if (!chosen || riff.isNullOrEmpty()) null else {
+        val k = riff.binarySearchBy(at) { it.beat }.let { if (it < 0) -it - 1 else it }
+        listOfNotNull(riff.getOrNull(k - 1), riff.getOrNull(k)).minBy { abs(it.beat - at) }.beat.takeIf { abs(it - at) < reach }?.let { max(r.start, it) }
+    }
+
     bars.forEachIndexed { i, b ->
         val random = Random((s.take * 131L + b.number) * 7919)
         val beats = (b.length / b.beat).roundToInt().coerceAtLeast(1)
-        val fillBeats = if (!fills(b)) 0 else random.nextInt(1, 2 + (s.fills * 2.4f).toInt()).coerceAtMost(max(1, beats - 1))
+        val fillBeats = if (!fills(b)) 0 else if (chosen) random.nextInt(2, 5).coerceAtMost(beats) else random.nextInt(1, 2 + (s.fills * 2.4f).toInt()).coerceAtMost(max(1, beats - 1))
         val fillFrom = b.steps - (fillBeats * b.beat * 4).roundToInt()
         val crash = s.fills > 0.02f && s.style != Style.Jazz && (i == 0 || fills(bars[i - 1]))
-        if (crash) hit(b, DrumPart.Cymbals, 49, b.start, 0.95f)
-        follow?.filter { it >= b.start - 0.01 && it < b.start + b.length - 0.01 }?.forEach { hit(b, DrumPart.Kick, 36, it, 0.95f, false) }
+        if (crash) hit(b, DrumPart.Cymbals, 49, lean(b.start) ?: b.start, 0.95f)
+        val theirs = riff?.filter { it.beat >= b.start - reach && it.beat < b.start + b.length - reach }.orEmpty()
+        val locked = theirs.locked(s.lock, b.start, b.beat, s.take)
+        locked.forEach { hit(b, DrumPart.Kick, 36, if (chosen) max(r.start, it.beat) else it.beat, if (chosen) 0.7f + 0.3f * it.force else 0.95f, false) }
+        // Someone comes in after a rest.
+        val entries = if (!chosen) emptyList() else theirs.filter { it.rest >= 1 && it.force >= 0.4f && !(crash && it.beat < b.start + 0.5) }
+        entries.forEach { hit(b, DrumPart.Cymbals, 57, max(r.start, it.beat), 0.95f, false) }
+        /** Whether the drummer's own kick is played: always alone, or while they rest, and otherwise where the lock leaves room. */
+        fun own(at: Double, step: Int) = riff == null || (chosen && theirs.isEmpty()) ||
+            (s.lock < 1 && Random(s.take * 409L + step).nextFloat() >= s.lock && locked.none { abs(it.beat - at) < 0.2 })
+        val middle = beats / 2 * (b.beat * 4).toInt()
         for (step in 0 until b.steps) {
-            val at = b.start + step * 0.25
+            val even = b.start + step * 0.25
+            val led = lean(even); val at = led ?: even; val swings = led == null
             val onBeat = step % (b.beat * 4).toInt() == 0
             if (step >= fillFrom) {
                 val along = (step - fillFrom).toFloat() / (b.steps - fillFrom)
-                if (onBeat && follow == null) hit(b, DrumPart.Kick, 36, at, 0.85f)
+                if (onBeat && own(at, step)) hit(b, DrumPart.Kick, 36, at, 0.85f, swings)
                 if (onBeat || (step % 2 == 0 && random.nextFloat() < 0.6f + s.complexity) || random.nextFloat() < s.complexity * 0.9f) {
                     val drum = listOf(38, 50, 47, 43)[if (DrumPart.Toms in s.resting) 0 else if (DrumPart.Snare in s.resting) 1 + (along * 3).toInt() else (along * 4).toInt()]
-                    hit(b, if (drum == 38) DrumPart.Snare else DrumPart.Toms, drum, at, 0.65f + 0.3f * along)
+                    hit(b, if (drum == 38) DrumPart.Snare else DrumPart.Toms, drum, at, 0.65f + 0.3f * along, swings)
                 }
                 continue
             }
-            if (follow == null && wants(0, b.at(g.kick, step), step)) hit(b, DrumPart.Kick, 36, at, if (s.style == Style.Jazz) 0.4f else if (onBeat) 0.95f else 0.85f)
-            if (wants(1, b.at(g.snare, step), step)) hit(b, DrumPart.Snare, 38, at, 0.95f)
-            else if (wants(2, b.at(g.ghost, step), step)) hit(b, DrumPart.Snare, 38, at, 0.38f)
-            if (s.style == Style.Jazz && b.place(step) in setOf(4, 12)) hit(b, DrumPart.Cymbals, 44, at, 0.6f)
-            if (step == 0 && crash) continue
-            if (wants(3, b.at(g.open, step), step)) hit(b, DrumPart.Cymbals, 46, at, 0.75f)
-            else if (if (b.compound) step % 2 == 0 else wants(4, b.at(g.time, step), step)) {
+            if (wants(0, b.at(g.kick, step), step) && own(at, step)) hit(b, DrumPart.Kick, 36, at, if (s.style == Style.Jazz && !chosen) 0.4f else if (onBeat) 0.95f else 0.85f, swings)
+            if (if (s.backbeat == Backbeat.HalfTime) step == middle else wants(1, b.at(g.snare, step), step)) hit(b, DrumPart.Snare, 38, at, 0.95f, swings)
+            else if (wants(2, b.at(g.ghost, step), step)) hit(b, DrumPart.Snare, 38, at, 0.38f, swings)
+            if (s.style == Style.Jazz && !chosen && b.place(step) in setOf(4, 12)) hit(b, DrumPart.Cymbals, 44, at, 0.6f)
+            if (step == 0 && crash || entries.any { abs(it.beat - at) < 0.12 }) continue
+            val time = when (s.pulse) {
+                Pulse.Style -> if (b.compound) step % 2 == 0 else wants(4, b.at(g.time, step), step)
+                Pulse.Quarter -> onBeat; Pulse.Eighth -> step % 2 == 0; Pulse.Sixteenth -> true
+            }
+            if (wants(3, b.at(g.open, step), step)) hit(b, DrumPart.Cymbals, 46, at, 0.75f, swings)
+            else if (time) {
                 val pitch = if (lead == Lead.HiHat && s.intensity > 0.75f && s.style != Style.House) 46 else lead.pitch
-                hit(b, if (lead == Lead.Toms) DrumPart.Toms else DrumPart.Cymbals, pitch, at, if (onBeat) 0.8f else if (step % 2 == 0) 0.6f else 0.45f)
+                hit(b, if (lead == Lead.Toms) DrumPart.Toms else DrumPart.Cymbals, pitch, at, if (onBeat) 0.8f else if (step % 2 == 0) 0.6f else 0.45f, swings)
             }
         }
     }
@@ -185,7 +227,7 @@ private fun Project.hits(r: Region, b: Bar, rhythm: String, follow: List<Double>
 
 private fun Project.bass(t: Track, r: Region, s: Session, bars: List<Bar>): List<Played> = buildList {
     val low = if (t.instrument.isStringed) t.strings.min().coerceAtLeast(12) else 28
-    val follow = s.follow?.let(::rhythmOf)
+    val follow = rhythmOf(s)
     val short = when (s.style) { Style.Funk -> 0.55; Style.HipHop, Style.House -> 0.75; Style.Metal, Style.Rock -> 0.9; else -> 0.97 }
     fun root(c: Chord) = low + Math.floorMod(c.lowest - low, 12) + 12 * s.octave.coerceIn(0, 1)
     val line = BassLines.getValue(s.style)[tier(s.complexity)]
@@ -211,7 +253,7 @@ private fun Project.bass(t: Track, r: Region, s: Session, bars: List<Bar>): List
 }
 
 private fun Project.keys(r: Region, s: Session, bars: List<Bar>): List<Played> = buildList {
-    val follow = s.follow?.let(::rhythmOf)
+    val follow = rhythmOf(s)
     val centre = 65.0 + 12 * s.octave.coerceIn(-1, 1)
     /** The inversion nearest the middle of the keyboard, so that hands move little between chords. */
     fun voice(c: Chord): List<Int> = c.intervals.indices.flatMap { inversion ->

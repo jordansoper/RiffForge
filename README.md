@@ -309,7 +309,8 @@ The loops are written as text in `model/LoopBook.kt`, for the instruments that c
 
 A region can hold a `Session` (what a player is asked for), a `StepPattern` or a `Motion` (a chord pattern) instead of hand-written notes. `Project.refreshed` turns them into ordinary notes after each edit, so the engine, tab, MIDI export and audio export treat them like any others.
 
-- The drummer, bass player and keyboard player share eight styles. The same settings always give the same notes; "New take" gives others. Bass and keys follow the chord track, and any player can follow another track's rhythm.
+- The drummer, bass player and keyboard player share eight styles. The same settings always give the same notes; "New take" gives others. Bass and keys follow the chord track, and any player can follow another track's rhythm, whether it holds notes or a recording.
+- **Drums for a riff:** *Add drums that follow it* in the menu of a region, MIDI or audio. *Kick lock* is how many of the riff's hits the kick plays, the heaviest first; *Backbeat* is normal, half-time, double-time, D-beat or blast; *Cymbals play* quarters, eighths or sixteenths. With a backbeat chosen, the whole kit leans on the timing of the riff and a crash marks where it comes in after a rest. The part is written again whenever the riff changes, until its notes are edited by hand. Nothing leaves the device and no model is used. What is taken from a riff is in `model/Riff.kt`.
 - Patterns have up to 128 steps with velocity, length, repeat and chance, and repeat to fill their region.
 - Editing the notes by hand, in tab or by recording over them, makes the region a plain MIDI region.
 

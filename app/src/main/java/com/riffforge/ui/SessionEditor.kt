@@ -50,12 +50,16 @@ fun SessionEditor(vm: DawViewModel, track: Track, region: Region, session: Sessi
             Column(Modifier.widthIn(max = 440.dp), Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (player == Player.Drummer) Knob("Fills", session.fills, Amount, percent(session.fills), { v -> set("fills") { it.copy(fills = v) } }, color = color)
+                    if (player == Player.Drummer && session.follow != null) Knob("Kick lock", session.lock, Amount.copy(default = 1f), percent(session.lock), { v -> set("lock") { it.copy(lock = v) } }, color = color)
                     Knob("Swing", session.swing, Amount.copy(default = session.style.swing), percent(session.swing), { v -> set("swing") { it.copy(swing = v) } }, color = color)
+                    Knob("Humanize", session.human, Amount.copy(default = 0.5f), percent(session.human), { v -> set("human") { it.copy(human = v) } }, color = color)
                 }
                 when (player) {
                     Player.Drummer -> {
+                        Chips("Backbeat") { Backbeat.entries.forEach { b -> TextToggle(b.label, "${b.label} backbeat", session.backbeat == b, { set(null) { it.copy(backbeat = b) } }, active = color, height = 36.dp) } }
                         Chips("Plays") { DrumPart.entries.forEach { d -> TextToggle(d.label, "${d.label} plays", d !in session.resting, { set(null) { it.copy(resting = if (d in it.resting) it.resting - d else it.resting + d) } }, active = color, height = 36.dp) } }
                         Chips("Keeps time on") { Lead.entries.forEach { l -> TextToggle(l.label, "Keeps time on ${l.label}", session.lead == l, { set(null) { it.copy(lead = l) } }, active = color, height = 36.dp) } }
+                        Chips("Cymbals play") { Pulse.entries.forEach { p -> TextToggle(p.label, "${p.label} on cymbals", session.pulse == p, { set(null) { it.copy(pulse = p) } }, active = color, height = 36.dp) } }
                     }
                     Player.Bassist -> Chips("Octave") { listOf(0 to "Low", 1 to "High").forEach { (o, n) -> TextToggle(n, "$n octave", session.octave.coerceIn(0, 1) == o, { set(null) { it.copy(octave = o) } }, active = color, height = 36.dp) } }
                     Player.Keyboardist -> {
@@ -65,13 +69,14 @@ fun SessionEditor(vm: DawViewModel, track: Track, region: Region, session: Sessi
                     }
                 }
                 Chips(if (player == Player.Drummer) "Kick follows" else "Rhythm follows") {
-                    val others = vm.project.tracks.filter { t -> t.id != track.id && t.instrument.hasNotes && t.regions.none { it.session?.follow == track.id } }
+                    val others = vm.project.tracks.filter { t -> t.id != track.id && t.instrument.isTrack && t.regions.none { it.session?.follow == track.id } }
                     Choice("Follow the rhythm of", vm.project.track(session.follow)?.name ?: "Its own feel", listOf<Pair<String, Long?>>("Its own feel" to null) + others.map { it.name to it.id }) { f -> set(null) { it.copy(follow = f) } }
                 }
             }
         }
+        val listening = vm.project.track(session.follow)?.sounding?.any { r -> r.clip?.let { it.file !in session.heard && it.file !in vm.unknowable } == true } == true
         Text(
-            if (player == Player.Drummer) "Fills land before new sections, at the end of the region and every few bars." else if (vm.project.chords.isEmpty()) "Playing on C until the chord track has chords. Show it from the project menu." else "Follows the chord track.",
+            if (listening) "Listening to ${vm.project.track(session.follow)?.name}…" else if (player == Player.Drummer) "Fills land before new sections, at the end of the region and every few bars." else if (vm.project.chords.isEmpty()) "Playing on C until the chord track has chords. Show it from the project menu." else "Follows the chord track.",
             style = MaterialTheme.typography.bodySmall, color = Studio.Dim,
         )
     }
