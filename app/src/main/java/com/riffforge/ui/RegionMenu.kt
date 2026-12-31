@@ -98,6 +98,7 @@ fun RegionItems(vm: DawViewModel, close: () -> Unit) {
             item(if (muted) "Unmute" else "Mute", true) { vm.muteRegions(!muted) }
             ask("Rename…", true, RegionDialog.Rename)
             ask("Colour…", true, RegionDialog.Colour)
+            if (one) item("Add drums that follow it", !all[0].first.instrument.isKit, vm::drumsForRegion)
             HorizontalDivider()
             MenuItem("Repeat, join and cycle  ›") { page = Page.Arrange }
             MenuItem("Change notes and audio  ›") { page = Page.Change }

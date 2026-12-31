@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -283,8 +284,10 @@ class DawViewModel(private val host: Host) : ViewModel() {
     fun undo() { undo.removeLastOrNull()?.let { redo.addLast(project); lastKey = null; apply(it) } }
     fun redo() { redo.removeLastOrNull()?.let { undo.addLast(project); lastKey = null; apply(it) } }
 
-    private fun apply(new: Project) {
+    private fun apply(wanted: Project) {
         val old = project
+        // Undo may bring back a player from before the recording it follows had been listened to.
+        val new = wanted.withHeard(known).let { if (it === wanted) it else it.refreshed(wanted).thawed(wanted) }
         project = new
         deleted = null
         if (new.midi !== old.midi) learn.refresh()
@@ -302,6 +305,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         if (!armed.all(::listens)) armed = armed.filterTo(HashSet(), ::listens)
         refreshInput()
         saveSoon()
+        hearRiffs()
     }
     private fun saveSoon() { saveJob?.cancel(); val id = projectId; val p = project; saveJob = viewModelScope.launch(Dispatchers.IO) { delay(800); store.save(id, p) } }
 
@@ -338,6 +342,7 @@ class DawViewModel(private val host: Host) : ViewModel() {
         tabCursor = TabCursor(0, 0.0)
         if (synced) AudioController.sync(project)
         AudioController.seek(0.0)
+        hearRiffs()
     }
 
     fun openProject(id: String) {
@@ -1123,6 +1128,33 @@ class DawViewModel(private val host: Host) : ViewModel() {
                 else heard[c.file]?.let { h -> r.piece()!!.let { x -> q.giveFeel(r.id, f, h.struck(x.source(p.tempo, r.start), x.source(p.tempo, r.end)), timing) } } ?: q
             } }
         }
+    }
+
+    /** What was heard in recordings that session players follow, by file. A file never changes. */
+    private val known = HashMap<String, List<HeardHit>>()
+    /** Files that could not be read this time. */
+    val unknowable = mutableStateListOf<String>()
+    private var studying: Job? = null
+    /** Listens to the recordings that session players follow, and has them play again once it is known what is in them. Nothing to undo: it was not the user who changed it. */
+    private fun hearRiffs() {
+        if (studying?.isActive == true || project.unheard().isEmpty()) return
+        studying = viewModelScope.launch {
+            while (true) {
+                val file = project.unheard().firstOrNull { it !in known && it !in unknowable } ?: break
+                val heard = AudioController.learn(file)
+                if (heard == null) { unknowable += file; message = "A recording could not be listened to, so the session player goes by its own feel."; continue }
+                known[file] = withContext(Dispatchers.Default) { heard.attacks() }
+                apply(project)
+            }
+        }
+    }
+    /** Adds a drummer who plays along with the region that is selected. */
+    fun drumsForRegion() {
+        val id = regionId ?: return; val before = project.tracks.flatMap { t -> t.regions.map { it.id } }.toSet()
+        val made = project.drumsFor(id)
+        if (made == null) { message = "There is no room for another track."; return }
+        edit { made }
+        project.tracks.firstOrNull { t -> t.regions.any { it.id !in before } }?.let { t -> picked = null; selectTrack(t.id); regionId = t.regions.first { it.id !in before }.id }
     }
 
     // --- Sections of the song ---
